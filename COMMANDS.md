@@ -27,7 +27,7 @@ These are authenticated local-owner routes, not channel commands. Show `claim-le
 | Command | Effect |
 |---|---|
 | `bloodclaw gateway --config <path> init [--data-root <path>]` | Explicitly create the initial config and first local owner. Normal startup never mints an owner. Never overwrite an existing config. |
-| `bloodclaw gateway --config <path> status` | Show schema and pause; expose turn/sequence fields only after AP-2.3A, the read-only contract after AP-2.5, boot/recovery after AP-2.6, and queue counters after AP-2.7. |
+| `bloodclaw gateway --config <path> status` | Show schema, pause, and the AP-2.3A turn/sequence counters; expose the read-only contract after AP-2.5, boot/recovery after AP-2.6, and queue counters after AP-2.7. |
 | `bloodclaw gateway --config <path> diagnose` | Show the same package-gated redacted fields without creating a database, lock, migration, or WAL write; report `transition_pending` instead of reading untransitioned rows. |
 | `bloodclaw gateway --config <path> pause`, `resume` | Change canonical gateway pause through the authenticated local owner. Resume never revives aborted work. |
 | `bloodclaw gateway --config <path> claim-legacy` | AP-2.6: while holding exclusive ownership, re-verify the current local UID and claim only sessions whose `owner_principal` is NULL. Print only the number newly claimed; repeat returns zero. |

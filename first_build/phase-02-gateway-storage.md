@@ -520,10 +520,12 @@ Die statischen AP-2.3-Reviews haben eine zirkuläre Abhängigkeitskette und eine
 
 | Feld | Eintrag |
 |---|---|
-| Revision | [ ] |
-| Befehl | [ ] `uv run --locked pytest -q tests/component/test_storage.py tests/integration/test_turn_persistence.py` |
-| Beobachtetes Ergebnis | [ ] |
-| Boundary | [ ] Vorhandener `gateway status`-Prozess vor/nach Neustart zeigt die neuen Storage-Zähler; die wörtlichen CLI-Message- und Claim-Grenzen bleiben AP-2.8 bzw. AP-2.6 vorbehalten |
+| Revision | [x] Code `ae99f5edc68d50d5319afb65622e267ec1374520` (`feat: add atomic gateway session metadata storage`). Die folgende Evidence-Revision enthält nur Nachweise/Audit-Updates; ihr exakter Hash und ihr CI stehen in PR #24. Unabhängige statische Erst- und Follow-up-Prüfung: keine High-/Medium-Befunde und keine verbleibenden Blocker; alle fünf Low-Hinweise wurden behoben oder als vertraglich beabsichtigt dokumentiert. |
+| Befehl | [x] `uv run --locked pytest -q tests/component/test_storage.py tests/integration/test_turn_persistence.py`; [x] fokussierte Storage/Identity/Bootstrap/CLI/Integration-Suites; [x] Mypy, Ruff/Format, Security-, Repository- und Diff-Checks; [x] vollständiger Offline-, Replay- und Wheel-Lauf in CI |
+| Beobachtetes Ergebnis | [x] Exakter Checklist-Befehl auf `ae99f5e`: **59 passed, 19 subtests passed**. Erweiterte fokussierte Auswahl nach den Review-Fixes: **98 passed, 42 subtests passed**; Mypy **29 Quelldateien** und Ruff/Format **63 Dateien** sauber. CI `ae99f5e`: **14/14 Checks**, Quality [52191379064](https://github.com/pierelucas/BloodClaw/actions/runs/52191379064) und [52191373604](https://github.com/pierelucas/BloodClaw/actions/runs/52191373604) mit **278 passed, 1 skipped**, CPython **3.12.16**, Mypy **29**, Replay/Wheel/Zip/installed jeweils **3/3**, Systemtest **OK** und `wheel_smoke_ok`. |
+| Boundary | [x] Reale, getrennte `gateway status`-Prozesse aus fremdem CWD mit synthetischer UID und temporärem Datenroot vor/nach Neustart: `ap23a_status_smoke_ok before=0/0/0/1/0 after=(2, 1, 1, 3, 2) restart=(2, 1, 1, 3, 2)` (Messages/Sessions/Turns/next/max). Die finale Wiederholung nach den Review-Fixes lieferte denselben Marker und identische Zähler. Die wörtlichen CLI-Message- und Claim-Grenzen bleiben AP-2.8 bzw. AP-2.6 vorbehalten. |
+
+**Review- und Restrisiken:** Das globale `message_id`-Existenzsignal bleibt bestehen. Die Complete-Validierung beim schreibenden Öffnen nimmt fail-closed auch den Write-Lock; der eigenständige Read-only-Pfad in AP-2.5 umgeht sie. SQLite-Ausnahmetypen bleiben an der etablierten Open-Grenze für reine Typausgaben erhalten, ohne Datenbanktext preiszugeben. Nichtterminale leere `record_turn`-Aufrufe sind bewusst NOOPs; nichtleere benötigen `created_at`. `updated_at` ist zusammen mit `owner_principal` die ausdrücklich erlaubte Claim-Änderung. Es gibt weiterhin keinen produktiven Turn- oder Claim-Aufruf.
 
 ### AP-2.3B/AP-2.8 · Gemeinsames Produktivpaket (Vertrag, Ausführung nach AP-2.7)
 
@@ -704,7 +706,7 @@ Die statischen AP-2.3-Reviews haben eine zirkuläre Abhängigkeitskette und eine
 
 - [x] AP-2.1 Migration 5 gegen echte SQLite inkl. Upgrade/Interrupt/Idempotenz grün; Code `af7f346`, Evidence `d489067` und 14/14 CI in der AP-2.1-Checkliste.
 - [x] AP-2.2 Principals und Owner/Scope vor jedem Zugriff erzwungen und negativ getestet; Code `8171223`, lokale/CLI-/Review-Nachweise und 14/14 CI oben in dieser Checkliste.
-- [ ] AP-2.3A Storage-Metadaten, atomare AP-2.2-Transition, Seq/Dedup und Turn-Primitive gegen echte SQLite grün.
+- [x] AP-2.3A Storage-Metadaten, atomare AP-2.2-Transition, Seq/Dedup und Turn-Primitive gegen echte SQLite grün; Code `ae99f5e`, Review-, Boundary- und 14/14-CI-Nachweise in der AP-2.3A-Checkliste. Produktives AP-2.3 bleibt offen.
 - [ ] AP-2.4 Pause kanonisch in `gateway_state`; Legacy-Migration genau einmal transaktional; Konflikt fail closed.
 - [ ] AP-2.5 Read-only-Diagnose ohne Lock-/Migration-/WAL-Effekt nachgewiesen.
 - [ ] AP-2.6 Exklusiver Besitz, sichere Wiederaufnahme, unbekannte Ergebnisse und expliziter Legacy-Claim geprüft.
