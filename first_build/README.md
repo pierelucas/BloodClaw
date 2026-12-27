@@ -10,6 +10,8 @@ Es gilt die Projekthierarchie: `AGENTS.md` vor `ARCHITECTURE.md` vor `DESIGN.md`
 
 **Nicht verbindliche Baseline:** Die beim Planen vorhandenen unversionierten Dateien unter `src/bloodclaw/channels/`, `dreaming/`, `extensions/`, `jobs/`, `learning/`, `memory/` und `web/` sind keine freigegebene Ausgangsbasis. Sie dürfen nicht still übernommen, überschrieben oder als Nachweis gezählt werden. Fremde uncommittete Änderungen bleiben stets unangetastet. **Verbindliches Zielpfad-Gate:** Prüft ein Arbeitspaket vor dem Anlegen einen unversionierten Bestand am Zielpfad, bricht es mit `unversioned_target_conflict` ab und schreibt nichts. Der Eigentümer muss diesen Bestand selbst sichern/entfernen oder ausdrücklich eine Übernahme freigeben. Erst ein dokumentierter Übernahme-Review gegen den Phasenplan, mit Diff, vollständiger Verdrahtung und Tests, verwandelt das Paket in ein `MODIFY`; bis dahin bleibt die Aktion `ADD` blockiert.
 
+**Review auf `d5a5de3`.** Der [Teilplan für Installation, Updates und Doctor](tooling.md) gehört zur Betriebsfreigabe. Die unten reservierten Versionen 5–19 sind noch nicht im v4-Code ausgeliefert. Bei bereits migrierten Zwischenständen eine eigene vorwärts gerichtete Migration planen, niemals historische Einträge nachträglich anwenden.
+
 ## 2. Ausgangslage und Statuskorrektur
 
 Die Roadmap markiert Etappen 1–5 als abgeschlossen. Die Codeinventur bestätigt vorhandene Module und deren isolierte Komponententests, aber nicht sämtliche der Roadmap behaupteten End-to-End-Eigenschaften. Die Phasenpläne behandeln daher Bestand und Restumfang getrennt.
@@ -193,6 +195,9 @@ src/bloodclaw/
 │       ├── development.py
 │       └── proposals.py
 ├── ops/
+│   ├── install.py
+│   ├── release.py
+│   ├── maintenance.py
 │   ├── onboard.py
 │   ├── service.py
 │   ├── health.py
@@ -293,11 +298,11 @@ Diese Entscheidungen sind für alle Phasenpläne bindend und verhindern widerspr
 | Thinking | Vollständige Kette Inline → Session → Agent → Modell → global → Provider-Fallback |
 | Anhänge | Gemeinsamer Vertrag und Basisextraktor in Phase 6; Phase 12 erweitert denselben `worker/documents.py`-Registry-Pfad |
 | Subagenten bei MCP | Phase 9 ist wegen der Vererbungsabnahme verbindliche Voraussetzung von Phase 13 |
-| CLI | Phase 16 ergänzt `onboard`, `service`, `health`, `doctor`, `backup`, `update`; alte `gateway`-Aufrufe bleiben Aliase auf denselben Handlern |
+| CLI | Phase 16 ergänzt `install`, `onboard`, `service`, `health`, `doctor`, `backup`, `update`; alte `gateway`-Aufrufe bleiben Aliase auf denselben Handlern |
 | Browser-Config | `browser.enabled=false`, `allowed_domains=[]`, `worker_profile`, `max_session_seconds=900`, `max_download_bytes=2097152` |
 | SSH-Zeitwerte | Konfigurierbar unter `devices.ssh.timings` mit Defaults 5 min Idle, 30 s Keepalive, 15 s Connect, 2–300 s Backoff |
 | Nachtfenster | `dreaming.night.window_start="03:00"`, `window_end="05:00"`, IANA-Zeitzone; Standardmodell `Utility` |
-| Nacht-ID | Lokales Datum des Fensterbeginns als `YYYY-MM-DD`; beide Herbst-Folds teilen ID und Budget; CAS erlaubt höchstens einen Sweep |
+| Nacht-ID | Lokales Datum des Fensterbeginns als `YYYY-MM-DD`; pro validiertem Owner-/Agenten-Scope genau eine Zeile, beide Herbst-Folds teilen ID und Budget; CAS erlaubt höchstens einen Sweep |
 | DST | Nicht existierende Startzeit wird übersprungen; verpasste Fenster werden nicht außerhalb des Fensters nachgeholt |
 | Deep-Defaults | `min_score=0.60`, `min_recall_count=3`, `min_unique_queries=2`, `max_entry_loss_ratio=0.25`, `bootstrap_budget_chars=2200` |
 | Idle-Limits | Hart maximal 2 Utility-Aufrufe, 4.000 Eingabe- und 800 Ausgabe-Tokens je Unit; 30 s weich/60 s hart |
@@ -331,6 +336,12 @@ Diese Entscheidungen sind für alle Phasenpläne bindend und verhindern widerspr
 | Linux-Sandbox | Bubblewrap ist die verbindliche Grundisolation; Abweichung von ARCHITECTURE §3.6-`auto` ist ausdrücklich mit Verfügbarkeitsrisiko zu dokumentieren, kein stiller Fallback auf schwächere oder keine Isolation |
 | Persistenter Worker-Kanal | Phase 13 führt genau einen generischen Kanal in `worker/protocol.py`/`worker/isolation.py` ein; Phase 14 und MCP/plugin-Hosts verwenden ihn unverändert |
 | Speicherfehler | Fail closed; keine stille Default-, Backend-, Provider-, Kanal- oder Sandbox-Alternative |
+
+### Gemeinsame Abnahmeregeln für die Phasen
+
+- Jede schreibende SQLite-Verbindung aktiviert und prüft `PRAGMA foreign_keys=ON` vor der ersten Transaktion. Migrationen mit befülltem v4-Bestand durchgängig bis zum Zielstand prüfen. Für jeden Store Fremdschlüssel und Integrität prüfen, für FTS zusätzlich MATCH und den [Inhaltsabgleich](tooling.md#diagnose).
+- Genau ein Gateway-Besitzer je Installation. Bei unklarer externer Wirkung kein automatischer Wiederholungsversuch. Eingangs-Dedup, Queue und gegebenenfalls Cursor teilen einen Commit. Nur der lokale Einrichtungsweg darf den ersten Eigentümer anlegen.
+- Vor der ersten Erzeugung einer Datenbank den Schutzstand klären. Der Wartungsprozess verwaltet generationenübergreifend Installation und aktive Version. Er besitzt keine zweite Live-Policy und erteilt keine Agentenfreigaben.
 
 ## 8. Verbindlicher Aufbau jeder Phasendatei
 
@@ -390,7 +401,7 @@ Signaturen in den Plänen sind Zielverträge. Sie berechtigen nicht zu Stubs. Je
 | 13 | [MCP und GitHub](phase-13-mcp-github.md) | Manager, isolierte Hosts, gemeinsame Aktionspolicy | 16 |
 | 14 | [Plugin-Laufzeit und Hot-Reload](phase-14-plugin-runtime.md) | Paketprüfung, Worker, gemeinsame Generation | 17 |
 | 15 | [Agentische Plugin-Entwicklung](phase-15-plugin-development.md) | Modi, Vorschlagsbuch, Budgets, Entwürfe | 18 |
-| 16 | [Betrieb, Wiederherstellung und Freigabe](phase-16-operations-recovery.md) | Native/Kiri, Backup/Restore, Abnahmematrix | 19 |
+| 16 | [Betrieb, Wiederherstellung und Freigabe](phase-16-operations-recovery.md) | [Install, Update, Doctor](tooling.md), Native/Kiri, Backup/Restore, Abnahmematrix | 19 |
 
 ## 11. Gesamtabnahme
 

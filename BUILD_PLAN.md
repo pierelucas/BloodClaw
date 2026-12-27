@@ -199,6 +199,8 @@ Wiederholten Bedarf gegen vorhandene Tools und Skills prüfen. Ist ein Skill aus
 
 ## 16 · Betrieb, Wiederherstellung und Freigabe
 
+Die [Arbeitspakete T1–T5](first_build/tooling.md) konkretisieren Erstinstallation, Doctor, abgesicherte Reparaturen und Updates. Sie gehören zur Abnahme dieser Etappe.
+
 1. Natives Dienstpaket und Kiri-Definition mit getrenntem Gateway und Worker aus derselben gesperrten Abhängigkeitsbasis erstellen. Identische Datenstruktur und Diagnose verwenden. Dockerfile- und Compose-Prüfungen bleiben Dateiprüfungen im Repository.
 2. Je Betriebsart saubere Installation, Upgrade einer Kopie, Pause, Crash während Toolaufruf und Dreaming, Neustart und kontrolliertes Herunterfahren prüfen. Bereitschaft erst nach Recovery melden.
 3. Konsistente Sicherung mit aktiver SQLite-WAL erstellen. In isolierter Datenwurzel wiederherstellen, Integrität, Rechte, FTS5 und Secret-Bindungen kontrollieren. Nach Sicherung vergessene Quellen dürfen nicht wieder erscheinen. Erst nach Prüfung Arbeit freigeben.

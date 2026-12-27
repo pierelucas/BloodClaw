@@ -48,11 +48,15 @@ Unter **Betrieb** zeigen TUI und aktivierte Web-UI Dienststatus, Bereitschaft, a
 
 | Lokale CLI | Verhalten |
 |---|---|
+| `bloodclaw install --target native`, `bloodclaw install --target kiri` | Geprüftes Bundle nativ installieren oder Kiri-Übergabe vorbereiten. `--dry-run` zeigt den Plan. Gleicher Stand erhält vorhandene Daten. |
 | `bloodclaw service status/start/stop/restart` | Jeweils eine Dienstaktion. Nativ den Dienstmanager ansprechen. Unter Kiri Status und Anleitung für den Betreiber anzeigen, niemals einen Runtime-Socket in das Gateway einbinden. |
 | `bloodclaw health --json` | Lokale Zustandsabfrage. Exit 0 bei Bereitschaft, 1 bei eingeschränktem Betrieb, 2 bei blockiertem Start oder unerreichbarem Gateway. |
-| `bloodclaw doctor`, `bloodclaw doctor --fix` | Nur prüfen oder Reparaturplan mit Folgen, Sicherung und Bestätigung anbieten. Keine automatische Änderung an Berechtigungen oder Konten. |
+| `bloodclaw doctor [--deep] [--json]`, `bloodclaw doctor --fix [--dry-run]` | Nur prüfen oder Reparaturplan mit Folgen, Sicherung und Bestätigung anbieten. Keine automatische Änderung an Berechtigungen oder Konten. |
 | `bloodclaw backup create`, `verify <Archiv>`, `restore <Archiv> --dry-run` | Sicherung erzeugen, prüfen bzw. Wiederherstellung isoliert proben. Alle Unterbefehle beginnen mit `bloodclaw backup`. Ohne Dry-Run ist die lokale Bestätigung vor Umschaltung erforderlich. |
 | `bloodclaw update check` | Version und Kompatibilität prüfen. Installation erfordert einen separaten Betreiberauftrag. |
+| `bloodclaw update status`, `bloodclaw update --dry-run --version <Version>`, `bloodclaw update apply --version <Version>` | Lokalen Stand anzeigen, Wechsel prüfen oder die angegebene Version nach Bestätigung anwenden. |
+
+Der [Tooling-Plan](first_build/tooling.md) beschreibt den Einstieg ohne vorhandene CLI. Eine ungesetzte `ops.update.source` verhindert externe Versionsabfragen. Diagnose und Vorschau verändern keine Betriebsdaten.
 
 ### Profile und private Sitzungen
 
@@ -642,6 +646,8 @@ Die Konfiguration wird atomar und owner-only geschrieben; Environment-Overrides 
 
 | Nachweis | Aktion und erwartetes Ergebnis |
 |---|---|
+| Installation und Update | Zweitinstallation erhält Bestand. Defektes Bundle stoppt keinen Dienst. Nach einem unterbrochenen Wechsel bleibt höchstens eine Generation schreibend. |
+| Doctor | Veralteten FTS-Index trotz gleicher Zeilenzahl erkennen. Bei fehlender Bestätigung oder gescheiterter Sicherung keine Reparatur. |
 | Einrichtung und Diagnose | CLI zweimal auf demselben Bestand ausführen. Bestehende Dateien erhalten. Fehlende Sandbox blockiert Bereitschaft, gestörter optionaler Kanal nur seine Route. Doctor ohne Fix verändert keine Daten. |
 | Dienstwechsel | Nativ und in Kiri Neustart während Tool-Aufruf simulieren. Kein zweiter Besitzer, keine automatische Wiederholung einer ungeklärten Wirkung. Pause überlebt Neustart. |
 | Rechte und Routing | Zwei Konten mit gleichem Anzeigenamen und überlappenden Threads testen. Mehrdeutige Bindung ablehnen. Nach Widerruf offene Verbindung, Suche, Export und ausstehende Freigabe prüfen. Fremde Objekte bleiben unsichtbar. |
