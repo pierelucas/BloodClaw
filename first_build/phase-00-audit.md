@@ -158,7 +158,8 @@ The following phases have no qualifying production runtime in the baseline. “M
 - [x] **AP-1.5:** local installed-wheel, zip-import, and system smoke pass under CPython 3.12.3; final code revision `2b9fa9e` passes all 14 PR checks and the CI wheel boundary under CPython 3.12.16. Canonical evidence: `first_build/phase-01-offline-agent-loop.md` §14.
 - [x] **AP-1.6:** taxonomy and collection proof refreshed (`207 tests collected`; final code CI `2b9fa9e`: 206 passed, 1 skipped). The empty live run returns pytest exit 5 (`no tests ran`); the owner explicitly accepted this as the not-executed result, and `tests/live/README.md` documents that it is not a live pass.
 - [x] **AP-1.7:** `ARCHITECTURE.md` and `DESIGN.md` synchronized; diff and repository checks passed for the implementation revision. `BUILD_PLAN.md` is unchanged. Final documentation-revision checks are recorded in Phase 1 §14.
-- [ ] Only after the complete Phase 1 Definition of Done: begin **Phase 2 / AP-2.1** with the central migration register and real v4→v5 migration proofs. Phase 1 code evidence is complete at `2b9fa9e`; the final documentation-revision CI run is tracked in PR #24.
+- [x] **Phase 2 / AP-2.1:** central migration register and reserved v5 implemented at `af7f346`; real v4→v5 data, rollback/resume, idempotence, orphan, integrity, CLI-boundary, and 14/14 CI proofs recorded in `first_build/phase-02-gateway-storage.md` AP-2.1.
+- [ ] **Next executable work — AP-2.2:** implement principals and canonical owner scopes before every storage access, with foreign-scope/revocation negatives and two-profile CLI boundary proof.
 - [ ] Continue strictly through Phases 2→16 and tooling T1→T5; update each phase checklist with revision, command, observed result, changed files, limitations, and user-boundary evidence.
 
 ### External evidence gates (not silently waived)
@@ -177,7 +178,7 @@ The following phases have no qualifying production runtime in the baseline. “M
 
 **Rollback:** delete this new audit document if the audit itself must be reverted. The execution branch/worktree can be removed only after confirming that it contains no uncommitted work or needed commits. The original checkout and its pre-existing edits were not modified by the baseline synchronization.
 
-**Next action:** after the final documentation-revision CI run in PR #24, begin **Phase 2 / AP-2.1** with the central migration register and real v4→v5 proofs. The empty-live-run discrepancy is resolved by the owner's explicit exit-5 acceptance; final Phase 1 evidence and deferred findings are canonical in `first_build/phase-01-offline-agent-loop.md` §14.
+**Next action:** begin **Phase 2 / AP-2.2** with `PrincipalRegistry`, canonical owner scopes, and fail-closed checks at every storage access. AP-2.1 is accepted at `af7f346`; its canonical evidence, package boundary, review result, and residual low-risk notes are in `first_build/phase-02-gateway-storage.md` AP-2.1. PR #24 remains unmerged because the repository forbids merging without separate authorization.
 
 ## 8. Phase 1 progress update — `ae33fb9` (historical)
 
@@ -189,3 +190,11 @@ The following phases have no qualifying production runtime in the baseline. “M
 - Red proof: the three new deadline regressions fail on an archived `6065825` baseline (`3 failed, 10 deselected`) and pass on `ae33fb9`.
 - Packaging note: Hatchling already includes the JSON files through `packages = ["src/bloodclaw"]`. An additional `force-include` caused duplicate archive entries and was removed; the rebuilt wheel was inspected and contains all three files. `uv venv --no-python-downloads` replaces `python3 -m venv` because this host lacks `ensurepip`; the CI step uses the same portable mechanism.
 - Historical open evidence at `ae33fb9`: CI had not yet run, and the intentionally empty `tests/live` run returned pytest exit 5 rather than the plan's literal exit 0. Both points are resolved in the final evidence at `2b9fa9e` and Phase 1 §14; no placeholder live test was added.
+
+## 9. Phase 2 progress update — `af7f346`
+
+- **AP-2.1 accepted:** `src/bloodclaw/storage/migrations.py` is now the canonical register, with byte-pinned v1–v4 SQL, reserved v5, atomic version bookkeeping, stable failures, and active-transaction protection. `Storage` reports schema version 5 and closes failed opens.
+- **Actual validation:** 24 storage tests passed; full local run collected 217 tests with 216 passed and 1 gated skip. Ruff, formatting, Mypy (28 files), security, both 3/3 replays, wheel/zip/installed smoke, and repository checks passed. CI for `af7f346` passed all 14 checks; quality run `52164749005` confirmed 216 passed/1 skipped and the installed boundary under CPython 3.12.16.
+- **User boundary:** a real `bloodclaw gateway status` process migrated a synthetic v4 copy to version 5 with preserved sessions/messages, legacy IDs, sequence counter, and integrity `ok`.
+- **Review and rollback:** independent re-review found the valid findings resolved and no new high/medium issues. Residual low-risk notes and the AP-2.3 package boundary are recorded beside the AP-2.1 checklist. No automatic data downgrade is permitted; rollback requires a verified pre-v5 backup and compatible code. Canonical details: `first_build/phase-02-gateway-storage.md` AP-2.1.
+- **Next:** AP-2.2 principals and owner scopes. No merge was performed.

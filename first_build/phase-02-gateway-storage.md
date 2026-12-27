@@ -413,12 +413,14 @@ ON CONFLICT(key) DO NOTHING;
 
 | Feld | Eintrag |
 |---|---|
-| Revision | [ ] `2b80a47` plus Review-Nachkorrektur; finale Revision und CI folgen |
+| Revision | [x] `af7f346` (`fix: harden migration state and orphan reads`, einschließlich `2b80a47`) |
 | Befehl | [x] `uv run --locked pytest -q tests/component/test_storage.py`; [x] vollständiger Offline-Lauf mit Ruff, Format, Mypy, Security, Replay und Wheel-Smoke |
-| Beobachtetes Ergebnis | [x] Storage **24 passed**. Vollständig lokal **217 collected, 216 passed, 1 skipped**; Ruff **59 files**, Mypy **28 Quelldateien**, Security und beide Replays **3/3** grün. CI für die finale Review-Revision steht noch aus |
-| User-Boundary-Nachweis | [x] Auf dem aktuellen Review-Arbeitsstand echter Prozess `.venv/bin/bloodclaw gateway --config <temp-config> status` aus fremdem CWD gegen eine synthetische v4-Kopie: Exit 0, JSON `readiness=ready`, `schema_version=5`, `messages=2`, `sessions=1`; Legacy-IDs, `seq=[1,2]`, `next_message_seq=3`, `integrity=ok`, Lock entfernt, Endmarker `migration_status_smoke_ok`. Finale Revisions-/CI-Zuordnung folgt |
+| Beobachtetes Ergebnis | [x] Storage **24 passed**. Vollständig lokal **217 collected, 216 passed, 1 skipped**; Ruff **59 files**, Mypy **28 Quelldateien**, Security und beide Replays **3/3** grün. CI `af7f346`: **14/14 Checks**, Quality-Lauf [52164749005](https://github.com/pierelucas/BloodClaw/actions/runs/52164749005) mit **216 passed, 1 skipped**, CPython 3.12.16, Wheel/Zip/Installation jeweils **3/3** und Systemtest **OK** |
+| User-Boundary-Nachweis | [x] Echter Prozess auf dem Code-Stand `af7f346`: `.venv/bin/bloodclaw gateway --config <temp-config> status` aus fremdem CWD gegen eine synthetische v4-Kopie, Exit 0, JSON `readiness=ready`, `schema_version=5`, `messages=2`, `sessions=1`; Legacy-IDs, `seq=[1,2]`, `next_message_seq=3`, `integrity=ok`, Lock entfernt, Endmarker `migration_status_smoke_ok` |
 
 **Paketgrenze:** Die Vergabe neuer `session_id`-/`seq`-Werte bleibt ausdrücklich AP-2.3 vorbehalten. `get_message` und `search_messages` lehnen backfillte Bestandszeilen mit gesetztem `seq`, aber ohne `session_id` als `invalid_session` ab; neue Zeilen vor AP-2.3 behalten `seq=NULL` und ihr bisheriges Verhalten. Principals, Scopes und Queue-Zugriffe wurden nicht vorzeitig verdrahtet.
+
+**Review-Abschluss und Restrisiken:** Die unabhängige Read-only-Nachprüfung bestätigt die Korrekturen an stabiler Fehlerübersetzung, FTS-Orphan-Ablehnung, Einmal-Interrupt und Transaktionsschutz; keine neuen High-/Medium-Befunde. Ihr anfänglicher Doku-Befund wurde nach nachweislich abgeschnittenen Dateilektüren zurückgezogen. Zwei Low-Hinweise bleiben ausdrücklich dokumentiert: SQLite-Fehler beim Versionslesen werden fail-closed zusammen als `schema_version_conflict` gemeldet (Lock/I/O-Ursachen werden nicht differenziert), und die Orphan-Prüfung in der Suche erfolgt nach SQL-`LIMIT` (ein Orphan außerhalb des Ergebnisfensters wird nicht entdeckt, aber auch nicht zurückgegeben). Die Scope-Filterung in AP-2.2 ersetzt die vorläufige Legacy-Unterscheidung durch die kanonische Principal-Prüfung.
 
 ### AP-2.2 · Principals und Owner/Scope vor jedem Zugriff
 
