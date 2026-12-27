@@ -5,7 +5,7 @@
   <p><a href="ARCHITECTURE.md">Architecture</a> · <a href="DESIGN.md">Product design</a> · <a href="CONTRIBUTING.md">Contributing</a></p>
 </div>
 
-> **Design stage** · This repository contains the specification, project checks and a standalone [secret manager adapter](integrations/secret_manager.py) for protected files and optional Bitwarden CLI reads. There is no runnable agent, installation package or container image yet.
+> **Design stage** · This repository contains the specification, project checks, a plugin SDK preview and a standalone [secret manager adapter](integrations/secret_manager.py) for protected files and optional Bitwarden CLI reads. There is no runnable agent, installation package or container image yet.
 
 ## What happens between messages?
 
@@ -33,6 +33,10 @@ Each account is enabled separately. Background jobs cannot approve their own req
 ## Choose where each task runs
 
 The design lets you pair a hosted chat model with a local ONNX classifier, a multilingual embedding model and offline speech recognition and synthesis. Each role can also use its own API. Local-only routes stay offline if a model fails. The [model catalog and routing specification](ARCHITECTURE.md) covers provider profiles, aliases, task overrides and ordered fallbacks.
+
+## Plugin SDK preview
+
+Each plugin ships with a companion skill explaining when to use its tools, how to call them and what to do if they fail. Explore the [word counter](examples/plugins/word-count/main.py), its [usage skill](examples/plugins/word-count/skills/word-count/SKILL.md) and the [authoring workflow](skills/plugin-author/SKILL.md). The [Python SDK preview](bloodclaw_plugin_sdk/README.md) creates and checks drafts. The [development policy](integrations/plugin_development.py) supports three modes. **Approval** queues a short proposal in `PLUGIN_PROPOSALS.md` before development, **Auto** allows budgeted drafts and **Off** keeps ordinary skill learning available without plugin suggestions. Approval is the default when plugins are enabled. Unanswered proposals stay in the book. You can defer them, approve them later or reject them permanently. A new reminder requires fresh evidence of need. The gateway, proactive delivery, model budget enforcement and live activation are still at the design stage.
 
 ## Integrations
 

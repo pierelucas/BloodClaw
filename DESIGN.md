@@ -529,6 +529,26 @@ Unter **Einstellungen → Integrationen → GitHub** Verbindung über GitHub App
 
 Die Projektansicht bietet Repository-Auswahl, Branches, Dateien, Issues, Pull Requests, Checks und Actions. PR-Details zeigen Basis, Head, Diff, Review- und Prüfstatus. Vor einer Aktion erscheint die Vorschau aus ARCHITECTURE.md §12.1.2. Nach Erfolg den von GitHub bestätigten Link oder Status ausgeben. Bei unklarem Ausgang einen Abgleich anbieten. Ein Repository-Wechsel verändert weder lokalen Worktree noch andere Chats.
 
+#### 10.5.3 Plugin-Manager und Begleit-Skills
+
+In TUI und aktivierter Web-UI unter **Einstellungen → Integrationen → Plugins** werden lokale Ordner, Agentenentwürfe und aktive Revisionen unterschieden. Pro Paket sind Herkunft, Agentenzuordnung, Version, Werkzeuge, Begleit-Skill, benötigte Rechte, Teststatus und letzte Änderung sichtbar. Aktiv und zur Prüfung vorgelegt können gleichzeitig unterschiedliche Revisionen sein.
+
+- **Erstellen:** Der Betreiber beschreibt die fehlende Fähigkeit. Der Agent prüft zuerst, ob eine bessere Anleitung für ein vorhandenes Werkzeug reicht. Erst mit Entwicklungsberechtigung erstellt er im Entwurfsbereich Code, Manifest, Tests und Nutzungsskill. Fehlende SDK-Fähigkeiten meldet er ausdrücklich.
+- **Prüfen:** Die Ansicht zeigt die Änderungen an Code und Anleitung nebeneinander, Beispielaufruf und erwartete Antwort, zusätzliche Datenziele und Rechte sowie echte Testresultate. Fehlende Ergebnisse sind als ungeprüft gekennzeichnet. Änderungen anfordern, ablehnen oder für ausgewählte Agenten freigeben.
+- **Benutzen:** Beispiel `/skill word-count eins zwei drei`. Der Skill erklärt die Zählregel und den Aufruf von `word-count__count_words`. Der Agent meldet erst nach erfolgreichem Tool-Aufruf die Zahl. Ein deaktiviertes Plugin taucht weder im Skill-Picker noch im Tool-Angebot auf.
+- **Aktualisieren:** Dateiänderungen erzeugen eine neue prüfbare Revision. Die bisherige zulässige Version bleibt bis zum bestätigten Wechsel aktiv. Hot-Reload und Rollback wechseln Plugin und Anleitung gemeinsam. Entfernen zeigt abhängige Jobs und archiviert über die Verwaltung, ohne Nutzerdaten automatisch zu löschen.
+
+**Stand:** Entwurfsgenerator, statische Prüfung und ein ausführbares SDK-Beispiel sind vorhanden. Diese Managerabläufe einschließlich Dreaming, Sandbox-Worker, Freigaben und Hot-Reload beschreiben die geplante Laufzeit.
+
+#### 10.5.4 Entwicklungsmodus
+
+Unter **Einstellungen → Integrationen → Plugins → Entwicklung** wählt der Betreiber zwischen **Auto**, **Approval** (Standard) und **Off**. Die Ansicht zeigt die konfigurierte und die effektiv erlaubte Einstellung. Eine deaktivierte Plugin-Laufzeit hat Vorrang. Der vorhandene Skill-Review-Modus bleibt unabhängig.
+
+- **Auto:** Der Agent erstellt zulässige Entwürfe innerhalb der verfügbaren Budgets selbstständig. Aktivierung separat bestätigen.
+- **Approval:** Unter **Vorschläge** und in `PLUGIN_PROPOSALS.md` erscheinen Kennung, Revision, kurzer Nutzen, benötigte Rechte und Tokenobergrenze. Der redigierte Kurztext enthält den Nutzen und die Rechte. Erst **Entwicklung starten** oder das passende Go gibt den Aufwand frei. Ohne Antwort bleibt der Vorschlag dauerhaft im Buch. Die Ansicht zeigt zuerst offene, danach verschobene Einträge. **Später** erlaubt eine Anzahl Tage, vorbelegt mit sieben. Auch währenddessen kann der Betreiber die Entwicklung freigeben. **Endgültig ablehnen** entfernt den Eintrag und unterbindet weitere Hinweise für diese Kennung. Ein erneuter Hinweis enthält einen konkreten neuen Anlass und dieselben drei Aktionen. Kein wiederkehrendes Nachfragen allein wegen Zeitablaufs.
+- **Buch vollständig löschen** – Nur der Eigentümer kann über `/ideas reset` oder die Buchverwaltung alle Einträge einschließlich Zurückstellungen, Erinnerungen, Ablehnungssperren und abgeschlossener Vorgänge löschen. Vorschau mit Gesamtzahl, Sperren und aktiven Freigaben anzeigen. Standardaktion **Abbrechen**. Separate Bestätigung innerhalb von 120 Sekunden widerruft auch laufende Entwicklungsfreigaben. Kein Sofortschalter. Plugins, Skills, Modus und Kostenhistorie bleiben unverändert.
+- **Off:** Nur eigenständige Skills lernen oder vorschlagen. Keine neuen Pluginideen, Benachrichtigungen oder Entwicklungsjobs. Vor dem Wechsel anzeigen, welche laufenden Vorhaben gestoppt werden. Vorhandene Installationen, der manuelle SDK-Generator und normale Skill-Einstellungen bleiben unverändert.
+
 ### 10.6 Eval-Harness
 - **`bloodclaw eval run [--suite <dir>] [--mode replay|live] [--format json]`** führt JSON-Trace-Fixtures durch den echten Agent-Loop und echte Tools mit Mock-Provider aus und prüft deklarative Erwartungen.
 - `replay` ist deterministisch, kostenlos und das CI-Gate (`tests/fixtures/traces`, Exit-Code `0` nur bei 100 % Erfolg, sonst `1`). `live` läuft nur opt-in mit `BLOODCLAW_TEST_*`-Credentials und nie in CI.
@@ -609,7 +629,7 @@ Die Konfiguration ist typisiert, wird beim Laden validiert und ist die einzige Q
 - `observability`: `log_persistence` (`none`/`rolling` Standard/`rotating`/`full`), Retention (Einträge/Bytes/Tage), `log_tool_io` (`redacted` Standard, `off`, `full`), `log_tool_io_truncate_bytes` (40 960), Tool-Denylist, `log_llm_request_payload` (Standard `off`), optionales OTLP (Endpoint, Service-Name, Header als Secrets)
 - `mcp`: `enabled`, `servers`, `mcp_bundles` gemäß ARCHITECTURE.md §12.1.1. Standardmäßig aus, keine Zuweisungen.
 - `github.connections`: Profile gemäß ARCHITECTURE.md §12.1.2. Standardmäßig leer.
-- `plugins`: `enabled` (Standard aus), Vertrauens-/Signatur- und Allowlist-Regeln, Worker-Limits
+- `plugins`: `enabled` (Standard aus), `development.mode` (`auto`, `approval` als Standard, `off`), Vertrauens-/Signatur- und Allowlist-Regeln, Worker-Limits
 - `eval`: `suite_dir` (`tests/fixtures/traces`), `mode` (`replay` Standard, `live` nur opt-in)
 
 **Startwerte für neue Installationen:** Autonomie `supervised`, `workspace_only = true`, OS-Sandbox erforderlich (fail closed), Netzwerk aus, OTP aus, `approval_preview_chars` 80, Approval-Timeout 120 s; History 50 Turns, `keep_tool_context_turns` 2; Idle Dreaming: Session-Review nach 10 Modellaufrufen und 30 s Leerlauf, Mikropflege-Cooldown 5 Minuten, 10 Units/h, 60 Units und 50.000 Tokens/Tag, 30 s weich/60 s hart, `Utility` mit Thinking `Off`; Night Dreaming täglich 03:00; Curator-Intervall 7 Tage, `stale` nach 14 Tagen, `archived` nach 30 Tagen; `MEMORY.md` 2.200 Zeichen; `USER.md` 1.375 Zeichen; Kostenwarnung 80 %, Enforcement `block`; Logging `rolling` mit 200 Ereignissen, Tool-I/O `redacted`/40 960 Bytes, LLM-Payloads `off`; Delegation verboten; SOP-Runtime aus; MCP/Plugins/Relationship Memory/Web-UI aus. Alle Werte sind konfigurierbar.
@@ -633,6 +653,15 @@ Die Konfiguration wird atomar und owner-only geschrieben; Environment-Overrides 
 | Medien und Browser | Gescanntes PDF, übergroßes Archiv und externe Tabellenreferenz testen. In isoliertem Browser Weiterleitung auf nicht erlaubtes Ziel, geändertes Formular und Stopp während Upload prüfen. Kein unfreigegebener Versand. |
 | Datensicherung | Mit realer SQLite-WAL sichern, danach Quelle vergessen und Grant widerrufen. Restore darf beides nicht reaktivieren. Manipuliertes Archiv, fehlender Löschstand und fehlgeschlagene Migration lassen den bisherigen Bestand unverändert. |
 
+### Plugin-Abnahme
+
+- CLI in leerem Verzeichnis starten, neues Paket prüfen und erneute Anlage ohne Überschreiben ablehnen. Veralteter Tool-Verweis, fehlende Anleitung, Link, unzulässige Rechte und unbekannter Handler scheitern, ohne Plugin-Code zu importieren.
+- Mit realer Worker-Isolation und SQLite prüfen, dass ein fehlerhaftes Update die aktive Version erhält. Bei gültigem Update parallel laufenden Aufruf und neuen Turn beobachten. Kein gemischter Stand von Tool und Anleitung, kein Gateway-Neustart. Rollback und Widerruf während eines Aufrufs prüfen.
+- In TUI und Web-UI Entwurf vergleichen, Änderungen ablehnen und erneute Freigabe nach geänderter Anleitung verlangen. Nach Entfernung sind alte Auswahlkarten wirkungslos.
+- Alte Datenbank übernehmen, Vorschlag ein Jahr unbeantwortet lassen und nach Neustart zurückstellen. Vor Fristablauf kein Hinweis, danach nur mit neuer Evidenz. Dieselbe Evidenz zweimal einspielen, höchstens eine Wiedervorlage erwarten. Alte Revision, fremde Entscheidung und vorzeitigen autorisierten Start getrennt prüfen. Nach Ablehnung weder Buchinhalt noch Wiedervorlage für die Kennung.
+- Dieselbe Ausgangsaufgabe in allen Modi prüfen. Auto ist direkt planbar. Approval erzeugt vor Go null zusätzliche Modellaufrufe und nur einen Dateieintrag. Off erzeugt weder Pluginvorschlag noch Entwicklungsaufruf und lässt Skill-Review unverändert. Manipulierte Datei, veraltetes Go, Doppelzustellung, Neustart, Moduswechsel im Lauf und erschöpftes Limit testen.
+- Lerntrace mit wiederholtem Bedarf erzeugt höchstens einen Kandidaten. Ein abgelehnter Tool-Aufruf erzeugt keinen. Nutzerunterbrechung und Forget verhindern Veröffentlichung. Kein Lernjob darf eigene Tests als Betreiberfreigabe verwenden.
+
 ### Weitere Akzeptanzkriterien
 
 - **Modellauswahl:** TUI, Web-UI und Telegram mit zwei Profilen desselben Anbieters prüfen. Alias, Modell-ID mit weiteren Schrägstrichen, Runtime-Wechsel, Rollenfilter, veraltete Auswahlkarte, fehlende Rechte für globalen Wechsel und Reset nach geänderter Vorgabe abdecken. Herkunft der wirksamen Wahl kontrollieren.
@@ -655,6 +684,7 @@ Die Konfiguration wird atomar und owner-only geschrieben; Environment-Overrides 
 - **Skills:** Über TUI und Telegram anlegen, Entwurf wieder öffnen, veröffentlichen, aufrufen, ändern und zurückrollen. Zweiter Editor mit alter Revision, Symlink, ungültiges Frontmatter, gesperrter Skill und abgelaufene Freigabe dürfen die aktive Version nicht verändern.
 - **Telegram:** Mit gemockter Bot-API Menüfolge, Modellwahl, paginierte Skills, Textfallback, Formatfehler, Stopp vor letztem Edit und zwei getrennte Topics prüfen. Falscher Absender, Replay und abgelaufene Buttons bleiben ohne Wirkung.
 - **Befehle:** Pro registriertem Namen und Alias Dispatch, Argumente und unzulässige Fläche prüfen. Bei Konflikten aus COMMANDS.md Zielhandler nachweisen. Unbekannte Befehle und Rechteausweitungen dürfen weder Modell noch Tool starten.
+- **Vorschlagsbuch** – Kurzbefehle ohne Revision und veraltete Buttons prüfen. Abbruch, falsche Route, fremder Benutzer, geänderter Bestand, Timeout und Wiederholung dürfen nichts löschen. Nach bestätigtem Reset und Neustart bleiben Buch und Sperren leer. Alte Freigaben bleiben auch bei gleicher Kennung ungültig.
 
 - **Deployment:** In beiden Betriebsarten eine Session und einen Job anlegen, neu starten (bei Kiri Container ersetzen) und genau eine Fortsetzung prüfen. Worker-Zugriff auf Secrets, Gateway-Daten und Runtime-Socket muss scheitern. Bei fehlender Isolation muss ein Tool-Aufruf ohne Seiteneffekt abgelehnt werden. Wechsel und Rückkehr mit synthetischem Backup prüfen.
 
