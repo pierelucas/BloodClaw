@@ -100,8 +100,9 @@ Geplante Gateway-Befehle. `/plugin` ist Alias für `/plugins`. Verwaltung erford
 | `/plugins`, `/plugins list`, `/plugins inspect <Name>` | Manager bzw. gefilterte Paketdetails samt Nutzungsskill anzeigen |
 | `/plugins mode`, `/plugins mode auto`, `/plugins mode approval`, `/plugins mode off` | Effektiven Modus anzeigen oder als Betreiber ändern |
 | `/plugins create <Aufgabe>`, `/plugins drafts` | Modus beachten und Entwicklung anfragen bzw. schon erstellte Entwürfe prüfen |
-| `/plugins proposals` | Eigene offene Vorschläge aus derselben Quelle wie `PLUGIN_PROPOSALS.md` anzeigen |
-| `/plugins go <Kennung> <Revision>`, `/plugins reject <Kennung> <Revision>` | Als berechtigter Betreiber die Entwicklung innerhalb des angezeigten Limits einmal freigeben oder ablehnen. Keine Aktivierung. |
+| `/plugins proposals` | Offene und verschobene Einträge aus `PLUGIN_PROPOSALS.md` mit der aktuellen Revision anzeigen |
+| `/plugins later <Kennung> <Revision> [Tage]` | Wiedervorlage verschieben (Standard 7 Tage). Die neue Revision für alle weiteren Entscheidungen verwenden. |
+| `/plugins go <Kennung> <Revision>`, `/plugins reject <Kennung> <Revision>` | Als berechtigter Betreiber die Entwicklung innerhalb des angezeigten Limits einmal freigeben oder endgültig aus dem Buch entfernen und die Kennung sperren. Keine Aktivierung. |
 | `/plugins install <Name>`, `/plugins update <Name>`, `/plugins reload <Name>` | Lokalen Ordner einlesen, Kandidaten vergleichen oder erneut prüfen. Keine implizite Aktivierung. |
 | `/plugins audit <Name>`, `/plugins test <Name>` | Prüfbericht bzw. gesondert autorisierten Sandbox-Test anfordern |
 | `/plugins enable <Name>`, `/plugins disable <Name>` | Freigabedialog für konkrete Revision öffnen oder Plugin einschließlich Skill sperren |
