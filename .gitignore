@@ -1,0 +1,14 @@
+/generated_images/
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.env
+.env.*
+*.sqlite*
+*.db
+/.bloodclaw/
+/memory/
+/MEMORY.md
+/USER.md
+/DREAMS.md

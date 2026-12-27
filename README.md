@@ -1,0 +1,38 @@
+<div align="center">
+  <img src="assets/bloodclaw.png" width="154" alt="BloodClaw — a crimson B shaped by three claws">
+  <h1>BloodClaw</h1>
+  <p><strong>An always-on agent that learns between conversations.</strong></p>
+  <p><a href="ARCHITECTURE.md">Architecture</a> · <a href="DESIGN.md">Product design</a> · <a href="CONTRIBUTING.md">Contributing</a></p>
+</div>
+
+> **Design stage** · This repository contains the specification and project checks. There is no runnable agent, installation package or container image yet.
+
+## What happens between messages?
+
+Imagine correcting the way your agent prepares a weekly report. BloodClaw is designed to keep the correction connected to its source, propose a reusable skill change and let you roll it back.
+
+| When | What BloodClaw is designed to do |
+| --- | --- |
+| During a conversation | Use a bounded memory snapshot, retrieve relevant sessions and ask before sensitive actions. |
+| While idle | Review one small piece of recent work within a token budget. A new message interrupts the review and invalidates late results. |
+| At night | Consolidate evidence, review aging skills and promote eligible memories during the Deep phase. Keep a recoverable copy before changes. |
+
+## Who controls the tools?
+
+A trusted gateway owns identity, policy, approvals and budgets. Isolated workers receive only the access needed for an approved task. A webpage cannot grant permission or promote its own text into trusted memory.
+
+The planned Textual terminal, Telegram, Signal and optional web interface share that gateway. Background jobs cannot approve their own requests.
+
+## Deployment targets
+
+| Native | [Kiri](https://docs.runkiri.com/kiri-runtime/) |
+| --- | --- |
+| Run the gateway as an unprivileged host service. A separate OS identity runs sandboxed tools. | Run the gateway and workers in separate containers. Only the gateway mounts persistent agent state. |
+
+Both paths target Python 3.12+, uv and SQLite with FTS5. If isolation fails, tool execution stops.
+
+## Explore the design
+
+The detailed specifications are in German. Start with [product behavior and acceptance criteria](DESIGN.md), then follow the [data flows and trust boundaries](ARCHITECTURE.md). The design draws on OpenClaw, Hermes Agent and 0x1337Claw. Each specification lists its sources.
+
+For changes, read the [project rules](AGENTS.md) and [branch and worktree guide](CONTRIBUTING.md). Run `python3 .github/scripts/check.py` to check the documentation locally.

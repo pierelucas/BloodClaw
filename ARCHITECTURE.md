@@ -1,0 +1,720 @@
+# ARCHITECTURE.md — BloodClaw
+
+> **Planungsstand** — Dieses Dokument beschreibt das Sollverhalten. Eine ausführbare Version liegt noch nicht vor.
+
+## 1. Überblick
+
+BloodClaw ist ein Always-On-Agent in **Python** (ab 3.12). Laufzeitmodell ist `asyncio` mit expliziten Timeouts und kooperativem Abbruch; Typprüfung (`pyright`/`mypy`), `uv`-Lockfile und Tests sichern die Stabilität des Dauerbetriebs. Die Architektur trennt ein vertrauenswürdiges Gateway als Control Plane von isolierter Werkzeugausführung und kapselt Modellzugriff, Gedächtnis, Skills, Hintergrundlernen und Dreaming in klar abgegrenzte Komponenten. Dreaming ist zweistufig: **Idle Dreaming** führt im Leerlauf kleine, token-begrenzte und jederzeit unterbrechbare Mikroarbeiten aus; **Night Dreaming** erledigt nachts die großen, checkpointed Sweeps.
+
+**Inspiration (Stand: 2026-12-27):** OpenClaw für Gateway-/Trust-Architektur, Memory-Tiers, Herkunftsnachweise, Dreaming und Harness-Modus; Hermes Agent für den geschlossenen Lernzyklus, begrenztes kuratiertes Memory, FTS-Session-Suche, progressive Skill-Offenlegung, Background Review und Curator; 0x1337Claw (nur Konzeptquelle, Commit `a17e8c804`) für das mehrschichtige Sicherheits-/Autonomiemodell, Freigabe-Routing, Tool-Lebenszyklus und Tool-Receipts, Hintergrund-Lifecycles (Cron, SOP, Delegation/Subagenten), Kosten-/Budgetkontrolle, strukturierte Beobachtbarkeit, Evidenz-/Lernjob-Pipeline, Eval-Harness sowie Validierungs- und User-Boundary-Disziplin. Die Konzepte werden auf Python und BloodClaw übertragen; es werden keine Rust-, Cargo-, WASM- oder Upstream-Details übernommen.
+
+### Architekturziele
+
+- Dauerbetrieb mit neustartfesten Zuständen, Queues, Leases und Aufgaben.
+- Automatisches Memory-Management mit nachvollziehbarer Herkunft und begrenztem Kern.
+- Sichere, nachvollziehbare, versionierte und rückrollbare Skill-Evolution.
+- Richtlinien im Code durchsetzen; Prompt-Inhalte sind keine Sicherheitsgrenze. Jede Sicherheits- und Policy-Schicht lehnt bei Fehler oder Unklarheit sicher ab (fail closed).
+- Austauschbare Modelle, Provider, Kanäle, Memory- und Skill-Bausteine. Provider-Routing, Limits und Fallbacks sind explizit konfiguriert und attribuiert.
+- Kanäle und Oberflächen nutzen dasselbe Gateway und denselben Agentenkern.
+- Optionale Web-UI ohne Auswirkung auf den Standardbetrieb.
+- Hintergrundarbeit ist token-sparsam, chunked, checkpointed und jederzeit durch Nutzerarbeit unterbrechbar; sie blockiert weder Antworten noch Sperren.
+- Jeder Modellaufruf ist kostenattribuiert und budgetiert; jede Außenwirkung hinterlässt strukturierte, redigierte Diagnoseereignisse.
+- Eine typisierte kanonische Konfiguration ist die einzige Quelle der Wahrheit; abgeleitete Zustände werden nicht doppelt gehalten.
+
+## 2. Systemaufbau
+
+```text
+Telegram / Signal ─┐
+TUI ───────────────┼─> Trusted Gateway ─> Agent Core ─> Model Router ─> LLM-Provider
+Web-UI* ───────────┘   (Control Plane)    │  │              └─> STT / TTS / Embedding
+                        │                  │  └─> Thinking Controller (Off..Ultra)
+                        │                  ├─> Memory Engine ──────> Workspace-Dateien + Suchindex
+                        │                  ├─> Session Search (FTS)
+                        │                  ├─> Session History Manager (Whole-Turn-Trim, Compaction)
+                        │                  ├─> Skill Engine ───────> SKILL.md-Bibliothek + Versionen
+                        │                  ├─> Learning/Evidence Pipeline ─> Lernjobs (SQLite)
+                        │                  ├─> Idle Dreaming Worker (niedrige Prio, preemptiv)
+                        │                  ├─> Curator (im Night Dreaming)
+                        │                  ├─> Night Dreaming Engine ─> Scheduler + DREAMS.md
+                        │                  └─> Tool Dispatcher ──> Autonomy/Path/Shell/Network-Policy
+                        │                                          ├─> Approval Manager (fail closed)
+                        │                                          └─> Tool Runtime ─> OS-Sandbox/Worker
+                        ├─> Background Task Control Plane ─> Cron / SOP / Delegation / Subagents / Goals
+                        ├─> Cost Tracker + Budget Enforcement ─> Token-/Kosten-Ledger
+                        ├─> Observability / JSONL-Event-Log + optional OTLP
+                        ├─> MCP/Plugin Host (isolierte Worker)
+                        └─> Sessions, Queue, Policy, Secrets, Preemption-Signal, Config (Single Source)
+
+* Web-UI optional, standardmäßig deaktiviert
+```
+
+**Kernprinzip:** Das Gateway ist die einzige Control Plane und der einzige Ort, an dem Identität, Route, Policy, Secrets und kanonische Zustände aufgelöst werden. Jeder delegierte oder unbeaufsichtigte Pfad (Cron, SOP, Subagent, Dreaming) erbt Identität, Policy und Budget des Besitzers und kann sie nur verengen, nie erweitern.
+
+## 3. Sicherheits-, Autonomie- und Tool-Architektur
+
+### 3.1 Trust Boundary und Policy as Code
+
+- **Vertrauenswürdige Control Plane:** Das Gateway besitzt Kanalverbindungen, Konfiguration, Secrets, Sessions, Policy, versionierten Zustand sowie Memory-Artefakte und Index. Es bindet standardmäßig an Loopback und verlangt Authentifizierung, sobald es nicht-loopback erreichbar ist. Jede RPC-/Gateway-Verbindung bindet eine Identität (Principal) und wird gegen explizite Grants geprüft; privilegierte Methoden (Konfiguration, Secrets, Updates, Löschen) haben eigene Rollen und standardmäßig keine Rechte für normale Agenten oder Kanäle.
+- **Nicht vertrauenswürdige Ausführung:** Der Tool Runtime führt Werkzeuge in einer isolierten Umgebung (Sandbox, Worker oder separater OS-Benutzer) mit minimalen Rechten, Mounts und Netzwerkzugriff aus. Ausführung erhält keine dauerhaften Gateway- oder Provider-Credentials. Da Python keine native Isolation bietet, läuft der Tool-Runtime-Prozess unter einem getrennten OS-Benutzer oder Container (z. B. eigener Systemd-Service, Bubblewrap/Container) und wird über eine schmale, typisierte Schnittstelle angesprochen.
+- **Policy wird im Code durchgesetzt:** Tool-Verfügbarkeit, Autonomiestufe, Exec-Freigaben, Pfad-/Shell-Regeln, Rollenrechte und Netzwerkregeln sind strukturelle Prüfungen. Validierungsfehler führen zum sicheren Ablehnen; ein Prompt, Denkmodus oder Session-Grant kann sie nicht umgehen.
+- **Untrusted Input:** Nachrichten aus Kanälen, Web-/Tool-Ergebnisse und Third-Party-Skills sind untrusted. Inhalte werden mit ihrer Herkunft gespeichert; ein Text, der sich als Nutzeranweisung ausgibt, ändert die Herkunft nicht.
+- **Secrets:** Werden als Referenzen/Handles verwaltet und nicht in Prompts, Skill-Dateien, Memory, Logs oder Workspace-Dateien geschrieben. Die Ausführungsumgebung erhält nur explizit durchgereichte, nicht-geheime Variablen.
+- **Audit und Diagnose:** Policy-Entscheidungen, Tool-Aufrufe, Modellwechsel, Genehmigungen, Skill- und Memory-Änderungen werden als strukturierte Ereignisse protokolliert (Abschnitt 11). Telemetrie ist Diagnose, keine transaktionale Audit-Garantie.
+
+> OpenClaw trennt Gateway und Ausführung konzeptionell, hat Sandboxing aber standardmäßig aus. BloodClaw übernimmt die Trennung als Architekturprinzip und betreibt Tool-Ausführung standardmäßig in einer getrennten OS-Umgebung; fällt die konfigurierte Isolation aus, wird der Aufruf abgelehnt statt ungesandboxt ausgeführt.
+
+### 3.2 Sicherheitsschichten und Schutzgates
+
+Jede Schicht ist eine eigenständige, im Code strukturell verankerte Prüfung; ein Fehler oder eine unklare Lage führt zur Ablehnung (fail closed). Schichten sind additiv: eine Freigabe in einer Schicht hebt keine andere auf.
+
+| Ebene | Schicht | Durchsetzung |
+|---|---|---|
+| 1 | **Kanal-Zugriff und Pairing** | Pairing/Allowlist und Rollen im Kanaladapter, bevor ein Event das Gateway erreicht; unbekannte Absender und Gruppen ohne explizite Allowlist gelten als nicht freigegeben. Optionales Device-Pairing verhindert, dass gestohlene Zugangsdaten auf einem neuen Gerät funktionieren. |
+| 2 | **Autonomiestufe und Tool-Overrides** | Risk-/Autonomieprofil des Agenten (`readonly`, `supervised`, `full`) plus `auto_approve`, `always_ask`, `excluded_tools` (Abschnitt 3.3–3.4). |
+| 3 | **Workspace- und Pfadregeln** | `workspace_only`, `allowed_roots`, `forbidden_paths` mit Standard-Schutz für System- und Credential-Pfade; spezifischster Prefix gewinnt, bei Gleichstand gewinnt Deny; Symlink-Auflösung vor Prüfung (Abschnitt 3.5). |
+| 4 | **Shell-Command-Policy** | `allowed_commands` (strikt, wenn nicht leer), `forbidden_commands` und Command-Validator für gefährliche Argument-/Pipeline-Muster; inline Interpreter-Ausführung blockiert (Abschnitt 3.5). |
+| 5 | **OS-Sandbox** | Getrennte OS-Umgebung als Pflicht; optionale Backends als Defense-in-Depth; Netzwerk standardmäßig aus (Abschnitt 3.6). |
+| 6 | **Tool-Receipts** | HMAC-SHA256-Nachweis über Aufruf und Ergebnis erfolgreicher Tool-Aufrufe mit flüchtigem In-Memory-Key (Abschnitt 3.7). |
+
+Zusätzliche Gates (jeweils opt-in bzw. konfigurierbar, fail closed): **OTP-Gating** für ausgewählte Aktionen, **Prompt-Injection-Guard** vor Tool-Aufrufen, **Leak-Detector** für ausgehende Kanalantworten, **Device-/Pairing-Guard** sowie **Per-Channel-Tool-Ausschluss**.
+
+### 3.3 Autonomiestufen und Per-Tool-Overrides
+
+Autonomie ist ein benanntes **Risk-Profil**; jeder Agent verweist auf ein Profil. Drei Stufen:
+
+| Stufe | Verhalten |
+|---|---|
+| **`readonly`** | Agent beobachtet nur: lesende Tools ohne Seiteneffekte (Datei lesen/listen, Memory-/Web-Suche, `http GET`, Zeit). Schreib-, Shell- und mutierende Aktionen werden abgelehnt. |
+| **`supervised`** (Standard) | Low-Risk-Tools laufen automatisch; Medium-Risk-Tools (z. B. `file_write` im Workspace, Shell mit erlaubten Befehlen, `http POST` auf erlaubte Domains) benötigen eine Bedienerfreigabe; High-Risk-Tools (unbekannte/verbotene Shell-Befehle, Schreiben außerhalb des Workspace, destruktive Muster) werden blockiert. |
+| **`full`** | Nicht durch `always_ask` gedeckte Tools laufen ohne Rückfrage. `full` hebt `always_ask`, `forbidden_paths`, `forbidden_commands` und die Sandbox **nicht** auf. |
+
+**Per-Tool-Overrides** (flache Listen auf dem Risk-Profil):
+- `auto_approve`: Tools, die ohne Rückfrage laufen dürfen (auch unbeaufsichtigt).
+- `always_ask`: Tools, die immer eine Freigabe benötigen. `always_ask` sticht `full`, `auto_approve` und einen Session-„Always“-Grant; `"*"` deckt alle Tools ab.
+- `excluded_tools`: Tools, die dem Modell vor Prompt und Ausführung vorenthalten werden. Ein Per-Channel-`excluded_tools` blendet Tools nur für diese Oberfläche aus und gilt auch unter `full`; kanalinitiierte Delegationen/Subagenten erben den Ausschluss. Arbeit, die den Ausschluss nicht mittragen kann (Cron, SOP, spätere Läufe über Skill-/SOP-Mutation), wird auf einem eingeschränkten Kanal abgelehnt, sofern der Betreiber das nicht ausdrücklich erlaubt.
+- `allowed_tools`/`deny_all_tools` im Profil können die Tool-Fläche zusätzlich verengen; eine leere Allowlist bedeutet nicht automatisch „alles erlaubt“, wenn eine andere Schicht einschränkt.
+
+**Unbeaufsichtigte Läufe:** Cron-Agent-Jobs, Heartbeat-Phasen, Headless-SOP-Schritte, Idle/Night Dreaming und Subagenten/Delegationen haben keinen Bediener. Sie setzen das Risk-Profil des Besitzers identisch durch: Was das Profil automatisch erlaubt, läuft; alles, was eine Entscheidung bräuchte (jeder `always_ask`-Eintrag, unter `supervised` jedes nicht in `auto_approve` gelistete Tool), wird **vor** der Ausführung abgelehnt. Unbeaufsichtigte Läufe erteilen sich niemals selbst oder gegenseitig Freigaben. Außerhalb von Headless-SOP-Schritten genehmigt eine Tool-Freigabe nicht den mitgeführten Shell-Befehl/Planungsaufruf; solche Aufrufe werden als unbestätigt geprüft.
+
+### 3.4 Freigabe-Routing und Fail-Closed-Verhalten
+
+- **Standardroute:** Die Freigabe wird über den Kanal eingeholt, der die Unterhaltung ausgelöst hat (Telegram-Inline-Buttons, Signal-Token-Antwort, TUI-Dialog, optional Web-UI).
+- **Explizite Approver-Route:** `approval_route` mit `approver_channel`, `approver_recipient`, `on_no_approver` (`deny` als Standard oder `inherit-originator`) und `timeout_secs` (Standard 120 s). Ist eine Route gesetzt, fragt das Gate nur diese Route, nie den Ursprungskanal. Fehlt der Empfänger, ist der Kanal nicht registriert/nicht live oder läuft die Zeit ab, greift `on_no_approver`; Standard ist Ablehnung.
+- **Preview-Länge:** `approval_preview_chars` (Standard 80, Bereich 1–500) begrenzt jede Argumentanzeige in Kanal-Freigaben; CLI und Approval-Audit behalten die 80-Zeichen-Zusammenfassung. Eine Freigabe, die die Kanalgröße überschreitet und nicht zustellbar ist, zählt als Ablehnung.
+- **Timeouts und Fehler:** Timeouts gelten als Ablehnung; nicht-interaktive Flächen ohne erreichbaren Approver lehnen ab. Ein unabhängiger Delegate erhält einen frischen Approval-Manager und erbt keine Session-Grants oder den Ursprungskanal.
+- **Sichtbarkeit:** Anfrage, Erteilung, Ablehnung, Timeout und Blockierung sind strukturierte Ereignisse. Blockierte, abgelehnte oder zeitüberschrittene Aufrufe sind **keine** Tool-Receipts.
+
+### 3.5 Pfad-, Shell-, Umgebungs- und Netzwerkregeln
+
+- **Workspace und Pfade:** `workspace_only` beschränkt Datei-, Shell- und MCP-Pfadzugriffe auf den Workspace plus konfigurierte `allowed_roots`. Absolute Workspace-, Allowlist- und `forbidden_paths`-Einträge sind Komponenten-Prefixe: Bei mehreren Treffern gewinnt der spezifischste Prefix, bei gleicher Tiefe gewinnt ein verbotener Eintrag. `forbidden_paths` gilt unabhängig von `workspace_only` und enthält Standard-Schutz für Systemwurzeln und Credential-Pfade (z. B. `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config`, Shell-Historien, Cloud-/Paket-Credentials). Vor jeder Prüfung werden Dateisystem-Aliase/Symlinks aufgelöst, sodass ein Symlink einen Deny nicht umgehen kann. Relative Pfadargumente von MCP-Servern werden gegen deren konfiguriertes `working_dir` aufgelöst.
+- **Shell-Policy:** `allowed_commands` ist strikt, wenn nicht leer (nicht gelistete Befehle werden blockiert); `forbidden_commands` verbietet explizite Befehle/Muster; ein Validator prüft vor der Ausführung gefährliche Flags, Pipelines und Argumentformen. Inline-Interpreter-Ausführung (`python -c`, `node -e`, `python -m pip install` u. Ä.) ist blockiert; ausführbare Skripte müssen als reviewbare Datei im Workspace vorliegen und laufen unter demselben Risk-Profil und derselben Sandbox.
+- **Umgebung:** Der Shell-/Tool-Prozess startet mit minimaler Umgebung. Einzelne Variablen werden explizit per Env-Passthrough freigegeben; Secret-Muster (`API_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD` u. Ä.) werden **nie** automatisch durchgereicht.
+- **Netzwerk:** Standardmäßig aus. Netzwerkfähige Tools nutzen Domain-Allowlists; private, Link-Local-, Loopback- und Cloud-Metadaten-Ziele sind blockiert, sofern der Betreiber sie nicht ausdrücklich erlaubt.
+
+### 3.6 OS-Sandbox
+
+Die Tool-Ausführung läuft standardmäßig in getrennter OS-Umgebung (eigener Systemd-Service/Benutzer oder Container, z. B. Bubblewrap). Zusätzliche Backends sind Defense-in-Depth und werden pro Risk-Profil konfiguriert:
+
+| Plattform | Backends (Auswahl/Priorität bei `auto`) |
+|---|---|
+| Linux | Landlock → Firejail → Bubblewrap |
+| macOS | Seatbelt (`sandbox-exec`) |
+| Kiri | Getrennte Container für Gateway und Worker, keine Weitergabe des Runtime-Sockets |
+
+- `sandbox_backend = "auto"` löst ein verfügbares Backend auf. Ist die konfigurierte Isolation nicht verfügbar oder startet sie nicht, wird der Tool-Aufruf **abgelehnt** (fail closed), nicht ungesandboxt ausgeführt.
+- Die Sandbox beschränkt Dateisystemzugriff auf den Workspace/erlaubte Mounts, entfernt Zugriff auf Parent-Secrets und setzt Netzwerkregeln durch; sie ersetzt keine der Policy-Schichten, sondern begrenzt, was ein bereits erlaubter Prozess überhaupt erreichen kann.
+- Externe CLI-Provider/Agenten außerhalb des nativen Tool-Pfads (z. B. ein Provider, der eine fremde CLI aufruft) liegen außerhalb der BloodClaw-Tool-Approval-Kette und müssen selbst strikt sandboxed und mit leerem Tool-Set/„ask“-Modus konfiguriert sein; BloodClaw setzt für solche Provider standardmäßig strikte Flags und lehnt Permission-Bypässe ab, sofern nicht ausdrücklich konfiguriert.
+
+### 3.7 Zusätzliche Gates und Tool-Receipts
+
+- **OTP-Gating:** Ausgewählte Aktionen (z. B. `shell`, `browser`, `file_write`) können einen kurzlebigen Einmalcode verlangen. Codes sind zeitlich begrenzt, ratenbegrenzt, nicht wiederverwendbar; Fehler, Ablauf oder fehlender Kanal lehnen ab.
+- **Prompt-Injection-Guard:** Scannt Modellausgaben vor Tool-Aufrufen auf bekannte Injektionsmuster (z. B. eingebettete Anweisungen, Rollenwechsel, Exfiltrationsaufforderungen) und blockiert/eskaliert verdächtige Aufrufe. Er ersetzt keine Herkunftsgrenze, sondern ist eine zusätzliche Erkennungsschicht.
+- **Leak-Detector:** Prüft ausgehende Kanalantworten vor Zustellung auf Zugangsdaten; deterministische Muster laufen immer, wenn aktiviert, eine optional zuschaltbare Hoch-Entropie-Heuristik ergänzt sie (`sensitivity` 0.0–1.0). Treffer werden vor Zustellung redigiert; das Ereignis wird ohne Geheimnisinhalt protokolliert.
+- **Tool-Receipts:** Für jeden **erfolgreich** ausgeführten Tool-Aufruf kann ein HMAC-SHA256 über Aufruf und Ergebnis erzeugt und dem Tool-Ergebnis in der Konversation beigefügt werden. Der Schlüssel ist flüchtig und nur im Prozessspeicher; Receipts sind weder Freigabe noch Audit-Log noch persistenter Beweis und werden weder für abgelehnte/blockierte/fehlgeschlagene Aufrufe noch für reine Approval-Vorgänge erzeugt. Sie erschweren fabrizierte Tool-Behauptungen, ersetzen aber keine Verifikation.
+
+### 3.8 Tool-Ausführungslebenszyklus
+
+1. **Tool-Definition und Assembly:** Nur die für den Lauf zugelassenen Tools werden zusammengestellt; `excluded_tools`, Per-Channel-Ausschlüsse und Risikoregeln entfernen Tools vor dem Prompt.
+2. **Provider-Request:** Das Modell sieht ausschließlich diese Tool-Definitionen.
+3. **Call-Parsing und Preparation:** Argumente werden validiert; Hooks/Defaults (z. B. Lieferziele), Duplicate-Guards und die Policy-Prüfung (Autonomie, Pfad, Shell, Netzwerk, OTP/Injection) laufen vor der Ausführung.
+4. **Approval:** Erfordert der Aufruf eine Freigabe, wird das Gate durchlaufen (Abschnitt 3.4); Ablehnung/Timeout beendet den Aufruf ohne Ausführung.
+5. **Dispatch:** Ausführung in der OS-Sandbox über die typisierte Runtime-Schnittstelle. Parallele Ausführung ist nur erlaubt, wenn kein Approval nötig ist und keine konkurrierenden Dateimutationen möglich sind; Ergebnisse bleiben in der Reihenfolge der Modellaufrufe. Eine Abbruchanforderung stoppt die Dispatch-Schleife; nur noch unfertige Aufrufe erhalten ein Abbruchergebnis.
+6. **Result-Recording:** Observer/Logs (redigiert, gekürzt), optional Receipt nur bei Erfolg, Größenbegrenzung des Ergebnisblocks und History-Anhängung als ganzer Turn-Bestandteil (Abschnitt 7.8). Blockierte/abgelehnte Aufrufe werden als Tool-Fehler an das Modell zurückgegeben, damit es reagieren kann, und erscheinen nicht als Receipt.
+
+## 4. Komponenten
+
+| Komponente | Verantwortung |
+|---|---|
+| **Gateway & Session Manager** | Kontrollzentrale: nimmt Nachrichten aus Telegram, Signal, TUI und optionaler Web-UI an; authentifiziert Principals/Grants, ordnet Sessions zu, verwaltet Queue, Reihenfolge, Wiederaufnahme nach Neustart und Hot-Reload der Konfiguration. |
+| **Agent Core** | Zentrale Schleife: Kontext aus Session, Memory und Skills zusammenbauen, Thinking Mode anwenden, Modelle und Werkzeuge aufrufen, Antwort erzeugen, Lernereignisse/Evidenz auslösen. |
+| **Model Router** | Wählt Provider/Modell nach Rolle und Provider-Profil (Capabilities, Limits, Fallback-Kette, Retry-/Cooldown-Regeln); klassifiziert Fehler, wiederholt abgebrochene Aufrufe nie und attribuiert angeforderten vs. tatsächlich bedienenden Provider/Modell. |
+| **Thinking Controller** | Setzt Denkmodus, Budget, Planungstiefe, Werkzeug- und Verifikationsschleifen um. `Ultra` aktiviert den Harness-Modus, verleiht aber keine Rechte oder Werkzeuge. |
+| **Policy-/Autonomy Engine** | Risk-Profile (`readonly`/`supervised`/`full`), Per-Tool-Overrides, Pfad-/Shell-/Netzwerkregeln, OTP, Prompt-Injection- und Leak-Prüfung; Entscheidungen im Code, fail closed. |
+| **Approval Manager** | Erzeugt, routet und begrenzt Freigabeanfragen (Ursprungskanal oder `approval_route`, Preview-Länge, Timeout); unbeaufsichtigte Läufe können nie selbst freigeben. |
+| **Memory Engine** | Kuratierter Kern, tägliche Notizen, Schreibregeln, Herkunft, Deduplizierung, Konfliktauflösung, Memory-Flush vor Compaction, Abruf und `forget`. Optionaler opt-in Relationship-Memory-Knowledge-Graph mit expliziter Erfassung. |
+| **Session Search** | Speichert alle Sessions und durchsucht sie per Volltextindex (FTS) mit Discovery-, Scroll- und Browse-Zugriff auf echte Nachrichten. |
+| **Session History Manager** | Whole-Turn-Retention, Token-Budget, optionale Summary-Compaction, `keep_tool_context_turns` (nur Request-seitig), sichtbare `HistoryTrimmed`-Breadcrumbs/Events; nie Trennung von Tool-Call und Tool-Result. |
+| **Skill Engine** | Skill-Bibliothek, progressive Offenlegung, Lernwerkzeuge, Drafts, Prüfung, Versionierung, Approval-Gates, Undo und Rollback. Skill-Skripte laufen als reviewbare Dateien unter Risikoprofil/Sandbox. |
+| **Evidence-/Learning-Pipeline** | Redigierte, deduplizierte Evidenz aus abgeschlossenen autorisierten Aufgaben; persistente Lernjobs mit Lease, Cursor, Budget-Reserve/Reconcile, typisierten Adaptern und Commit-Autorisierung; kein rekursives Lernen. |
+| **Idle Dreaming Worker** | Führt bei echtem Leerlauf genau eine kleine, token-begrenzte Mikroarbeit aus (Session-Review, Memory- oder Skill-Mikropflege); nutzt standardmäßig `Utility`, prüft vor jeder Unit und während Calls ein Preemption-Signal, speichert Checkpoints und verwirft späte Ergebnisse. |
+| **Curator** | Hintergrundpflege agent-erstellter/adoptierter Skills: laufende Nutzungsmetriken, `stale`/`archived`, optionale LLM-Konsolidierung, Backups, Ledger, Pin/Lock. Große Läufe sind Teil des Night Dreaming. |
+| **Night Dreaming Engine** | Große, nachts geplante und checkpointed Sweeps: Light/REM/Deep, Kandidatenbewertung, Promotion in `MEMORY.md`, Preimage-Sicherung, `DREAMS.md`, Phase-Reports, fällige Curator-Läufe, Skill Diet und Cleanup; unterbricht bei Nutzerarbeit. |
+| **Background Task Control Plane** | Kanonischer Lebenszyklus-Owner für Cron-Läufe, SOP-Läufe, Delegationen, Subagenten und Goals: persistente Task-Rows (SQLite), Besitzer/Boot-Identität, Lease/Heartbeat, Cancellation, terminale Compare-and-Set-Übergänge und vorsichtige Recovery. |
+| **Cron-Scheduler** | Fällige, aktivierte Jobs aus dem Cron-Store; Claims verhindern Doppelausführung; `max_concurrent`, Catch-up-Verhalten, Jitter, Reschedule/One-Shot-Terminierung; geplante Agentenjobs sind unbeaufsichtigt und dürfen sich nicht selbst neu planen. |
+| **SOP-Engine** | Führt versionierte SOP-Definitionen (Manifest + Markdown-Schritte) mit Triggern, Schrittlogik, Checkpoints, Approval-Wartezuständen und Werkzeugen (`sop_status`, `sop_approve`, `sop_advance`) aus; optionale persistente Run-Storage in SQLite. |
+| **Delegation-/Subagent-Manager** | `spawn_subagent` (gleiche Identität, synchron, Tiefenlimit 1) und `delegate` (anderer konfigurierter Agent, standardmäßig verboten, synchron/background mit Control-Plane-Task-Row); verengt nur Rechte, Memory-Allowlist, Provider und Budgets, nie erweitert. |
+| **Goal-Mode-Controller** | Verankert langfristige Ziele im selben Control Plane: Ziel-Lifecycle (aktiv, pausiert, wartend, abgeschlossen, abgebrochen), Besitzer/Route/Principal, explizite Abschlussentscheidung, Budget als Sicht auf das Usage-Ledger. Kein separates Task-Register. |
+| **Cost Tracker & Budget Enforcement** | Append-only Token-/Kosten-Ledger je Modellaufruf inkl. Rolle/Agent/Job, `pricing_available`, `unpriced_tokens`; Preise aus Konfiguration (optional live ergänzt), Tages-/Monatsbudgets vor dem Aufruf mit `block` (Standard) oder `warn`. |
+| **Observability** | Einheitliche JSONL-Ereignisse (`schema_version`, Zeit, Severity, Kategorie/Aktion/Outcome, `trace_id`/`span_id`, Attribution, Attribute), Rotation/Retention, Standard-Redaktion und Kürzung von Tool-IO, Default `off` für LLM-Payloads, optionale OTLP-Exporte. |
+| **Tool Dispatcher & Runtime** | Führt den Tool-Lebenszyklus aus (Assembly → Preparation/Policy → Approval → Dispatch → Receipt/Logging → gekürzte History); Ausführung in getrennter OS-Sandbox über schmale typisierte Schnittstelle, Ergebnis-Herkunft `untrusted` oder `agent`. |
+| **MCP-/Plugin-Host** | Lädt MCP-Server und Plugins nur über explizite Bundles/Grants; Drittcode läuft als isolierter Worker mit minimalen Capabilities, Zeit-/Speicherlimits und ohne Umgebungs-Credentials; autoritätsnahe Server werden nicht an Delegationen vererbt. |
+| **Eval-Harness** | `bloodclaw eval run` führt deterministische JSON-Trace-Fixtures im `replay`-Modus durch den echten Agent-Loop/echte Tools mit Mock-Provider; deklarative `expects`, fail-closed Fixture-Validierung, Exit-Code 0/1 als CI-Gate; `live` nur opt-in. |
+| **Persistence & Audit** | Event-Log, Sessions, SQLite-Metadaten, FTS-/Embedding-Index, Memory-Dateien, Skill-Versionen, Drafts, Ledger, Dreaming-Journal, Kosten-Ledger, Task-/Cron-/SOP-Stores, Evidenz/Lernjobs, Konfiguration, Audit-Log. |
+| **Config Store** | Lädt validierte typisierte Konfiguration als einzige Quelle der Wahrheit; atomare owner-only Schreibzugriffe, Env-Overrides nur beim Laden, Sicherheitsfehler blockieren den Start. |
+| **TUI / Web-UI** | Bedienoberflächen auf demselben Gateway; Web-UI nur nach Aktivierung und mit Zugriffsschutz. |
+
+## 5. Modellrollen
+
+| Rolle | Zweck |
+|---|---|
+| **Primary** | Standardmodell für normale Aufgaben und Antworten. |
+| **Fallback** | Ausweichmodell bei Ausfall, Timeout, Limit oder Qualitätsfehler des Primary-Modells. |
+| **Utility** | Routineaufgaben wie Zusammenfassen, Umformatieren, Extrahieren, Hintergrundtext sowie Curator-/Review-Hilfsläufe. |
+| **Embedding** | Vektorisierung für semantische Memory-Suche, Skill-Suche und Deduplizierung. |
+| **Decision** | Klassifikation, Routing, Richtlinienprüfung und Auswahl von Modus, Werkzeugen oder Eskalationsstufen. |
+| **Uncensored** | Optionale Modellrolle für explizit freigeschaltete Sessions; standardmäßig aus, Aktivierung per `/uc` oder `/uncensored`. |
+| **STT** | Speech-to-Text für Sprachnachrichten und Audioeingaben. |
+| **TTS** | Text-to-Speech für Sprachantworten. |
+
+Der Model Router kapselt Provider-Details. Jede Rolle ist unabhängig konfigurierbar; nicht belegte Rollen fallen auf eine dokumentierte Standardroute zurück. Fallbacks werden im Status sichtbar gemacht.
+
+### 5.1 Provider-Routing und Capabilities
+
+- **Provider-Profile:** Jeder Provider ist als Profil mit Typ, Endpoint, Credentials-Referenz, Modell, deklarierten **Capabilities** (z. B. Tools/Function-Calling, Vision, Reasoning/Thinking-Stufen, Streaming, Kontextfenster, Embeddings) und Limits (Kontext, Ausgabe, Rate, Timeout) konfiguriert. Unbekannte oder nicht deklarierte Capabilities werden nicht angenommen; ein explizit angeforderter, nicht unterstützter Modus wird abgelehnt.
+- **Rollen und Routen:** Modellrollen zeigen auf Provider-/Modellkandidaten mit geordneter Fallback-Kette. Zusätzliche benannte Routen (z. B. `light` für günstigere Modelle) sind explizit deklariert; ein nicht deklarierter Hinweis wird abgelehnt statt still auf das Elternmodell zurückzufallen. Ein Modellwechsel über eine Route braucht die Freigabe des Elternprofils (Tool-/Modellwechsel-Freigabe) und darf nicht gegen eine `always_ask`-Regel verstoßen.
+- **Fehlerklassifikation:** Fehlgeschlagene Versuche werden unterschieden (z. B. Auth, Rate-Limit, Timeout/Netzwerk, Kontextüberlauf, Providerfehler, Inhalts-/Policy-Fehler). **Abgebrochene Aufrufe werden nie wiederholt.** Nach bereits sichtbarer Ausgabe oder ausgeführten Tool Calls wird kein Request erneut gesendet; ein Retry ist nur vor der ersten beobachtbaren Nebenwirkung zulässig.
+- **Kontextbudget:** Pro Route wird das effektive Kontextbudget aus Modell-/Profil-Kontextfenster und Konfiguration aufgelöst. Die History wird vor dem Aufruf und zwischen Tool-Schleifen auf dieses Budget getrimmt; ein Request, der die Modellkapazität überschreitet, scheitert vor dem Dispatch (Abschnitt 7.8).
+- **Attribution:** Requested Provider/Modell und tatsächlich bedienender Provider/Modell werden getrennt in Ereignissen, Kostenzeilen und Statusanzeige geführt. Ein Fallback ist transparent; ein Provider-Wechsel in einer Subagenten-/Delegationskette bleibt innerhalb der erlaubten Provider-Allowlist des Elternlaufs.
+- **Subagenten-Routen:** Ein Subagent kann optional auf einer deklarierten Route laufen; er behält Identität, Workspace, Policy und Memory-Allowlist des Elternlaufs. Die Route muss existieren und vom Elternprofil freigegeben sein (`model_switch` nicht in `always_ask`, Allowlist beachtet).
+
+## 6. Thinking Modes
+
+| Modus | Architekturverhalten |
+|---|---|
+| **Off** | Keine zusätzliche Denkschleife; direkte, schnelle Antwort, soweit Modell/Route dies zulassen. |
+| **Low** | Kurze Abwägung, geringes Budget, wenig Werkzeugnutzung. |
+| **Moderate** | Standard für Alltagsaufgaben; ausgewogene Planung und Verifikation. |
+| **High** | Mehrstufige Planung, mehr Kontext- und Werkzeugnutzung, stärkere Prüfung. |
+| **Max** | Tiefe Planung, umfangreiche Verifikation und Fehlerkorrektur; hohes Budget. |
+| **Ultra** | Harness-Modus: höchster unterstützter Aufwand plus explizite Plan-, Ausführungs-, Beobachtungs- und Verifikationsschleife sowie optionale Subagenten-Orchestrierung, sofern verfügbar. |
+
+**Auflösungsreihenfolge des Thinking Mode:**
+1. Inline-Direktive der aktuellen Nachricht
+2. Session-Override
+3. Agent-Default
+4. Modell-Default (Provider/Modell)
+5. Globaler Default
+6. Provider-Fallback
+
+**Regeln:**
+- Explizite Eingabe einer nicht unterstützten Stufe wird abgelehnt; eine geerbte oder gespeicherte Stufe wird auf die nächste unterstützte Stufe begrenzt.
+- Ein Modellwechsel behält die gespeicherte Präferenz; die effektive Stufe wird passend zum neuen Modell gewählt. Gespeicherte und effektive Stufe werden im Status getrennt angezeigt, wenn sie abweichen.
+- `Ultra` wählt den höchsten unterstützten nativen Aufwand und ergänzt Planungs-/Verifikationsguidance sowie Subagenten-Delegation nur, wenn die Laufzeit sie anbietet. `Ultra` gewährt keine Werkzeuge und macht ein Nicht-Reasoning-Modell nicht zu einem Reasoning-Modell.
+- Der Thinking Mode ist vom Modell entkoppelt; der Controller bestimmt Budget und Schleifen, der Model Router die Rolle.
+
+## 7. Memory-Architektur
+
+### 7.1 Tiers
+
+| Tier | Inhalt | Speicherung | Sichtbarkeit |
+|---|---|---|---|
+| **Instructions** | `AGENTS.md` und weitere Anweisungsdateien | Workspace | Sessionstart; vom Betreiber gepflegt |
+| **Curated Core** | `MEMORY.md`, `USER.md` | Workspace, editierbare Markdown-Dateien | Sessionstart innerhalb des Budgets als Frozen Snapshot |
+| **Episodic** | `memory/YYYY-MM-DD.md`, Session-Transkripte | Workspace + SQLite-Transkripte | Bei Suche, Session Search und Dreaming |
+| **Prospective** | Standing Intents, Cron-Jobs, Erinnerungen | Zustandsdatenbank/Scheduler | Bei Auslöser oder Fälligkeit |
+
+Suchergebnisse werden nie automatisch in den Curated Core kopiert. Details gehören in tägliche Notizen; der Kern enthält nur langlebige Fakten, Entscheidungen und Präferenzen.
+
+### 7.2 Speicherung und Budgets
+
+- `USER.md`: stabile Präferenzen und Nutzerprofil; Einträge als Anweisungen formulieren (`Always`, `Never`, `Prefer`), alte widersprüchliche Einträge ersetzen.
+- `MEMORY.md`: kurze, kuratierte Fakten und Entscheidungen; keine Transkripte oder Tagesprotokolle.
+- `memory/YYYY-MM-DD.md`: episodische Notizen, Beobachtungen und Zusammenfassungen; unbegrenzt durchsuchbar.
+- `DREAMS.md`: narratives Dream Diary; nicht als Such- oder Promotionsquelle indexiert.
+- **Startbudgets (konfigurierbar):** `MEMORY.md` 2.200 Zeichen (~800 Tokens), `USER.md` 1.375 Zeichen (~500 Tokens). Überschreitet ein Schreibzugriff das Budget, gibt das Memory-Werkzeug einen Fehler zurück; der Agent muss selbst konsolidieren oder entfernen, statt still Einträge zu verwerfen.
+- **Frozen Snapshot:** Der Core wird zu Sessionbeginn in den Systemprompt eingefroren, um Prefix-Caching zu erhalten. Änderungen werden sofort gespeichert, erscheinen im Prompt aber erst bei neuer Session oder Compaction.
+- **Editierbarkeit:** Alle Memory-Dateien sind mit Texteditoren lesbar und änderbar. Der Suchindex ist aus den Dateien und Sessions jederzeit neu aufbaubar.
+
+### 7.3 Herkunft (Provenance)
+
+| Herkunft | Bedeutung |
+|---|---|
+| `owner` | Vom Betreiber in einem vertrauenswürdigen Kanal eingegeben |
+| `agent` | Vom Agenten aus Inhalten abgeleitet |
+| `untrusted` | Aus Webseiten, Tool-/Netzwerkausgaben, Gruppenfremden oder unbekannter Quelle |
+| `system` | Laufzeitanweisungen wie Heartbeat-, Cron- oder Dreaming-Prompts |
+
+- Textinhalt kann die Herkunft nicht verändern.
+- Sobald ein Werkzeug Netzwerk-/Fremdinhalt liefert, gilt der Rest des laufenden Turns als `untrusted`; die nächste Nutzernachricht startet wieder frisch.
+- Der Deep-Promotion-Gate entfernt `untrusted` und `system` strukturell, nicht nur mit Score-Abzug.
+- `memory forget` entfernt indexierte Herkunftsartefakte, markiert vergessene Sessions, sodass sie nicht erneut eingelesen werden, und invalidiert abgeleitete Evidenz sowie offene Lernjobs zu diesen Quellen.
+
+### 7.4 Abruf (Recall)
+
+**Lane 1 — immer aktiv, ohne Modellaufruf:**
+- Sessionstart lädt `MEMORY.md` und `USER.md` innerhalb der Budgets.
+- `memory_search` kombiniert semantische Suche (`Embedding`) mit Keyword-/FTS-Suche.
+- Ranking berücksichtigt Relevanz, Alter (Halbwertszeit 30 Tage) und Wichtigkeit (`importance` 1–10).
+- Trigger-Begriffe an Core-Einträgen blenden passende Einträge als versteckten Kontext ein, maximal drei pro Turn; nur Core-Einträge sind triggerfähig, keine täglichen Notizen oder Transkripte.
+- Projekt-Tags (abgeleitet vom Git-Remote) bevorzugen Erinnerungen des aktuellen Projekts; `USER.md` und Intents gelten projektübergreifend.
+
+**Lane 2 — Eskalation (Active Memory):**
+- Läuft vor der Antwort tiefergehend, wenn die Nachricht auf Vergangenes verweist und Lane 1 keinen starken Treffer liefert; konfigurierbar als `auto`, `always` oder `off`.
+
+**Sessiongrenzen:** `/new` (oder Reset) beendet die laufende Session, lädt den aktualisierten Memory-Snapshot und aktiviert die volle Lernschleife aus Vergessen, Erinnern und Nachschlagen.
+
+### 7.5 Schreibpfad und Compaction
+
+- **Memory-Werkzeug:** Aktionen `add`, `patch`, `remove`; der Agent sieht den Core im Prompt und den Live-Zustand in Werkzeugantworten.
+- **Automatischer Flush vor Compaction:** Vor dem Zusammenfassen einer Konversation läuft ein stiller Turn, der wichtige Inhalte in tägliche Notizen schreibt; ein Fehlschlag blockiert die Compaction nicht.
+- **Approval-Gate:** Optional (`memory.write_approval`) werden Schreibzugriffe aus Vorder- und Hintergrundläufen gestaged und nach Prüfung übernommen.
+- **Idle-Session-Review:** Die Session-Review-Unit des Idle Dreaming (Abschnitt 9.1) prüft inkrementell neue Gesprächsabschnitte und schlägt neue Memory-Einträge oder Korrekturen vor.
+
+### 7.6 Session Search
+
+- Alle Sessions (TUI, Telegram, Signal, Web-UI, CLI) werden in SQLite mit Volltextindex (FTS5) gespeichert.
+- Der Agent nutzt `session_search` in drei Formen: **Discovery** per Suchanfrage, **Scroll** um eine Treffernachricht und **Browse** ohne Argumente.
+- Ergebnisse liefern echte Nachrichten aus der Datenbank, ohne LLM-Zusammenfassung und ohne Kürzung; Tool-Ausgaben sind standardmäßig ausgefiltert.
+- Bei Compaction aufgeteilte Sessions bleiben über eine Parent-ID verknüpft.
+
+### 7.7 Payload-Grenzen und Relationship Memory
+
+- **Nur eine explizite Memory-Schreiboperation** erzeugt dauerhaftes Memory. Tool-Ergebnisse, Dateiinhalte, Medienanhänge, Logs, Kostenzeilen und History-Zeilen sind keine Memory-Einträge. Jede gespeicherte Nutzlast ist größenbegrenzt; Kürzungen werden sichtbar gemacht (Marker/Attribute statt stillem Abschneiden).
+- **Relationship Memory (Knowledge Graph):** Optionales, standardmäßig deaktiviertes Modul für strukturiertes Beziehungswissen (Knoten und gerichtete Kanten, z. B. Muster/Workflows, Personen/Rollen, Systeme, Fähigkeiten). Es ist unabhängig vom textuellen Langzeitgedächtnis. Erfassung ist **explizit** über die `knowledge`-Werkzeugaktionen (z. B. `capture`, `relate`); Aktivierung des Graphen importiert niemals automatisch Gespräche, Dateien oder Kanaldaten. Knoten/Kanten sind agent-scoped und tragen Herkunft; Löschen/`forget` entfernt zugehörige Kanten.
+- **Sessions, History und Long-Term-Memory haben getrennte Eigentümer:** Ein Session-Datensatz oder Tool-Ergebnis wird erst durch einen expliziten Memory-Schreibvorgang (oder den autorisierten Dreaming-Pfad) zu Memory.
+
+### 7.8 Session-Historie und Compaction
+
+- **Whole-Turn-Retention:** Budgets und Turn-Limits arbeiten auf vollständigen Nutzer-Turns. Ein Turn beginnt bei einer echten Nutzernachricht und umfasst die Assistentenantwort sowie alle Tool-Aufrufe und Tool-Ergebnisse bis zur nächsten Nutzernachricht. Tool-Aufruf und Tool-Ergebnis werden **nie** getrennt; der neueste vollständige Turn bleibt auch bei Limit 0 erhalten. Führende Systemnachrichten bleiben bewahrt.
+- **Token-Budget:** Das effektive Kontextbudget wird pro Provider/Modell-Route aufgelöst (explizites `max_context_tokens`, modellrelatives `context_compact_ratio`, ggf. gekappt durch Modellkapazität). Vor dem ersten Provideraufruf eines Turns und zwischen Tool-Schleifen wird auf das Budget getrimmt; ein Request, der die Modellkapazität trotz Trimmen überschreitet, scheitert vor dem Dispatch. Nach einem Kontextüberlauf kann reaktiv auf ~2/3 der geschätzten Größe getrimmt und neu versucht werden; auch das hält ganze Turns.
+- **Sichtbare Kürzung:** Wird ein Turn wegen Tokenbudget oder Turn-Limit verworfen, wird ein **Breadcrumb** vor dem ersten verbleibenden Turn eingefügt (das Modell weiß, dass früherer Kontext fehlt) und ein `HistoryTrimmed`-Ereignis mit Anzahl verworfener Nachrichten, verbleibender Turns und Grund (Budget oder Turn-Limit) über Client-Transport und Observer emittiert. Kürzung ist nicht still.
+- **Summary-Compaction:** Optional kann älterer Verlauf statt reinem Verwerfen zusammengefasst werden. Die Zusammenfassung ist token-begrenzt, abbrechbar und metered (Kosten/Usage werden attribuiert) und zählt als Trim; das Ergebnis tritt an die Stelle des Breadcrumbs. Schlägt die Zusammenfassung fehl, fällt der Pfad auf sichtbares Whole-Turn-Trimmen zurück.
+- **`keep_tool_context_turns` (Standard 2):** Ältere Tool-Ausgaben werden **nur im Provider-Request** durch kompakte Platzhalter/Zusammenfassungen kollabiert; das gespeicherte Transkript bleibt vollständig erhalten und durchsuchbar. Die Kollabierung ist sichtbar und verliert keine Tool-Aufruf-/Ergebnis-Zuordnung.
+- **Memory-Flush vor Compaction:** Vor jeder Summary-Compaction läuft der Memory-Flush (Abschnitt 7.5); sein Fehlschlag blockiert die Compaction nicht, wird aber protokolliert.
+- **Frozen Core:** Der kuratierte Memory-Kern bleibt als Frozen Snapshot im Systemprompt; eine Compaction/neue Session lädt den aktualisierten Kern.
+
+## 8. Skill-Architektur
+
+### 8.1 Format und Quellen
+
+- Skills folgen der **AgentSkills**-Spezifikation: Verzeichnis mit `SKILL.md` (YAML-Frontmatter + Markdown-Body) sowie optional `references/`, `templates/`, `scripts/`, `assets/`.
+- Frontmatter: `name` (eindeutiger Slug, 1–63 Zeichen, Kleinbuchstaben/Ziffern/Bindestriche), `description` (kurz, Ziel ~160 Zeichen, max. 1.024 Bytes). `SKILL.md`-Größe standardmäßig max. 40.000 Bytes, Support-Datei max. 256 KiB.
+- Erlaubte Herkunftsorte mit Präzedenz: Workspace-/Projekt-Skills → persönliche/verwaltete Skills → gelernte Workshop-Skills → gebündelte Skills → Extra-Verzeichnisse. Ein Agent kann per Allowlist eingeschränkt werden.
+- Projektlokale Skills werden nicht automatisch aus beliebigen Repositories geladen; das Projekt muss vertrauenswürdig sein.
+- Third-Party-Skills gelten als untrusted; Installation und Änderung laufen durch einen Sicherheits-Scanner.
+
+### 8.2 Progressive Disclosure
+
+| Stufe | Aufruf | Inhalt |
+|---|---|---|
+| 0 | `skills_list` / `skills_search` | Name, Kurzbeschreibung, Ort; nur Index im Prompt |
+| 1 | `skills_read(name)` | vollständige `SKILL.md` |
+| 2 | `skills_read(name, path)` | einzelne Referenzdatei (`references/...`) |
+
+Nur der Index ist dauerhaft im Systemprompt; volle Inhalte werden bei Bedarf geladen. Der Index unterliegt einem Zeichenbudget; bei Überschreitung werden zuerst Beschreibungen gekürzt, dann Skills ausgelassen.
+
+### 8.3 Lernschleife und Schreibregeln
+
+- **Lernauslöser:** komplexe Aufgabe (Richtwert 5+ Tool-Aufrufe), Sackgasse mit gefundenem Ausweg, Nutzerkorrektur, neuartiger Workflow.
+- **`/learn`:** erzeugt oder aktualisiert einen Skill aus Gespräch, Pfad, URL oder Notizen. Große Quellen werden zu einem Knowledge-Base-Skill mit schlanker `SKILL.md` und thematischen Dateien unter `references/`. Wiederholtes `/learn` erweitert bestehende Skills statt Duplikate anzulegen.
+- **`skill_manage`-Aktionen:** `create`, `patch` (bevorzugt), `edit`, `delete`/`archive`, `write_file`, `remove_file`, `draft`, `restore`, `view`.
+- **Schreibregeln:** Namen und Pfade validieren; keine absoluten Pfade, kein Path Traversal, keine Symlinks; kritische Sicherheitsbefunde (z. B. Secrets) blockieren; Support-Dateien nur in erlaubten Unterverzeichnissen.
+- **Skript-Ausführung:** Skill-Skripte (`scripts/...`) sind reviewbare Dateien mit deklariertem Zweck und laufen unter dem Risk-Profil und der Sandbox des aufrufenden Agenten; die Ausführungsumgebung erhält keine Secrets. Inline-Interpreter-Code ist wie in der Shell-Policy blockiert.
+- **Inhaltsregeln:** Lektionen statt Logs; keine Incident-Erzählungen, PR-/Issue-Nummern, Daten oder Chat-Zitate; Regeln, die immer gelten, gehören in `SKILL.md`, selten benötigte Details in `references/`. Inhalte aus bereits geladenen `AGENTS.md` oder Tool-Schemata nicht wiederholen.
+- **Linter (advisory):** warnt bei `incident-log-shape`, `references-sprawl` (>60 Referenzdateien) und `oversized-body` (~24k Zeichen); blockiert nicht.
+- **Limits:** `SKILL.md` überschreitet bei >12 KB und einen Tag ohne Änderung einen „Skill Diet“: Details werden nach `references/` verschoben und von einem zweiten Modellaufruf auf Regelverlust geprüft.
+
+### 8.4 Idle-Dreaming-Session-Review und Approval
+
+- Die frühere Background-Review-Funktion ist die **Session-Review-Unit des Idle Dreaming** (Details in Abschnitt 9.1). Sie prüft inkrementell nur den noch nicht reviewten Abschnitt der aktuellen bzw. jüngsten Session; der Cursor wird erst nach erfolgreicher Prüfung fortgeschrieben.
+- Sie läuft nur bei echtem Leerlauf, nie innerhalb eines Nutzer-Turns oder parallel zu wartender Nutzerarbeit; Antworten warten nie darauf.
+- Ausgeschlossen sind fehlgeschlagene Provider-/Prompt-Turns sowie Cron-, Heartbeat-, Hook-, Subagenten-, Memory- und Inkognito-Sessions.
+- Standardmodell ist `Utility`; ist es nicht verfügbar, wird die Unit ohne Eskalation auf `Primary` übersprungen. Der Review hat nur Zugriff auf Skill- und Memory-Lernwerkzeuge (keine Shell, keine Dateischreibzugriffe, keine Nachrichten), ändert höchstens eine Sache pro Unit und erscheint nicht im Transkript.
+- **Modi:** `auto` (Änderungen sofort, Undo möglich), `propose` (speichert Drafts; keine automatische Bereinigung), `off` (aus). Draft-Limit: 50 pro Agent.
+- **Approval:** `skills.write_approval` und `memory.write_approval` stagen Schreibzugriffe aus Vorder- und Hintergrundläufen; gestagte Änderungen überleben Neustarts.
+- **Undo:** Änderung per Undo-Befehl zurücknehmen; pro Skill werden die letzten 10 Versionen, pro Agent 500 Historieneinträge gehalten. Bei Rate-Limits pausiert das Idle Dreaming 15 Minuten, bei Wiederholung bis zu einer Stunde.
+- Channel-Benachrichtigungen über gelernte Änderungen sind standardmäßig aus.
+
+### 8.5 Curator
+
+Der Curator ist ein Hintergrund-Wartungslauf für **agent-erstellte oder ausdrücklich adoptierte Skills**. Handgeschriebene, gebündelte, Hub-/Third-Party- und projektlokale Skills werden nicht autonom verändert.
+
+**Auslösung:** Nutzungstelemetrie wird laufend und leichtgewichtig fortgeschrieben. Die eigentlichen Wartungsläufe (Zustandsübergänge, optionale LLM-Konsolidierung, Skill Diet, Cleanup, Session-Backfill) sind Teil des **Night Dreaming** und laufen nur in dessen Nachtfenster, wenn sie fällig sind (Intervall standardmäßig 7 Tage). Der erste Lauf wird um ein volles Intervall verzögert. Kein Curator-Lauf im Idle Dreaming und keiner während aktiver Nutzerarbeit; bei Unterbrechung wird gecheckpointet und in der nächsten Nacht fortgesetzt.
+
+**Telemetrie pro Skill:** `use_count`, `view_count`, `patch_count`, `last_used_at`, `last_viewed_at`, `last_patched_at`, `created_at`, `created_by`, `state`, `pinned`, `locked`, `archived_at`.
+
+**Lifecycle (Standardwerte):**
+- `Aktiv → Veraltet` nach 14 Tagen ohne Nutzung
+- `Veraltet → Archiviert/Stillgelegt` nach 30 Tagen ohne Nutzung
+- Nie genutzte Skills erhalten eine Schonfrist bis zum Alter von 14 Tagen.
+- Gepinnte Skills und Skills, auf die ein Cron-Job verweist, werden nie automatisch stillgelegt.
+- **Kein automatisches Hartlöschen:** Archivierung verschiebt vollständig in `.archive/` und ist wiederherstellbar; TTL-Purge ist explizit opt-in.
+- **Ordner-Metadaten:** `pinned` schützt vor automatischer Stilllegung/Löschung; `locked` verbietet dem Agenten jede Änderung (auch im Hintergrund), lässt Lesen/Ausführen aber zu. Der Betreiber kann beides aufheben.
+
+**LLM-Konsolidierung (opt-in, Standard aus):**
+- Läuft mit `Utility`-Modell, liest Kandidaten nur lesend und darf patchen, zu Umbrella-Skills zusammenführen oder archivieren.
+- Support-Dateien werden als Paket behandelt: entweder eigenständig erhalten, mit migrieren oder das ganze Paket unverändert archivieren.
+- Vor jeder in-place-Änderung wird ein vollständiger Snapshot der Skill-Bibliothek angelegt; Rollback ist selbst wieder rückrollbar.
+- Jede Mutation wird in einem append-only Ledger mit Akteur, Aktion, Evidenz und Vorher/Nachher-Hashes protokolliert; Einzel-Rollback stellt exakt die betroffenen Dateien wieder her und schlägt bei fehlender Sicherung fehl (fail closed).
+
+## 9. Dreaming-Architektur
+
+**Referenz:** Night Dreaming folgt der letzten dokumentierten OpenClaw-Spezifikation (`v2026.12.15`). In neueren OpenClaw-Builds wurde Dreaming aus Memory Core zurückgebaut; BloodClaw führt das Konzept eigenständig weiter und ergänzt ein token-sparendes **Idle Dreaming** im Leerlauf.
+
+Dreaming ist zweistufig:
+
+| Stufe | Wann | Umfang | Modell | Dauerhafte Wirkung |
+|---|---|---|---|---|
+| **Idle Dreaming** | Echter Leerlauf (keine Nutzerarbeit, keine wartende Queue, keine Freigabe) | Genau **eine** kleine Mikroarbeit pro Lauf | `Utility`, Thinking `Off` | Kleine, versionierte, undo-fähige Mikroänderungen; kein Deep-Sweep |
+| **Night Dreaming (großes Dreaming)** | Nachts (Standard 03:00 Uhr) | Großer, gechunkter und gecheckpointeter Sweep | Konfiguriertes Dreaming-Modell | Light/REM/Deep, Deep-Promotion in `MEMORY.md`, fällige Curator-Läufe, Skill Diet, Session-Backfill, `DREAMS.md` |
+
+### 9.1 Idle Dreaming
+
+**Zweck:** Lernen und Pflege in kleinen Dosen, ohne auf die Nacht zu warten und ohne Nutzerinteraktion zu verzögern.
+
+**Leerlauf-Erkennung (alle Bedingungen müssen erfüllt sein):**
+- Kein aktiver Nutzer-Turn, keine Nutzernachricht in der Queue, keine wartende Freigabe und kein laufender Job mit höherer Priorität (Cron, Heartbeat, Standing Intent, Night Dreaming, Curator).
+- **Session-Review-Unit:** mindestens 10 Modellaufrufe seit dem letzten Review-Cursor und mindestens 30 s Leerlauf.
+- **Mikropflege-Unit (Memory/Skill):** mindestens 60 s Leerlauf und abgelaufener Cooldown seit der letzten Idle-Unit (Standard 5 Minuten).
+- Kein aktives Night-Dreaming-Fenster.
+
+**Mikroarbeiten (Units) — genau eine pro Lauf:**
+
+| Unit | Eingabe | Erlaubte Aktion | Ausschluss |
+|---|---|---|---|
+| **Session-Review** | Nur das noch nicht reviewte Delta der aktuellen bzw. jüngsten interaktiven Session seit `last_reviewed_seq`, gekürzt auf das Zeichenbudget | Lernbares erkennen; höchstens ein kleiner Memory-Schreibvorgang (Tagesnotiz, oder bei klarer Eigentümeraussage und Budget ein kleiner Core-Patch) oder ein kleiner Skill-Patch/Draft über die Lernwerkzeuge | Keine Shell, keine Dateischreibzugriffe, keine Nachrichten, kein Netzwerk; Cursor erst nach erfolgreichem Commit fortschreiben |
+| **Memory-Mikropflege** | Eine Tagesnotiz oder ein Core-Eintrag, günstig per Regel/Lint ausgewählt | Höchstens ein kleiner Patch: Dublette zusammenführen, Trigger-Begriffe ergänzen, kaputte Quelle/Link reparieren, Formulierung verdichten; Preimage und Budgetprüfung | Kein vollständiges Neuschreiben, kein Löschen ohne Evidenz, keine Konsolidierung über mehrere Dateien |
+| **Skill-Mikropflege** | Ein kürzlich genutzter/erstellter, nicht gesperrter Skill | Höchstens ein kleiner `skill_manage`-Patch (Tippfehler, Klarheit, kaputter Verweis, kleine Referenzauslagerung innerhalb der Grenzen) | Keine Konsolidierung, kein Skill Diet, keine Archivierung, kein Delete, keine Änderung an `locked`-Skills, kein Eingriff in handgeschriebene/gebündelte/Third-Party-/projektlokale Skills |
+
+**Token- und Zeitsparsamkeit:**
+- Vor jeder Unit entscheidet ein deterministischer, modellfreier Check (offene Review-Deltas, Lint-/Größenbefunde, Nutzungstelemetrie), ob Arbeit existiert. Ohne Arbeit oder bei erschöpftem Budget erfolgt **kein Modellaufruf**; Cooldown-Zähler laufen weiter.
+- Standardbudget pro Unit: maximal 1–2 `Utility`-Aufrufe, ca. 4.000 Eingabe- und 800 Ausgabe-Tokens, 30 s weiches / 60 s hartes Zeitlimit. Ist `Utility` nicht konfiguriert oder verfügbar, wird die Unit übersprungen; keine Eskalation auf `Primary`.
+- Thinking Mode ist für Idle Units `Off`; `Uncensored` wird nie verwendet.
+- Tagesbudget (Startwerte: 50.000 Tokens und 60 Units/Tag) und Stundenlimit (Startwert: 10 Units/h) werden in SQLite geführt; bei Erschöpfung pausiert Idle Dreaming bis zum nächsten Fenster.
+- Rate-Limits/Providerfehler pausieren Idle Dreaming 15 Minuten, bei Wiederholung gestaffelt bis zu einer Stunde.
+
+**Unterbrechbarkeit und Preemption:**
+- Das Gateway setzt bei jeder Nutzeraktivität (eingehende Nachricht, TUI-Eingabe, Sprachbefehl, Freigabe, neuer Queue-Eintrag) ein monotones **Preemption-Signal** (Epoch). Der Idle Worker prüft es vor jeder Unit, vor jedem Modell- oder Werkzeugaufruf und vor dem Commit.
+- Laufende Modellaufrufe werden über Cooperative-Cancel abgebrochen, sofern der Provider-Adapter Abbruch unterstützt. Ist ein Aufruf nicht abbrechbar, wird sein Ergebnis am Commit-Gate verworfen.
+- **Atomarer Commit:** Jede Unit arbeitet in einem Staging-Buffer. Änderungen werden nur commitet, wenn die Epoch unverändert ist und kein Nutzer-Turn läuft; andernfalls wird alles verworfen (oder als kleiner Draft gespeichert) und der Cursor bleibt unverändert.
+- **Keine langen Sperren:** Lesesperren werden nie über Modellaufrufe gehalten; Schreibzugriffe erfolgen kurz und optimistisch am Commit. Sperrt ein anderer Schreiber, wird die Unit ausgelassen.
+- **Checkpoints:** Cursor, Cooldown, Budgetzähler und Unit-Status liegen in SQLite und überleben Neustarts. Ein Absturz verwirft nur die uncommittete Unit; idempotente Unit-IDs verhindern Doppelanwendung.
+- Idle Dreaming nutzt eine eigene, niederpriore Ausführungslane und konkurriert nicht um Provider-Slots, die ein Nutzer-Turn benötigt.
+
+**Sicherheit und Herkunft:**
+- Es gelten dieselben Provenance-Regeln: `untrusted` und `system` werden nie in den Curated Core befördert. Inhalte aus Turns, die Fremd-/Netzwerkdaten verarbeitet haben, sind `untrusted`.
+- Approvals (`memory.write_approval`, `skills.write_approval`) gelten unverändert; im Modus `propose` entstehen Drafts.
+- Jede Mikroänderung besitzt Version, Evidenz und Undo-Pfad; `locked`-Skills und Dateirechte werden respektiert.
+- Ausgeschlossene Sessions: Cron, Heartbeat, Hook, Subagent, Memory-Session, Inkognito und fehlgeschlagene Provider-/Prompt-Turns.
+
+### 9.2 Night Dreaming (großes Dreaming)
+
+Night Dreaming ist der große, nachts geplante Sweep. Er läuft gechunkt und gecheckpointet, im Hintergrund mit Parallelitätslimit, und bricht bei Nutzerarbeit ebenfalls sofort ab (gleiches Preemption-Signal). Die nächste Nacht setzt an der letzten Checkpoint-Position fort. Neben den Phasen führt Night Dreaming fällige Curator-Läufe (Konsolidierung, Skill Diet, Cleanup) aus und verarbeitet Sessions, die Idle Dreaming nicht bearbeitet hat (**Session-Backfill**).
+
+**Phasen pro Sweep:**
+
+| Phase | Zweck | Dauerhafte Änderung |
+|---|---|---|
+| **Light** | Jüngstes Kurzzeitmaterial aus Recall-State, täglichen Notizen und Transkripten sortieren, deduplizieren und als Kandidaten stagen; Verstärkungssignale erfassen | Nein; optional `## Light Sleep`-Block |
+| **REM** | Themen und wiederkehrende Ideen reflektieren, Themenzusammenfassungen und REM-Verstärkungssignale erzeugen | Nein; optional `## REM Sleep`-Block |
+| **Deep** | Kandidaten gewichtet ranken, Schwellen prüfen, gegen aktuelles `MEMORY.md` abgleichen und promoten | Ja, nur `MEMORY.md` |
+
+### 9.3 Ranking-Signale und Gates
+
+| Signal | Gewicht | Bedeutung |
+|---|---:|---|
+| Relevanz | 0,30 | durchschnittliche Abrufqualität |
+| Frequenz | 0,24 | Anzahl gesammelter Kurzzeitsignale |
+| Query-Diversität | 0,15 | verschiedene interaktive Recall-Anfragen |
+| Aktualität | 0,15 | zeitlich abklingende Frische |
+| Konsolidierung | 0,10 | Wiederkehr über mehrere Tage |
+| Konzeptreichtum | 0,06 | Dichte der Konzept-Tags |
+
+Light-/REM-Treffer ergänzen einen kleinen, zeitlich abklingenden Bonus.
+
+**Deep-Gates:**
+- `minScore`, `minRecallCount` und `minUniqueQueries` müssen alle erfüllt sein.
+- Kandidaten mit Herkunft `untrusted` oder `system` werden vor dem Konsolidierungs-Prompt entfernt.
+- Kandidaten werden vor dem Schreiben aus Live-Tagesdateien rehydriert; gelöschte/veraltete Snippets werden übersprungen.
+- Nur interaktive Sessions werden für Transkript-Ingestion berücksichtigt; Cron, Heartbeat, Subagenten und unbekannte Sessions bleiben draußen. Bereits als Erinnerung markierter Kontext wird entfernt, damit er nicht erneut gelernt wird.
+- Ein toolfreier Completion-Lauf entscheidet über Hinzufügen, Zusammenführen oder Ersetzen gegen das aktuelle `MEMORY.md`.
+- Jede Änderung muss bestehende Einträge innerhalb der Verlustgrenze erhalten (Standard: max. 25 % der vorherigen Einträge), Quellenangaben (`Source: pfad#Lx-Ly`) für jeden promoteten Kandidaten enthalten, im Bootstrap-Budget bleiben und ein strukturiertes Ergebnis liefern.
+- Das vorherige `MEMORY.md` wird vor der Änderung in SQLite gesichert (Preimage). Schlägt Modell oder Validierung fehl, greift ein append-only-Fallback; der Fehler wird als degradiert protokolliert.
+
+### 9.4 Dream Diary und Journal
+
+- `DREAMS.md` enthält pro Night-Dreaming-Sweep einen kurzen narrativen Eintrag aus Light-, REM- und erfolgreichen Deep-Ergebnissen, auch wenn nichts promotet wurde.
+- Das Diary dient der menschlichen Einsicht in die Dreams-Ansicht und ist **keine Promotionsquelle**. Reports unter `memory/dreaming/<phase>/YYYY-MM-DD.md` werden nicht in den Suchindex aufgenommen.
+- Fehlende Modellausgaben erzeugen einen lokalen Fallback-Eintrag mit sichtbarer Kennzeichnung; fehlerhafte UTF-8-Dateien werden nicht verändert.
+
+### 9.5 Planung und Steuerung
+
+- **Night Dreaming:** Standardfrequenz täglich 03:00 Uhr in konfigurierter IANA-Zeitzone (`0 3 * * *`), ein deduplizierter verwalteter Job pro Installation; läuft mit Hintergrundpriorität, Parallelitätslimit, Chunking und Checkpoints und blockiert keine Dialoge. Die Planung persistiert eine **lokale Nacht-ID** und geht mit Sommer-/Winterzeit korrekt um: nicht existierende Frühjahrszeiten werden übersprungen, doppelte Herbststunden teilen sich eine Nacht und ein Budget, verpasste Fenster werden nicht außerhalb des Fensters nachgeholt.
+- **Idle Dreaming:** ereignis- und leerlaufgetrieben statt starr geplant; der Idle Worker wird nur aktiviert, wenn alle Leerlaufbedingungen erfüllt sind. Night Dreaming verdrängt Idle Dreaming.
+- Steuerung: `/dreaming status` zeigt beide Stufen; `/dreaming on|off` schaltet Night Dreaming, `/dreaming idle on|off` schaltet Idle Dreaming (nur Eigentümer/Admin). CLI/TUI bieten Vorschau, `promote --apply`, Erklärungen, Idle-Status (letzte Unit, Budget, nächster Cooldown) und Rollback.
+- Alle Schreibvorgänge respektieren Dateirechte; fehlende Ausgabeverzeichnisse werden mit restriktiven Rechten (`0700`) angelegt.
+
+### 9.6 Evidenz- und Lernjob-Pipeline
+
+Dreaming und Skill-Lernen arbeiten nicht auf Modellbehauptungen, sondern auf einer persistenten, redigierten Evidenz- und Job-Pipeline:
+
+**Evidenz (Evidence):**
+- Abgeschlossene, autorisierte Aufgaben emittieren begrenzte typisierte Evidenz (als Ereignis/Tabelle, nicht als Memory): `schema_version`, `scope`, `execution_id`, `session_id`, `outcome` (`verified_success`, `unverified`, `failure`, `correction`), `tool_refs`, `skill_refs`, `memory_refs`, redigierte `summary`, `evidence_hash`, `learner_generated`.
+- **Verifikation aus tatsächlicher Evidenz:** Der Outcome wird aus Tool-/Ergebnis-Evidenz abgeleitet (z. B. erfolgreiche Verifikationsschritte), nicht aus Modelltext. Fehlt belastbare Evidenz, gilt `unverified`.
+- **Redaktion vor Persistenz und Inferenz:** Secrets/PII werden vor dem Speichern und vor jedem Lernaufruf entfernt. **Deduplizierung** über Scope/Execution-ID und Evidenz-Hash. **Learner-generierte Evidenz** wird als Input für weitere Lernläufe ausgeschlossen (kein rekurrentes Lernen).
+- Evidenz, Session-Cursor und zugehörige Jobs werden atomar fortgeschrieben; ein `forget` invalidiert Evidenz und offene Jobs zu den betroffenen Quellen.
+
+**Lernjobs (Learning Jobs):**
+- Persistente State-Machine in SQLite: `pending`, `running`, `deferred`, `succeeded`, `failed`, `cancelled`; jede Zeile trägt Besitzer/Scope, Lease mit Ablauf, Cursor, Fehlercode und Zeitstempel. Leases werden herzschlagbasiert erneuert; abgelaufene Leases werden nur übernommen, wenn der Besitzer nachweislich weg ist (Abschnitt 10).
+- **Budget:** Vor jedem Modellaufruf eines Lernjobs wird Budget **atomar reserviert** und nach der Antwort anhand der tatsächlichen Usage abgeglichen (Reserve → Reconcile). Abgebrochene oder unbekannte Aufrufe werden konservativ belastet; das Budget ist eine Sicht auf das kanonische Usage-Ledger.
+- **Mutationen:** Änderungen an Memory/Skills laufen ausschließlich über typisierte Adapter mit allowlisteten Operationen, striktem Schema, erwarteter Revision (Optimistic Concurrency) und **erneuter Autorisierungs- und Abbruchprüfung am Commit**. Ein Konflikt-/Policy-/Preemption-Fehler verwirft die Mutation, ohne Cursor fortzuschreiben.
+- **NOOP ist Erfolg:** Hat ein Job nichts zu ändern, endet er erfolgreich ohne Mutation. Es gibt kein rekursives Lernen (Lernjobs erzeugen keine neue lernbare Evidenz).
+- Die Pipeline ist deterministisch testbar: Zeit, Lease/Heartbeat, Budget und Provider-Antworten sind injizierbar; Crash-/Recovery-Fälle werden gegen echte SQLite-Datenbanken getestet.
+
+## 10. Hintergrundarbeit und Lebenszyklus
+
+Cron-Jobs, SOP-Läufe, Delegationen, Subagenten und Goals teilen Ausführungsmechanik, aber **jede Arbeitsart hat genau einen kanonischen Lebenszyklus-Owner und einen persistenten Store**. Ein Ergebnisartefakt oder eine Task-Zeile ist nicht dasselbe wie fortsetzbare Ausführung: Persistente Metadaten machen unterbrochene Arbeit sichtbar und erlauben kontrollierte Recovery, ersetzen aber keinen verlorenen Prozesszustand.
+
+| Arbeitsart | Kanonischer Owner | Persistenter Store | Lebenszyklus |
+|---|---|---|---|
+| **Cron-Job** | Cron-Scheduler + Store | SQLite (`cron/jobs.db`) | fällig → geclaimt → laufend → Ergebnis/Reschedule/Terminal |
+| **SOP-Lauf** | SOP-Engine + Run-Store | SQLite (`sop/runs.db`), optional/konfiguriert | initialisiert → laufend/ wartend/approval → Checkpoint → terminal |
+| **Delegation (Hintergrund)** | Background Task Control Plane | SQLite-Task-Row + Ergebnisartefakt im Workspace | pending → running → terminal/lost/timed_out/cancelled |
+| **Subagent** | Aufrufstelle + Control-Plane-Zeile | Task-Row (best effort/supervision) | synchron oder als Kindtask; Tiefe begrenzt |
+| **Goal** | Goal-Mode-Controller im Control Plane | Task-Row + Ziel-Extension-State | aktiv/pausiert/wartend → abgeschlossen/abgebrochen |
+
+### 10.1 Allgemeine Lifecycle-Regeln
+
+- **Besitz und Identität:** Jede Arbeit trägt Besitzer-Agent/Benutzer, Principal, Route/Kanal, Parent-Bezug, Tiefe und Erstellungszeit. Sie läuft unter dem effektiven Risikoprofil des Besitzers, nie unter einer „ambienten“ Daemon-Identität.
+- **Persistente Übergänge:** Statusübergänge sind atomar und für terminale Zustände **Compare-and-Set**: Abschluss, Fehler, Abbruch und Recovery können einander nicht überschreiben; der erste terminale Gewinner bleibt.
+- **Cancellation:** Jede Arbeit hat einen Abbruchpfad (Control-Plane-Token/Task-ID). Abbruch verhindert neue Arbeit, signalisiert laufende Aufgaben und wartet innerhalb einer Shutdown-Grace; ein bereits ausgelöster externer Seiteneffekt kann nicht zugesichert rückgängig gemacht werden.
+- **Recovery:** Beim Start werden unfertige Aufgaben geprüft. Eine laufende Zeile wird nur dann als `lost`/`timed_out` behandelt, wenn der recorded Besitzer nachweislich nicht mehr existiert (PID/Boot-Identität) oder ein Heartbeat nachweislich ausgeblieben ist; unklare Besitzverhältnisse (z. B. Zugriff verweigert) bleiben unangetastet (fail closed). Recovery dupliziert keine Seiteneffekte und liefert Ergebnisse idempotent aus.
+- **Heartbeats:** Fortschritt/Heartbeat zeigen nur, dass der Besitzerprozess lebt und schreibt, nicht dass ein Tool-Aufruf nicht hängt; Letzteres begrenzen Tool-/Agent-Timeouts.
+- **Sicherheit:** Unbeaufsichtigte Arbeit ist fail closed (Abschnitt 3.3); Kindarbeit kann Rechte, Memory-Allowlist, Provider-Allowlist und Budgets nur verengen. Kindaktionen werden dem Parent-Budget zugerechnet.
+
+### 10.2 Cron und geplante Jobs
+
+- Deklarative Config-Jobs und zur Laufzeit erzeugte Jobs liegen in einem SQLite-Store; jeder Job trägt `agent_alias`/Besitzer. Der Scheduler pollt fällige, aktivierte, ungeclaimte Zeilen, begrenzt Parallelität über `max_concurrent`, claimt nur bis zur freien Kapazität und verhindert so Doppelausführung.
+- **Catch-up:** Ist Catch-up aktiviert, werden überfällige Jobs nachgeholt; sonst wird ein überfälliger One-Shot als übersprungen deaktiviert, ein wiederkehrender Job auf den nächsten zukünftigen Termin vorgeschoben. **Jitter** verteilt Lastspitzen. Ein erfolgreicher One-Shot wird je nach Auto-Delete gelöscht oder deaktiviert.
+- **Stale Claims:** Stirbt der Prozess vor Freigabe eines Claims, räumt der nächste Start den Lock. Laufende Jobs werden bei Scheduler-Shutdown nicht neu gestartet; die Grace-Time entscheidet über Abwarten oder Abbruch.
+- **Selbstplanung:** Geplante Agentenjobs dürfen sich nicht selbst neu planen (kein `schedule`/`cron_*`-Selbstaufruf), sofern der Betreiber das nicht ausdrücklich erlaubt. Cron-Läufe sind unbeaufsichtigt und lehnen approval-pflichtige Tools ab.
+- Status, letzter Lauf, nächster Termin, Fehler und übersprungene Läufe sind in TUI/Status sichtbar und strukturiert protokolliert.
+
+### 10.3 SOP-Engine
+
+- **Definitionen:** SOPs liegen unter einem konfigurierten `sops`-Verzeichnis als `<name>/SOP.toml` plus optional `SOP.md`. Runtime-SOP-Ausführung ist standardmäßig deaktiviert, bis der Betreiber ein Verzeichnis konfiguriert. Offline-Werkzeuge validieren, zeigen, visualisieren und verwalten Definitionen, ohne sie auszuführen.
+- **Trigger:** Ein Lauf startet durch authentifizierte Ereignis-Fan-ins (Webhook, Dateisystem, Queue/Nachricht), durch den periodischen SOP-Wartungstakt (Cron-Trigger) oder durch das Agentenwerkzeug `sop_execute`. Trigger-Typen ohne verdrahtete Quelle werden validiert, aber nicht ausgeführt.
+- **Schrittausführung:** Schritte/Entscheidungen sind deklarativ (Bedingungen, Verzweigung, Fan-in/Fan-out). Fortschritt läuft über explizite Werkzeuge (`sop_status`, `sop_approve`, `sop_advance`); jede Änderung ist revisionsgeprüft und autorisiert.
+- **Persistenz:** Run-Status ist standardmäßig prozesslokal; mit aktivierter Persistenz speichert der SQLite-Run-Store aktive Snapshots, terminale Datensätze, Events, Revisionen und Concurrency-Claims. Schlägt die Store-Initialisierung fehl, wird der Fehler sichtbar protokolliert und die konfigurierte sichere Semantik angewendet.
+- **Approvals und Checkpoints:** Approval-Wartezustände und Checkpoints sind nur dann dauerhaft, wenn der Run-Store dauerhaft ist. Timeouts sind standardmäßig fail closed; ein Timeout eskaliert/bleibt wartend, sofern der Betreiber nicht ausdrücklich Abbruch (oder legacy Auto-Approve) wählt. Headless-SOP-Schritte sind unbeaufsichtigt; sie erteilen sich nie selbst Freigaben.
+- SOP-Audit-Einträge in der Memory-Ablage sind eine getrennte Beobachtungsfläche und nie die Autorität für „läuft/wartet/terminal“ – das ist der Run-Store.
+
+### 10.4 Delegation und Subagenten
+
+- **`spawn_subagent`:** Führt denselben Agenten unter eigener Identität für eine fokussierte Teilaufgabe aus; synchron, das Eltern-Tool blockiert bis zum Ergebnis. Das Kind läuft mit einem frischen Tool-Registry, **Tiefenlimit 1** (ein Subagent darf keinen Subagenten spawnen) und erbt effektive Identität, Policy, Memory-Allowlist, Provider-Allowlist und Tool-Registry des Parents. Overrides dürfen nur verengen. Nur die finale Assistentenantwort kehrt als Tool-Ergebnis zum Parent zurück; Zwischenschritte/Tool-Calls erscheinen in Logs unter dem Kind-Span, nicht in der Parent-History.
+- **`delegate`:** Übergibt an einen anderen konfigurierten Agenten (Alias). Standard ist **verboten** (`delegation_policy = forbidden`); erlaubt nur bei expliziter Policy und erreichbarem Ziel (gleiches Profil oder expliziter Eintrag). Explizite Ziele wählen `bounded` (Tool-Obergrenze des Aufrufers gilt weiter) oder `independent` (eigenes Profil, eigener Approval-Manager ohne geerbte Session-Grants). Ein unabhängiger Delegate nutzt die Approval-Route des Zielprofils; ohne erreichbaren Approver gilt fail closed.
+- **Hintergrund-Delegation:** Startet nur, wenn das Control Plane geöffnet, der Besitzer-Alias aufgelöst und eine Task-Zeile registriert wurde. Die Task-Zeile ist die einzige Lebenszyklus-Autorität; das Ergebnisartefakt wird atomar (Bytes + SHA-256) geschrieben und die Zeile verweist darauf, statt den Inhalt zu duplizieren. Vor der Veröffentlichung wird eine terminale Settle-Intent gespeichert; eine einzelne SQLite-Transaktion vergleicht die noch nicht terminale, besitzerpassende Zeile und setzt Status/Payload. Konkurrierende Cancellation/andere terminale Gewinner bleiben erhalten.
+- **Supervision und Recovery:** Ein Supervisor beobachtet den konkreten Worker; stirbt er, wird nur diese Task und nur bei nachweislich fehlendem Besitzer recoveriert. Ein lebender Worker wird nie zurückgeholt. Startup-/periodische Recovery prüft Settle-Intents vor gewöhnlicher Lost-Reconciliation, validiert Artefakt-Bytes gegen den Digest und löst fehlende/korrupte Artefakte konservativ als `failed` auf. Lesen/Abbruch sind auf den Ersteller und die überlieferte Aufruferkette beschränkt.
+- **Memory/Provider:** Kind-Sessions sind isoliert (`subagent-<id>` bzw. `cron-<id>`). Memory-Schreibzugriffe des Kindes laufen unter der Identität des Parents; Cron-Kinder deaktivieren `memory.auto_save` (opt-in Schreibzugriffe bleiben möglich). Provider-Fallbacks und Model-Routing des Kindes bleiben innerhalb der Provider-Allowlist des Parents. Autoritätsnahe MCP-Server werden an Delegationsgrenzen nicht vererbt.
+- **Taint:** Kindinhalte aus fremden Quellen bleiben `untrusted`; ein Kind kann durch Delegation keine Rechte, Tools oder Budgets erweitern und keine Freigaben für den Parent erteilen.
+
+### 10.5 Goal Mode
+
+- Ein Goal verwandelt eine Interaktion in autonome Arbeit gegen ein Nutzerziel, die die auslösende Nachricht überleben, auf Eingaben/Abhängigkeiten warten und nach Neustart wiederaufgenommen werden kann.
+- **Verankerung im Control Plane:** Lifecycle, Besitzer, Route, Principal, Parent-Bezug und Recovery-Eligibility liegen in derselben persistenten Task-Zeile wie andere Hintergrundarbeit; zielspezifischer Zustand erweitert die Zeile, dupliziert aber keine Lifecycle-/Identitäts-/Terminal-Fakten. Pause, Resume, Abbruch, Recovery und Abschluss sind Control-Plane-Entscheidungen, keine Prompt-Konvention.
+- **Vertrauenswürdige Aufnahme:** Alle Einstiegspfade (Slash-Befehl, Modellvorschlag) laufen durch dasselbe Admission-Gate. Vom Modell gelieferte Argumente können Identität, Kanal, Route, Principal oder Agent-Eligibility nicht selbst deklarieren.
+- **Abschluss:** Nur eine explizite Abschlussentscheidung des Goal-Controllers beendet ein Goal erfolgreich; Stille, ausbleibende Tool-Calls oder eine final wirkende Antwort genügen nicht.
+- **Budget:** Verbrauch bleibt im kanonischen Usage-Ledger (Abschnitt 11); ein Goal-Budget ist ein Limit über Usage-Datensätzen, der Rest wird immer abgeleitet und nie als eigener Zähler gespeichert. Hintergrundpfade dürfen nur teilnehmen, wenn sie Abschlussstatus und Usage an das besitzende Goal zurückmelden.
+
+### 10.6 Preemption Gate
+
+Das Gateway setzt bei jeder Nutzeraktivität (Nachricht, TUI-Eingabe, Sprachbefehl, Freigabe, neuer Queue-Eintrag) ein monotones Preemption-Signal. Hintergrundarbeit (Idle Dreaming, Night Dreaming, Curator, Backfill) prüft es vor jeder Unit, vor jedem Modell-/Tool-Aufruf und vor dem Commit; laufende Aufrufe werden kooperativ gecancelt, späte Ergebnisse verworfen. Hintergrundarbeit hält keine Sperren über Modell- oder Netzwerkaufrufe und nutzt eine eigene niederpriore Lane, die keine Provider-Slots für Nutzer-Turns beansprucht. Cron-, SOP-, Delegations- und Goal-Arbeit ist davon getrennt: sie ist explizit ausgelöste Arbeit mit eigenem Besitzer und Lifecycle, respektiert aber ebenso Nutzerpriorität, Timeouts und das globale Kostenbudget.
+
+## 11. Kosten, Budgets, Beobachtbarkeit und Konfiguration
+
+### 11.1 Kosten- und Budgetarchitektur
+
+- **Append-only-Ledger:** Jeder token-tragende Modellaufruf (inkl. Hintergrund-, Curator-, Lernjob-, Cron- und Subagentenaufrufe) schreibt einen unveränderlichen `CostRecord` mit Zeitstempel, Provider, Modell, Rolle, Agent/Besitzer, Job/Task/Goal-Referenz, Token-Dimensionen (Eingabe, Ausgabe, gecachte Eingabe, ggf. Audio), `cost_usd`, `pricing_available` und `unpriced_tokens`. Das Ledger wird nie rückwirkend umgeschrieben.
+- **Preise:** `cost.rates` wird pro Provider-Typ und Upstream-Ressourcen-ID (Modell-ID, nicht Alias) konfiguriert. Fehlende Preis-Dimensionen werden nur dann als `unpriced_tokens` erfasst, wenn die Dimension tatsächlich Tokens trägt; bekannte Teile werden trotzdem bepreist. `live_pricing` kann Preise optional aus dem Provider-`/models`-Listing ergänzen; Konfiguration gewinnt bei Konflikt. Preisänderungen gelten für*zukünftige* Aufrufe, nie rückwirkend. Ungültige/negative/absurde Raten gelten als nicht verfügbar.
+- **Budgetprüfung:** Tages- (UTC-Kalendertag) und Monatslimits werden **vor** jedem Modellaufruf anhand der verbrauchten `cost_usd` geprüft. `enforcement.mode = block` (Standard) verhindert den Aufruf; `warn` protokolliert und lässt zu. `warn_at_percent` (Startwert 80 %) erzeugt eine Vorwarnung. Ein Override ist nur explizit und sichtbar möglich. Ein Limit unterhalb unpriced Nutzung ist **keine** Kostengarantie; `unpriced_tokens` bleiben sichtbar.
+- **Attribution:** `track_per_agent` erlaubt Aufschlüsselung nach Agent/Besitzer/Job. Hintergrund-, Cron-, Subagenten-, Goal- und Lernjobarbeit teilen die Budgets des Eigentümers; sie erhalten kein separates verstecktes Budget. Lernjobs reservieren Budget atomar vor dem Aufruf und gleichen nach der Antwort ab; abgebrochene/unbekannte Aufrufe werden konservativ belastet.
+- **Ableitbare Sichten:** Verbleibendes Budget, Tages-/Monatssumme und Goal-Budget sind Sichten über das Ledger plus Limit-Konfiguration, keine zweiten mutable Zähler. Preis-/Limitänderungen wirken erst auf neue Aufrufe.
+- Das Ledger ist Diagnose-/Abrechnungsdatum, kein Memory; Kostenzeilen werden weder in den Prompt noch in den Curated Core übernommen. Es ist keine transaktionale Finanzbuchhaltung.
+
+### 11.2 Beobachtbarkeit und Logging
+
+- **Einheitliches JSONL-Schema:** Eine Zeile pro Ereignis mit `schema_version` (aktuell 2), UTC-Zeitstempel, Severity, `event.category`, `event.action`, `event.outcome`, Service-/App-Version, Attribution (Agent/Besitzer/Session/Task/Goal/Route) und `attributes`. Ein Turn erhält eine `trace_id`, Unterschritte/Spanne eine `span_id`.
+- **Persistenzmodi:** `none`, `rolling` (Standard; begrenzte Anzahl Ereignisse mit Trim-Marge), `rotating` (Archivrotation nach Größe, UTC-Tag, Segmentgröße; Retention nach Dateianzahl und Alter) und `full`. Broadcast/SSE und optionale Exporte sind von der Persistenz entkoppelt.
+- **Tool-I/O:** `log_tool_io` ist standardmäßig `redacted`: Credential-Muster werden geschwärzt, Felder über `log_tool_io_truncate_bytes` (Startwert 40 960 Bytes) als Excerpt mit `_truncated`/`_original_bytes` gekürzt. `off` lässt `input`/`output`/`error` weg; `full` redigiert weiterhin, kürzt aber nicht. Eine Denylist kann einzelne Tools ausnehmen. **LLM-Request-/Response-Payloads** sind standardmäßig `off`; eine Aktivierung ist opt-in und redigiert nur best-effort, nie als Geheimnisgarantie. Tool-Implementierungen, die selbst Logs schreiben, werden von diesem Schalter nicht erfasst.
+- **OTLP (optional):** Ein opt-in-Exporter übersetzt Ereignisse in OpenTelemetry-Logs/Traces/Metriken (Batch, OTLP/HTTP) und ist additiv; JSONL/lokale Sichten funktionieren weiter, wenn der Collector ausfällt. Header/Credentials sind Secrets und erscheinen nie in exportierten Datensätzen. Export ist queue-basiert (kein Netzwerk-I/O im Aufruferpfad).
+- **Grenzen:** Logs sind Diagnose, kein Memory und **keine transaktionale Audit-Garantie**. Bei vollem/verzögertem Writer, Schreibfehler oder Prozessabbruch können Ereignisse fehlen; solche Ausfälle werden gezählt/protokolliert. An den Persistenzmodus gebundene Änderungen wirken wie bei der Konfiguration beschrieben auf neue Ereignisse.
+- **Sicherheitsrelevante Ereignisse:** Approval-Anfrage/-Erteilung/-Ablehnung/-Timeout, Policy-Block, Sandbox-Fehler, OTP-Fehler, Leak-Redaktion, Injection-Block, Tool-Start/Ende, Kosten-/Budgetentscheidung, Provider-Fallback (angefragt vs. tatsächlich), Skill-/Memory-Mutation, Idle-/Night-Dreaming-Units, `HistoryTrimmed`, Cron-/SOP-/Delegations-/Goal-Übergänge und Recovery-Entscheidungen werden strukturiert emittiert.
+
+### 11.3 Konfigurationslebenszyklus (Single Source of Truth)
+
+- **Eine kanonische Konfiguration:** Typisierte Konfiguration wird beim Laden validiert und ist die einzige Quelle der Wahrheit für Verhalten. Laufzeitkomponenten lesen daraus aufgelöste Sichten; Live-Policy wird nicht in langlebigen Handles eingefroren. Ein Neustart-Snapshot ersetzt keine Live-Auflösung.
+- **Validierung:** Unbekannte Schlüssel, ungültige Werte, widersprüchliche Bounds oder Sicherheitsfehler blockieren den Start bzw. die Übernahme statt still auf Defaults zurückzufallen. Schema-sichtbare Felder ohne Laufzeitwirkung (reserviert/zukünftig) müssen ausdrücklich als solche dokumentiert sein und dürfen nicht still akzeptiert werden, wo sie Sicherheit suggerieren.
+- **Schreiben:** Konfigurationsänderungen sind atomar (Temp-Datei + Sync + Rename) und owner-only; Schreibzugriffe sind rollenbeschränkt und auditierbar. Environment-Overrides gelten ausschließlich beim Laden und werden nie in die Datei zurückgeschrieben.
+- **Reload:** Hot-Reload wirkt auf neue Anfragen/Ereignisse; laufende Aufrufe behalten die beim Start aufgelöste Sicht. Preisänderungen wirken nicht rückwirkend (11.1), Log-Persistenzgrenzen greifen beim nächsten Append/Rotation.
+- **Secrets:** Werden nie in der Repository-Konfiguration abgelegt, sondern als Referenz/Handle aus Umgebung oder sicherem Speicher geladen und nur an die Komponente aufgelöst, die sie benötigt (nie an Tool-Ausführung).
+- **Abgeleitete Sichten:** Doku, Schema-Referenz, UI-Status und Validierung werden aus der Konfigurations-/Schemasicht abgeleitet, nicht parallel gepflegt.
+
+## 12. Erweiterbarkeit, Eval und Qualität
+
+### 12.1 MCP
+
+- BloodClaw ist MCP-Client. Jeder MCP-Server wird über `mcp.servers` definiert; seine Tools sind namensraumpräfixiert (`<server>__<tool>`), damit Server nie kollidieren. Werkzeuge/Resources/Prompts sind externe, standardmäßig **untrusted** Inhalte.
+- **Explizite Freigabe pro Agent:** Ein Server wird nur genutzt, wenn er über ein `mcp_bundles`-Bundle explizit zugewiesen ist. Fehlt die Zuweisung, verbindet der Agent **keinen** Server, auch wenn Server definiert sind. Deny gewinnt; unbekannte Namen verengen (fail closed). Server-/Tool-Definitionen sind nicht automatisch für alle Agenten sichtbar.
+- **Pfad- und Netzwerkpolicy:** MCP-Aufrufe unterliegen Pfadregeln (Abschnitt 3.5) und Netzwerk-Allowlists. Für stdio-Server werden relative Pfadargumente gegen das konfigurierte `working_dir` aufgelöst; Server mit nicht-lokalen Pfadargumenten müssen explizit von der Pfadprüfung ausgenommen werden.
+- **Isolation:** MCP-Server laufen nicht als Code im Gateway-Prozess, sondern als isolierte Kindprozesse/Worker mit minimalen Capabilities, Zeit-/Speicherlimits und ohne Gateway-/Provider-Umgebungscredentials. Autoritätsnahe Server werden an Delegationsgrenzen nicht vererbt; kanalbezogene Ausschlüsse folgen der Arbeit des Kanals.
+- MCP-Deaktivierung (`mcp.enabled = false`) verhindert das Laden von Tools, ohne Definitionen zu entfernen.
+
+### 12.2 Plugins und Erweiterungen
+
+- Erweiterungspunkte: Tool-, Channel-, Memory- und Provider-Plugins sowie Skill-Bundles. Plugins werden **nicht** automatisch geladen; Installation/Aktivierung benötigt explizite Freigabe (Manifest, Signatur-/Vertrauensprüfung, Allowlist).
+- Drittcode läuft **nie** im Gateway-Prozess, sondern als isolierter Worker mit minimalen, deklarierten Capabilities, Zeit-/Speicherlimits, eigenem Arbeitsverzeichnis und ohne Umgebungs-Credentials. Das Gateway spricht über eine schmale typisierte Schnittstelle.
+- Plugin-Fehler, Signaturfehler oder nicht deklarierte Capabilities führen zum Ablehnen des Plugins/Aufrufs (fail closed). Plugins erben keine Agent-Berechtigungen; jeder Aufruf wird gegen das Risk-Profil des handelnden Agenten/Kanals geprüft.
+- Skill-Bundles sind keine Plugins: Sie transportieren nur Markdown/Support-Dateien, werden aber über denselben Manifest-/Signatur-/Installpfad geprüft und als untrusted behandelt, bis sie freigegeben sind.
+
+### 12.3 Eval-Harness und Qualitätssicherung
+
+- **Zweck:** `bloodclaw eval run` führt Agent-Evaluationsfälle (JSON-Trace-Fixtures) durch den **echten Agent-Loop** und **echte Tools** mit Mock-Provider und prüft deklarative Erwartungen. Damit werden Tool-Dispatch, Multi-Turn-Reihenfolge, Antwortformate und Verweigerungen gegen Regressionen abgesichert.
+- **Modi:** `replay` (Standard) ist vollständig deterministisch, ohne Netzwerk und kostenlos; die Regression-Suite ist ein **CI-Gate**. `live` läuft gegen echte Provider, ist nie Standard und nie CI; Live-Läufe sind opt-in mit `BLOODCLAW_TEST_*`-Credentials und synthetischen Daten (siehe AGENTS.md).
+- **Suites:** Verzeichnisse mit direkten `*.json`-Fixtures (nicht rekursiv). `evals/regression` muss 100 % bestehen; Capability-/Live-Suiten sind night-gated bzw. opt-in.
+- **Fixture-Format:** `model_name`, `turns[]` mit `user_input` und gescripteten Antwort-`steps[]`, plus `expects` (mindestens eine Erwartung). Erwartungsfamilien umfassen u. a. `response_contains`, `response_not_contains`, `response_matches`, `tools_used`, `tools_not_used`, `max_tool_calls`, `all_tools_succeeded` sowie Dispatch-Grenzen (`tool_arguments_contain`, `tool_results_contain`, `exact_tool_calls`/`min_tool_calls`). Die aufgezeichnete Call-Liste ist die kanonische Dispatch-Wahrheit; Tool-Namen/Erfolg werden daraus abgeleitet.
+- **Fail-Closed-Validierung:** Fixtures mit leerer `turns`-Liste, fehlendem/leerem `expects`, leeren String-Erwartungen, unbekannten Top-Level-/Expectation-Schlüsseln, widersprüchlichen Count-Bounds oder vakuösen Erwartungen (z. B. `min_tool_calls: 0`) werden beim Laden unter Nennung von Fixture und Feld abgelehnt. Jede Pflichtfixture muss an einem leeren Lauf mindestens eine Prüfung scheitern lassen, damit sie kein Verhalten zertifiziert, das nichts bewirkt.
+- **Exit-Code:** `0` genau dann, wenn jede Prüfung jedes Falls besteht; sonst `1` (auch bei Lauf-/Ladefehler). Dieselbe Entscheidung ist als reine Funktion testbar. JSON-Ausgabe (`--format json`) und `--suite`-Override sind verfügbar.
+- **Datenschutz:** Fixtures verwenden nur neutrale Platzhalter-Identitäten und keine echten Secrets/PII.
+
+### 12.4 Test- und Nachweisarchitektur
+
+- **Fünf-Ebenen-Testtaxonomie:** Unit (`tests/unit`, eine Funktion, alles gemockt), Component (`tests/component`, ein Subsystem real), Integration (`tests/integration`, mehrere Komponenten real, externe APIs gemockt), System (`tests/system`, Request→Response über alle internen Grenzen, nur externe APIs gemockt), Live (`tests/live`, echte Dienste, nur opt-in). Dazu `tests/manual` und `tests/support` (gemeinsame Mock-Infrastruktur). Die kleinste Ebene, die die Behauptung beweist, wird gewählt.
+- **SQLite real:** Schema-, SQL-, FTS5-, Migrations- und Transaktionstests laufen gegen eine echte SQLite-Datenbank, nie gegen ein SQLite-Mock. Zeit, Zufall, Leases, Budgets und Provider-Antworten werden injizierbar gemacht; Async-Fälle testen Cancel, Timeout und verspätete Antworten.
+- **Dispatcher-Grenzen:** Tests prüfen Argumente/Ergebnisse und exakte Tool-Aufrufe, nicht nur die finale Antwort.
+- **User-Boundary-Proof:** Für jede nutzersichtbare Verhaltensbehauptung wird die äußerste betroffene Produktionsgrenze geprüft und mit Revision, Aktion, Umgebung, Erwartung und Ergebnis belegt (Details in `AGENTS.md`). Unit-/Compile-Checks allein genügen nicht; reine Doku-/Fixture-Änderungen begründen „nicht anwendbar“.
+
+## 13. Kern-Datenflüsse
+
+### Nachricht → Antwort
+1. Kanaladapter prüft Pairing/Allowlist und normalisiert die Nachricht; das Gateway ordnet Principal, Session und Route zu.
+2. Policy prüft Absender, Rolle, Autonomieprofil, kanalbezogene Tool-Ausschlüsse und Freigaben; eingehender Inhalt wird als `untrusted` markiert, bis er als Eigentümerinhalt eingeordnet ist.
+3. Agent Core baut Kontext aus Session-History (Whole-Turn-getrimmt), Memory-Abruf (Lane 1, ggf. Lane 2), Skill-Index und relevanten Skill-Inhalten auf.
+4. Thinking Controller löst Modus und Budget nach Auflösungsreihenfolge auf; Provider-/Modellroute inkl. Kontextbudget wird aufgelöst.
+5. Budgetprüfung (Tages-/Monatslimit) läuft vor dem Modellaufruf; der Aufruf wird im Usage-/Kosten-Ledger mit Provider/Modell/Rolle/Agent attribuiert.
+6. Model Router ruft `Primary` auf (Fallbacks klassifiziert und transparent); `Decision`, `Utility`, `STT` oder `TTS` werden bei Bedarf eingebunden.
+7. Tool Dispatcher führt nur policy-konforme, nicht ausgeschlossene Werkzeuge über die Schritte Preparation → Approval (bei Bedarf) → Sandbox-Dispatch → Receipt/Logging aus; Ergebnisse sind `untrusted` und werden größenbegrenzt an die History angehängt.
+8. Antwort wird ausgeliefert; der Leak-Detector prüft ausgehende Kanalantworten und redigiert bei Treffer. Ereignisse gehen an Memory-Flush, Session-Speicher und Observability; Evidenz für Lernjobs wird redigiert/dedupliziert emittiert.
+
+### Tool-Aufruf (Detail)
+1. **Assembly:** Nur zugelassene Tools (Risk-Profil, `excluded_tools`, Per-Channel-Ausschluss) gelangen in den Provider-Request.
+2. **Preparation:** Call-Parsing, Argumentvalidierung, Hooks/Defaults, Duplicate-Guard, Policy-Prüfung (Autonomie, Pfad inkl. Symlink-Auflösung, Shell, Netzwerk, OTP, Prompt-Injection-Guard).
+3. **Approval:** Falls nötig, Freigabe über Ursprungskanal oder `approval_route`; Timeout/fehlender Approver/nicht-interaktiver Lauf = Ablehnung. `always_ask` sticht `full` und Session-Grants.
+4. **Dispatch:** OS-Sandbox, typisierte Runtime-Schnittstelle, minimale Umgebung, parallele Ausführung nur ohne Approval-Pflicht und ohne konkurrierende Dateimutationen; Abbruch stoppt die Dispatch-Schleife und beantwortet nur unfertige Aufrufe.
+5. **Record:** Bei Erfolg optional HMAC-Receipt; Observer/JSONL redigiert und gekürzt; Ergebnis wird als Teil des vollständigen Turns gespeichert (History-/Session-Policy Abschnitt 7.8).
+
+### Automatisches Memory-Management
+1. Nach Interaktionen extrahiert der Agent Kandidaten (Werkzeug, Nudge oder Idle-Session-Review) bzw. die Evidenz-Pipeline bereitet autorisierte Evidenz auf.
+2. Memory Engine prüft Budget, Duplikate, Konflikte, Sensitivität und Herkunft.
+3. Einträge werden gespeichert, gepatcht, entfernt oder gestaged; Kern bleibt klein, Details gehen in Tagesnotizen.
+4. Vor Compaction läuft der Memory-Flush; Session Search und Embedding-Index bleiben aktuell; die Session-History wird whole-turn-getrimmt oder sichtbar zusammengefasst.
+5. Idle Dreaming pflegt kleine Details im Leerlauf; Night Dreaming verdichtet und bereinigt nachts mit Preimage und Journal; Relationship Memory wird nur explizit über das `knowledge`-Werkzeug befüllt.
+
+### Selbstlernende / selbstverwaltende Skills
+1. Lernauslöser im Turn, `/learn`, Evidenz/Lernjob oder die Idle-Session-Review erzeugt/ändert einen Skill als Version oder Draft.
+2. Skill Engine validiert Format, Pfade, Größe und Sicherheit; Scanner und Approval-Gate greifen; Skill-Skripte sind reviewbare Dateien und laufen unter Risk-Profil/Sandbox.
+3. Änderung wird angewendet oder als Draft gestaged; Undo/Version bleibt verfügbar.
+4. Laufende Nutzungstelemetrie speist den Curator; im Night Dreaming werden `stale`/`archived` gesetzt und optional Konsolidierungen durchgeführt; Pin/Lock schützen Skills.
+5. Nutzlast wird progressiv geladen und bleibt token-effizient.
+
+### Evidenz und Lernjob
+1. Eine abgeschlossene autorisierte Aufgabe emittiert redigierte Evidenz (Outcome aus Tool-Evidenz abgeleitet, nicht aus Modelltext); Dedup über Scope/Execution-ID + Hash; learner-generierte Evidenz wird ausgeschlossen.
+2. Evidenz, Cursor und Lernjob (SQLite-State-Machine mit Lease) werden atomar fortgeschrieben; `forget` invalidiert beides.
+3. Vor dem Modellaufruf wird Budget atomar reserviert; nach der Antwort wird anhand der tatsächlichen Usage abgeglichen. Abbrüche/unbekannte Aufrufe werden konservativ belastet.
+4. Der Job mutiert Memory/Skills nur über typisierte Adapter mit Schema- und Revisionsprüfung und erneuter Autorisierungs-/Abbruchprüfung am Commit; `NOOP` ist Erfolg, es gibt kein rekursives Lernen.
+
+### Idle Dreaming
+1. Preemption Gate und Leerlauf-Erkennung prüfen; fällige Unit (Session-Review, Memory- oder Skill-Mikropflege) modellfrei auswählen.
+2. Ohne Arbeit oder Budget: kein Modellaufruf, Cooldown setzen und beenden.
+3. Unit in Staging ausführen (max. 1–2 `Utility`-Aufrufe, Thinking `Off`); Preemption-Signal vor jedem Schritt und vor dem Commit prüfen.
+4. Atomarer Commit unter Provenance-, Budget-, Approval- und Undo-Regeln; Cursor, Budgetzähler und Checkpoint in SQLite fortschreiben. Bei Unterbrechung wird verworfen und nichts geschrieben.
+
+### Night Dreaming
+1. Scheduler startet einen Sweep im Hintergrund (Standard 03:00 in IANA-Zeitzone, persistierte lokale Nacht-ID) und setzt ggf. am letzten Checkpoint fort; das Preemption-Signal gilt auch hier.
+2. Light stagt Kandidaten, REM reflektiert Themen; beide schreiben nicht in `MEMORY.md`.
+3. Deep filtert Herkunft, prüft Schwellen, rehydriert Quellen und lässt ein toolfreies Completion Änderungen vorschlagen.
+4. Memory Engine validiert Verlustgrenze, Quellen und Budget, sichert Preimage und schreibt `MEMORY.md`; `DREAMS.md` und optionale Reports dokumentieren den Lauf.
+5. Fällige Curator-Läufe (Konsolidierung, Skill Diet, Cleanup) und Session-Backfill laufen im selben Nachtfenster, ebenfalls gechunkt und gecheckpointet.
+
+### Hintergrundarbeit (Cron, SOP, Delegation, Goal)
+1. Auslöser (Zeitplan, Ereignis, Tool-Aufruf, Slash-Befehl) wird durch das jeweilige Admission-Gate geprüft; Identität, Route, Principal und Besitzer stammen aus vertrauenswürdigem Laufzeitkontext, nie aus Modellargumenten.
+2. Der kanonische Owner legt bzw. aktualisiert den persistenten Datensatz (Cron-Job/Claim, SOP-Run/Checkpoint, Control-Plane-Task-Row inkl. Goal-Bezug) und plant die Ausführung.
+3. Ausführung läuft unter dem Risk-Profil/Budget des Besitzers, unbeaufsichtigt fail closed, mit Timeout und Abbruchpfad; Kindarbeit verengt Rechte/Memory/Provider und wird dem Parent-Budget zugerechnet.
+4. Ergebnis/Settle-Intent wird atomar veröffentlicht; eine CAS-Transaktion setzt den terminalen Status, bewahrt konkurrierende Gewinner und liefert das Ergebnis idempotent aus. Startup-/periodische Recovery reclaimt nur nachweislich besitzerlose Arbeit.
+
+### Uncensored-Umschaltung
+1. `/uc` oder `/uncensored` schaltet die Uncensored-Rolle für die betreffende Session ein oder aus.
+2. Zustand wird im Session-Kontext sichtbar geführt und im Audit-Log protokolliert.
+3. Ohne aktive Umschaltung wird die Uncensored-Rolle nie verwendet; sie umgeht keine Tool- oder Sicherheitsrichtlinien.
+
+## 14. Speicherung, Betrieb und Sicherheit
+
+### Deployment und Datenbesitz
+
+| Betriebsart | Gateway | Tool-Worker |
+|---|---|---|
+| Nativ | Eigener unprivilegierter Dienst mit Python ≥ 3.12 und per uv gesperrten Abhängigkeiten | Separater Betriebssystembenutzer mit erzwungener Sandbox und begrenztem Arbeitsverzeichnis |
+| [Kiri](https://docs.runkiri.com/kiri-runtime/) | Unprivilegierter Gateway-Container mit persistentem Datenverzeichnis | Separater, unprivilegierter Container ohne Gateway-Volume, Host-Netzwerk oder Runtime-Socket |
+
+Das Gateway besitzt Konfiguration, Secrets, SQLite und Memory-Dateien. Der Worker erhält nur freigegebene Arbeitsdaten und einen eng begrenzten Auftragskanal. Kein Prozess erhält den Kiri-Socket. Netzwerkzugriff für Tools bleibt standardmäßig gesperrt. Vor Dispatch muss die konfigurierte Isolation nachweislich aktiv sein. Bei Ausfall gibt es keinen Wechsel auf lokale Ausführung.
+
+Beim Wechsel der Betriebsart Aufträge anhalten, Gateway sauber stoppen, konsistentes Backup von Datenverzeichnis und Konfiguration erstellen und Wiederherstellung prüfen. Nur eine Gateway-Instanz darf den Bestand öffnen. Nach dem Start Migrationen, Berechtigungen, FTS5 und Job-Leases prüfen, bevor neue Arbeit angenommen wird. Bei Fehlern Ziel stoppen und vorherige Version mit dem gesicherten Stand starten.
+
+- **Persistenz:** Event-Log/JSONL, Sessions, SQLite-Metadaten, FTS-/Embedding-Index, `MEMORY.md`, `USER.md`, Tagesnotizen, `DREAMS.md`, Skill-Bibliothek, Drafts, Archiv, Ledger, Snapshots, Idle-Dreaming-Checkpoints (Review-Cursor, Cooldowns, Budgetzähler), Kosten-Ledger (`costs.jsonl`), Cron-/SOP-/Control-Plane-Stores, Evidenz und Lernjobs, Relationship-Memory-Graph (opt-in), Konfiguration.
+- **Single Source of Truth:** Zustand, Budget, Policy und Identität werden nicht dupliziert. Verbleibendes Budget ist eine Sicht auf das Usage-Ledger; Goal-/Task-Lifecycle liegt im Control Plane; abgeleitete Sichten (UI, Doku, Schema) kommen aus einer Quelle. Langlebige Handles frieren Live-Policy nicht ein.
+- **Neustartfestigkeit:** persistente Queue; unterbrochene Aufgaben, Idle-/Night-Dreaming-Checkpoints und gestagte Writes werden wiederaufgenommen oder sauber abgebrochen; uncommittete Idle-Ergebnisse werden verworfen; Cron-Claims werden beim Start bereinigt; Hintergrundtasks werden nur bei nachweislich fehlendem Besitzer als `lost`/`timed_out` markiert, unklare Besitzverhältnisse bleiben unangetastet; Schema-Versionierung und Migrationen.
+- **Kanäle:** Telegram und Signal als Adapter mit einheitlichem Nachrichtenmodell; Pairing/Allowlist, sichere Secret-Ablage, Approval über Inline-Buttons/Token-Antworten.
+- **Oberflächen:** TUI lokal am selben Gateway; Web-UI optional, standardmäßig aus, mit Authentifizierung und sicherer Bindung.
+- **Sicherheit:** sechs Schichten plus OTP/Injection-/Leak-/Pairing-Gates; minimale Rechte für Tools/Skills, isolierte Ausführung mit fail-closed-Sandbox, deny-by-default für privilegierte Aktionen, Schutz vor Path Traversal/Symlinks, Scanner für Skills, `forget` für Löschung inkl. Evidenz/Lernjobs, Audit.
+- **Beobachtbarkeit:** strukturiertes JSONL (Schema-Version 2) mit `trace_id`/`span_id`, Rotation/Retention, redigierter gekürzter Tool-I/O, standardmäßig kein LLM-Payload-Logging, optionales OTLP; Health-Status, Metriken und Ereignisse für Modellwahl, Fallbacks (angefragt vs. tatsächlich), Tool-Aufrufe, Policy-/Approval-Entscheidungen, Budgetentscheidungen, Memory-Flush, Skill-Änderungen, Evidenz/Lernjobs, Idle-Units inkl. Abbruch/Verwerfen, Night-Dreaming-Sweeps, Curator- und Hintergrund-Lifecycles.
+
+## 15. Quellen
+
+**Hermes Agent:**
+- Memory: https://hermesagent.com/docs/user-guide/features/memory
+- Skills: https://hermesagent.com/docs/user-guide/features/skills
+- Curator: https://hermesagent.com/docs/user-guide/features/curator
+- Sessions/Session Search: https://hermesagent.com/docs/user-guide/sessions
+
+**OpenClaw:**
+- Memory Architecture: https://docs.openclaw.ai/concepts/memory-architecture
+- Memory Overview: https://docs.openclaw.ai/concepts/memory
+- Thinking Levels: https://docs.openclaw.ai/tools/thinking
+- Skills: https://docs.openclaw.ai/tools/skills
+- Skill Workshop: https://docs.openclaw.ai/tools/skill-workshop
+- Self-learning: https://docs.openclaw.ai/tools/self-learning
+- Why OpenClaw: https://docs.openclaw.ai/start/why-openclaw
+- Trust Boundary: https://docs.openclaw.ai/start/why-openclaw/the-trust-boundary
+- Dreaming (Archiv v2026.12.15): https://github.com/openclaw/openclaw/blob/v2026.12.15/docs/concepts/dreaming.md
+
+**0x1337Claw (Konzeptquelle, Commit `a17e8c804`):**
+- Repository: https://github.com/pierelucas/0x1337Claw
+- `AGENTS.md`
+- `docs/book/src/security/{model,autonomy,sandboxing,tool-receipts,authentication}.md`
+- `docs/book/src/architecture/{background-work-lifecycle,tool-execution-lifecycle,memory-payload-lifecycle,provider-routing-lifecycle,provider-capabilities,config-lifecycle}.md`
+- `docs/book/src/architecture/decisions/ADR-008-goal-mode-control-plane-and-usage-accounting.md`
+- `docs/book/src/ops/{cost-tracking,observability,eval-harness}.md`
+- `docs/book/src/contributing/{testing,user-boundary-proof,privacy,agent-guidelines}.md`
+- `docs/book/src/agents/{delegation,history-management,filesystem,scheduled-jobs}.md`
+- `docs/book/src/sop/{how-it-works,syntax,decision-models}.md`
+- `docs/book/src/tools/{mcp,relationship-memory,python-skills}.md`
+- `BUILD_PLAN_SKILL_LEARNING_DREAMING.md`, `BUILD_PLAN_DREAMING_COMPLETION.md`

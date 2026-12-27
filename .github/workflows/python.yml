@@ -1,0 +1,38 @@
+name: Python
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Detect Python project
+        id: project
+        run: |
+          if test -f pyproject.toml; then
+            test -f uv.lock
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            test ! -e uv.lock && test ! -d src && test ! -d bloodclaw || exit 1
+            echo "Specification only. Python checks skipped." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.project.outputs.ready == 'true'
+        with:
+          python-version: '3.12'
+          enable-cache: false
+      - name: Locked environment, types, offline tests and trace replay
+        if: steps.project.outputs.ready == 'true'
+        run: |
+          uv sync --locked
+          if test -x .venv/bin/pyright; then
+            .venv/bin/pyright
+          else
+            .venv/bin/mypy .
+          fi
+          .venv/bin/pytest -m "not live" --ignore=tests/live
+          .venv/bin/bloodclaw eval run
