@@ -24,7 +24,8 @@ def _run(
     env: dict[str, str] | None = None,
 ) -> str:
     print(f"+ {' '.join(command)}", flush=True)
-    result = subprocess.run(
+    # Callers use fixed executable and argument vectors; no shell is involved.
+    result = subprocess.run(  # noqa: S603
         command,
         cwd=cwd,
         env=env,
@@ -71,6 +72,17 @@ def _smoke() -> None:
         if missing:
             raise RuntimeError(f"wheel_fixtures_missing: {sorted(missing)}")
         print("wheel_fixture_check=3/3")
+
+        zip_env = _installed_env()
+        zip_env["PYTHONPATH"] = str(wheel)
+        zip_output = _run(
+            [sys.executable, "-S", "-m", "bloodclaw.cli", "eval", "run"],
+            cwd=foreign,
+            env=zip_env,
+        )
+        if "3/3 fixtures passed" not in zip_output:
+            raise RuntimeError("zipped resource eval did not pass all three fixtures")
+        print("zipped_resource_check=3/3")
 
         venv = root / "venv"
         _run(

@@ -22,7 +22,9 @@ class InstalledCliTests(unittest.TestCase):
             env.pop(key, None)
 
         with tempfile.TemporaryDirectory(prefix="bloodclaw-installed-cli-") as tmp:
-            result = subprocess.run(
+            # The opt-in gate intentionally names the installed test executable.
+            # The argument vector is fixed and no shell is used.
+            result = subprocess.run(  # noqa: S603
                 [str(executable), "eval", "run"],
                 cwd=Path(tmp),
                 env=env,

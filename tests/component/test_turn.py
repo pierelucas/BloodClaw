@@ -379,6 +379,41 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([call.call_id for call in result.tool_calls], ["c1"])
         self.assertEqual(len(result.tool_results), 1)
 
+    async def test_deadline_after_final_step_is_controlled(self) -> None:
+        clock = _FakeClock()
+        model = _ScriptedModel(
+            [
+                ModelResponse(
+                    tool_calls=(
+                        ToolCall(call_id="c1", name="runtime_info", arguments={}),
+                    )
+                )
+            ]
+        )
+        handler = RuntimeInfoHandler()
+        original_call = handler.call
+
+        async def call_and_advance(arguments: dict[str, object]) -> object:
+            result = await original_call(arguments)
+            clock.advance(100.0)
+            return result
+
+        handler.call = call_and_advance  # type: ignore[method-assign]
+        result = await run_turn(
+            TurnInput(user_input="Last step", session_id="s1"),
+            model,
+            _Registry({handler.name: handler}),
+            clock,
+            max_steps=1,
+            timeout_seconds=1.0,
+        )
+
+        self.assertTrue(result.aborted)
+        self.assertEqual(result.error, "deadline_exceeded")
+        self.assertEqual(result.session_id, "s1")
+        self.assertEqual(len(result.tool_calls), 1)
+        self.assertEqual(len(result.tool_results), 1)
+
     async def test_determinism_same_fixture_twice(self) -> None:
         """Same scripted input produces identical results on two runs."""
         responses = [

@@ -228,6 +228,7 @@ async def run_turn(
                     }
                 )
         else:
+            _check_deadline()
             return TurnResult(
                 session_id=session_id,
                 responses=tuple(state.responses),

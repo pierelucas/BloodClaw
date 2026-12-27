@@ -33,7 +33,8 @@ def _run_case(
         env["BLOODCLAW_TEST_DEADLINE_CLOCK"] = "1" if deadline_enabled else "0"
         env["BLOODCLAW_TEST_TOOL_MARKER"] = str(marker)
 
-        result = subprocess.run(
+        # The interpreter and module arguments are fixed; no shell is used.
+        result = subprocess.run(  # noqa: S603
             [
                 sys.executable,
                 "-m",
