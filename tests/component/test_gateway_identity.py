@@ -8,7 +8,13 @@ from pathlib import Path
 
 from bloodclaw.gateway.identity import IdentityError, PrincipalRegistry
 from bloodclaw.policy.engine import Principal as PolicyPrincipal
-from bloodclaw.storage.worker import PrincipalRef, SessionKey, SessionRecord, Storage
+from bloodclaw.storage.worker import (
+    PrincipalRef,
+    SessionKey,
+    SessionRecord,
+    Storage,
+    StorageError,
+)
 
 
 class PrincipalRegistryTests(unittest.TestCase):
@@ -125,35 +131,38 @@ class PrincipalRegistryTests(unittest.TestCase):
         owner_a = self.registry.get(owner_a_id)
         owner_b = self.registry.get(owner_b_id)
         key = SessionKey(account="a", channel="cli", conversation="c")
-        self.storage.ensure_session(key, owner_a)
-        session = SessionRecord(
-            session_id="",
-            key=key,
-            session_type="primary",
-            parent_session_id=None,
-            provenance="owner",
-            owner_principal=owner_a.principal_id,
-            created_at=1,
-            updated_at=1,
-        )
+        session = self.storage.ensure_session(key, owner_a, created_at=1)
 
         self.registry.authorize_scope(owner_a, session)
         with self.assertRaises(IdentityError) as ctx:
             self.registry.authorize_scope(owner_b, session)
         self.assertEqual(str(ctx.exception), "scope_denied")
         forged = SessionRecord(
-            session_id="forged",
+            session_id="sess-forged",
             key=key,
-            session_type="primary",
-            parent_session_id=None,
-            provenance="owner",
-            owner_principal=owner_a.principal_id,
-            created_at=1,
-            updated_at=1,
+            session_type=session.session_type,
+            parent_session_id=session.parent_session_id,
+            provenance=session.provenance,
+            owner_principal=session.owner_principal,
+            created_at=session.created_at,
+            updated_at=session.updated_at,
         )
-        with self.assertRaises(IdentityError) as forged_ctx:
+        with self.assertRaises(StorageError) as forged_ctx:
             self.registry.authorize_scope(owner_a, forged)
-        self.assertEqual(str(forged_ctx.exception), "scope_denied")
+        self.assertEqual(str(forged_ctx.exception), "invalid_session")
+        altered = SessionRecord(
+            session_id=session.session_id,
+            key=SessionKey(account="altered", channel="cli", conversation="c"),
+            session_type=session.session_type,
+            parent_session_id=session.parent_session_id,
+            provenance=session.provenance,
+            owner_principal=session.owner_principal,
+            created_at=session.created_at,
+            updated_at=session.updated_at,
+        )
+        with self.assertRaises(IdentityError) as altered_ctx:
+            self.registry.authorize_scope(owner_a, altered)
+        self.assertEqual(str(altered_ctx.exception), "scope_denied")
 
     def test_local_owner_restart_reuse_and_foreign_uid_denied(self) -> None:
         first = self.registry.initialize_local_owner(uid=1000, created_at=1)

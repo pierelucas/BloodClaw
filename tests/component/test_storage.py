@@ -5,11 +5,15 @@ Runs against real SQLite databases (never a mock database) per AGENTS.md rule 12
 
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import sqlite3
 import tempfile
+import threading
 import unittest
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from bloodclaw.gateway.identity import PrincipalRegistry
@@ -20,6 +24,7 @@ from bloodclaw.storage.worker import (
     IncomingMessage,
     PrincipalRef,
     SessionKey,
+    SessionRecord,
     Storage,
     StorageError,
 )
@@ -27,6 +32,24 @@ from bloodclaw.storage.worker import (
 
 class _MigrationInterruptError(Exception):
     """Injected progress-handler interruption."""
+
+
+class _TransitionInterruptError(Exception):
+    """Injected transition-factory interruption."""
+
+
+def _sequential_id_factory(
+    calls: list[str] | None = None,
+) -> Callable[[str], str]:
+    counts: dict[str, int] = {}
+
+    def factory(prefix: str) -> str:
+        counts[prefix] = counts.get(prefix, 0) + 1
+        if calls is not None:
+            calls.append(prefix)
+        return f"{prefix}-{counts[prefix]}"
+
+    return factory
 
 
 def _legacy_session_id(
@@ -47,8 +70,8 @@ class StorageTests(unittest.TestCase):
         self.db_path = self.root / "test.sqlite"
         self.principal: PrincipalRef
 
-    def _open(self) -> Storage:
-        storage = Storage(self.db_path)
+    def _open(self, *, id_factory: Callable[[str], str] | None = None) -> Storage:
+        storage = Storage(self.db_path, id_factory=id_factory)
         storage.open()
         self.principal = PrincipalRegistry(storage).initialize_local_owner(
             uid=1000, created_at=1
@@ -60,6 +83,32 @@ class StorageTests(unittest.TestCase):
         registry = PrincipalRegistry(storage)
         owner_scope = registry.make_owner_scope(subject, "local")
         return registry.ensure_owner(subject, "cli", owner_scope, created_at=1)
+
+    def _accept(
+        self,
+        storage: Storage,
+        message: IncomingMessage,
+        principal: PrincipalRef,
+        created_at: int = 0,
+    ) -> bool:
+        return storage.accept_message(message, principal, created_at)[0]
+
+    def _query(
+        self, sql: str, parameters: tuple[Any, ...] = ()
+    ) -> list[tuple[Any, ...]]:
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            return conn.execute(sql, parameters).fetchall()
+        finally:
+            conn.close()
+
+    def _execute(self, sql: str, parameters: tuple[Any, ...] = ()) -> None:
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            conn.execute(sql, parameters)
+            conn.commit()
+        finally:
+            conn.close()
 
     def _create_v4(self, *, orphan: bool = False) -> None:
         """Create a v4 database with the superseded migration mechanics."""
@@ -104,6 +153,64 @@ class StorageTests(unittest.TestCase):
                 "(message_id, account, channel, conversation, topic, sender, "
                 "content, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 messages,
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _create_ap22_null(self) -> None:
+        """Create schema v5 with the NULL metadata written by AP-2.2."""
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            apply_migrations(conn, MIGRATIONS)
+            owner_scope = PrincipalRegistry.make_owner_scope("uid:1000", "local")
+            conn.execute(
+                "INSERT INTO principals "
+                "(principal_id, subject, role, channel, owner_scope, created_at) "
+                "VALUES ('owner-a', 'uid:1000', 'owner', 'cli', ?, 1)",
+                (owner_scope,),
+            )
+            conn.executemany(
+                "INSERT INTO sessions "
+                "(account, channel, conversation, topic, created_at, session_id, "
+                "session_type, parent_session_id, provenance, owner_principal, "
+                "updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, ?, ?, ?)",
+                [
+                    (
+                        "account-a",
+                        "cli",
+                        "one",
+                        "",
+                        1,
+                        "primary",
+                        "agent",
+                        "owner-a",
+                        1,
+                    ),
+                    (
+                        "account-b",
+                        "cli",
+                        "two",
+                        "",
+                        2,
+                        "side",
+                        "untrusted",
+                        None,
+                        2,
+                    ),
+                ],
+            )
+            conn.executemany(
+                "INSERT INTO messages "
+                "(message_id, account, channel, conversation, topic, sender, "
+                "content, created_at, provenance) "
+                "VALUES (?, ?, ?, ?, ?, 'user', ?, ?, ?)",
+                [
+                    ("m1", "account-a", "cli", "one", "", "alpha", 10, "untrusted"),
+                    ("m2", "account-a", "cli", "one", "", "beta", 11, "system"),
+                    ("m3", "account-b", "cli", "two", "", "gamma", 12, "untrusted"),
+                    ("orphan", "missing", "cli", "none", "", "lost", 13, "untrusted"),
+                ],
             )
             conn.commit()
         finally:
@@ -464,9 +571,9 @@ class StorageTests(unittest.TestCase):
             sender="user",
             content="Hello",
         )
-        self.assertTrue(storage.accept_message(msg, self.principal))
-        self.assertFalse(storage.accept_message(msg, self.principal))
-        self.assertFalse(storage.accept_message(msg, self.principal))
+        self.assertTrue(self._accept(storage, msg, self.principal))
+        self.assertFalse(self._accept(storage, msg, self.principal))
+        self.assertFalse(self._accept(storage, msg, self.principal))
 
     def test_duplicate_produces_exactly_one_record(self) -> None:
         storage = self._open()
@@ -479,7 +586,7 @@ class StorageTests(unittest.TestCase):
                 sender="user",
                 content=f"Attempt {i}",
             )
-            storage.accept_message(msg, self.principal)
+            self._accept(storage, msg, self.principal)
         stats = storage.stats(self.principal)
         self.assertEqual(stats["messages"], 1)
 
@@ -493,7 +600,7 @@ class StorageTests(unittest.TestCase):
             sender="user",
             content="Test content",
         )
-        storage.accept_message(msg, self.principal)
+        self._accept(storage, msg, self.principal)
         loaded = storage.get_message("msg-042", self.principal)
         assert loaded is not None
         self.assertEqual(loaded.message_id, "msg-042")
@@ -509,16 +616,20 @@ class StorageTests(unittest.TestCase):
         storage = self._open()
         session = SessionKey(account="a1", channel="cli", conversation="c1")
         storage.ensure_session(session, self.principal)
-        storage.accept_message(
+        self._accept(
+            storage,
             IncomingMessage("m1", session, "user", "Python is a programming language"),
             self.principal,
         )
-        storage.accept_message(
+        self._accept(
+            storage,
             IncomingMessage("m2", session, "user", "Java is another language"),
             self.principal,
         )
-        storage.accept_message(
-            IncomingMessage("m3", session, "user", "Cooking is fun"), self.principal
+        self._accept(
+            storage,
+            IncomingMessage("m3", session, "user", "Cooking is fun"),
+            self.principal,
         )
         results = storage.search_messages("programming", self.principal)
         self.assertEqual(len(results), 1)
@@ -528,8 +639,8 @@ class StorageTests(unittest.TestCase):
         storage = self._open()
         session = SessionKey(account="a1", channel="cli", conversation="c1")
         storage.ensure_session(session, self.principal)
-        storage.accept_message(
-            IncomingMessage("m1", session, "user", "Hello"), self.principal
+        self._accept(
+            storage, IncomingMessage("m1", session, "user", "Hello"), self.principal
         )
         stats = storage.stats(self.principal)
         self.assertEqual(stats["schema_version"], SCHEMA_VERSION)
@@ -542,8 +653,8 @@ class StorageTests(unittest.TestCase):
         other = self._create_owner(storage, "owner-b")
         session = SessionKey(account="a1", channel="cli", conversation="c1")
         storage.ensure_session(session, self.principal)
-        storage.accept_message(
-            IncomingMessage("m1", session, "user", "Hello"), self.principal
+        self._accept(
+            storage, IncomingMessage("m1", session, "user", "Hello"), self.principal
         )
 
         self.assertEqual(len(storage.list_sessions(self.principal)), 1)
@@ -558,8 +669,10 @@ class StorageTests(unittest.TestCase):
             storage.ensure_session(session, other)
         self.assertEqual(str(ensure_ctx.exception), "scope_denied")
         with self.assertRaises(IdentityError) as accept_ctx:
-            storage.accept_message(
-                IncomingMessage("foreign-write", session, "user", "Denied"), other
+            self._accept(
+                storage,
+                IncomingMessage("foreign-write", session, "user", "Denied"),
+                other,
             )
         self.assertEqual(str(accept_ctx.exception), "scope_denied")
 
@@ -576,7 +689,8 @@ class StorageTests(unittest.TestCase):
             ("ensure", lambda: storage.ensure_session(session, self.principal)),
             (
                 "accept",
-                lambda: storage.accept_message(
+                lambda: self._accept(
+                    storage,
                     IncomingMessage("after-revoke", session, "user", "Denied"),
                     self.principal,
                 ),
@@ -650,21 +764,21 @@ class StorageTests(unittest.TestCase):
         session = SessionKey(account="missing", channel="cli", conversation="none")
         message = IncomingMessage("m1", session, "user", "Hello")
         with self.assertRaises(StorageError) as missing_ctx:
-            storage.accept_message(message, self.principal)
+            self._accept(storage, message, self.principal)
         self.assertEqual(str(missing_ctx.exception), "invalid_session")
 
         conn = sqlite3.connect(str(self.db_path))
         try:
             conn.execute(
                 "INSERT INTO sessions "
-                "(account, channel, conversation, topic, created_at) "
-                "VALUES ('missing', 'cli', 'none', '', 1)"
+                "(session_id, account, channel, conversation, topic, created_at) "
+                "VALUES ('legacy-missing', 'missing', 'cli', 'none', '', 1)"
             )
             conn.commit()
         finally:
             conn.close()
         with self.assertRaises(IdentityError) as unowned_ctx:
-            storage.accept_message(message, self.principal)
+            self._accept(storage, message, self.principal)
         self.assertEqual(str(unowned_ctx.exception), "scope_denied")
 
         conn = sqlite3.connect(str(self.db_path))
@@ -743,8 +857,10 @@ class StorageTests(unittest.TestCase):
         valid = SessionKey("valid", "cli", "session", "")
         storage.ensure_session(valid, self.principal)
         with self.assertRaises(StorageError) as ctx:
-            storage.accept_message(
-                IncomingMessage("orphan", valid, "user", "replacement"), self.principal
+            self._accept(
+                storage,
+                IncomingMessage("orphan", valid, "user", "replacement"),
+                self.principal,
             )
         self.assertEqual(str(ctx.exception), "invalid_session")
         conn = sqlite3.connect(str(self.db_path))
@@ -792,7 +908,8 @@ class StorageTests(unittest.TestCase):
         )
         session = SessionKey("shared", "cli", "session", "")
         storage.ensure_session(session, self.principal)
-        storage.accept_message(
+        self._accept(
+            storage,
             IncomingMessage("shared-message", session, "user", "Hello"),
             self.principal,
         )
@@ -808,7 +925,8 @@ class StorageTests(unittest.TestCase):
             storage.ensure_session(session, other_channel)
         self.assertEqual(str(ensure_ctx.exception), "scope_denied")
         with self.assertRaises(IdentityError) as accept_ctx:
-            storage.accept_message(
+            self._accept(
+                storage,
                 IncomingMessage("after-owner-revoke", session, "user", "Denied"),
                 other_channel,
             )
@@ -822,13 +940,15 @@ class StorageTests(unittest.TestCase):
         storage.ensure_session(own_session, self.principal)
         storage.ensure_session(other_session, other)
         self.assertTrue(
-            storage.accept_message(
+            self._accept(
+                storage,
                 IncomingMessage("shared-id", own_session, "user", "original"),
                 self.principal,
             )
         )
         with self.assertRaises(IdentityError) as ctx:
-            storage.accept_message(
+            self._accept(
+                storage,
                 IncomingMessage("shared-id", other_session, "user", "replacement"),
                 other,
             )
@@ -860,8 +980,10 @@ class StorageTests(unittest.TestCase):
             owner_scope=self.principal.owner_scope,
         )
         with self.assertRaises(IdentityError) as ctx:
-            storage.accept_message(
-                IncomingMessage("forged-write", session, "user", "Denied"), forged
+            self._accept(
+                storage,
+                IncomingMessage("forged-write", session, "user", "Denied"),
+                forged,
             )
         self.assertEqual(str(ctx.exception), "scope_denied")
         self.assertEqual(storage.stats(self.principal)["messages"], 0)
@@ -876,8 +998,10 @@ class StorageTests(unittest.TestCase):
         session = SessionKey("own", "cli", "session", "")
         storage.ensure_session(session, self.principal)
         for message_id in ("m1", "m2"):
-            storage.accept_message(
-                IncomingMessage(message_id, session, "user", "Hello"), self.principal
+            self._accept(
+                storage,
+                IncomingMessage(message_id, session, "user", "Hello"),
+                self.principal,
             )
         self.assertEqual(len(storage.search_messages("Hello", self.principal, 1)), 1)
         self.assertEqual(len(storage.search_messages("Hello", self.principal, 100)), 2)
@@ -892,6 +1016,1026 @@ class StorageTests(unittest.TestCase):
         with self.assertRaises(IdentityError) as ctx:
             storage.revoke_principal("missing", revoked_at=1)
         self.assertEqual(str(ctx.exception), "unknown_principal")
+
+    def test_ap22_null_transition_preserves_ownership_and_orphans(self) -> None:
+        self._create_ap22_null()
+        calls: list[str] = []
+        storage = Storage(self.db_path, id_factory=_sequential_id_factory(calls))
+        storage.open()
+        self.addCleanup(storage.close)
+
+        self.assertEqual(calls, ["sess", "sess"])
+        self.assertEqual(
+            self._query(
+                "SELECT session_id, owner_principal, provenance, updated_at "
+                "FROM sessions ORDER BY rowid"
+            ),
+            [
+                ("sess-1", "owner-a", "agent", 1),
+                ("sess-2", None, "untrusted", 2),
+            ],
+        )
+        self.assertEqual(
+            self._query(
+                "SELECT message_id, session_id, seq, provenance "
+                "FROM messages ORDER BY rowid"
+            ),
+            [
+                ("m1", "sess-1", 1, "untrusted"),
+                ("m2", "sess-1", 2, "system"),
+                ("m3", "sess-2", 3, "untrusted"),
+                ("orphan", None, 4, "untrusted"),
+            ],
+        )
+        self.assertEqual(
+            self._query(
+                "SELECT value FROM gateway_state "
+                "WHERE key = 'session_metadata_transition'"
+            ),
+            [("complete",)],
+        )
+        self.assertEqual(
+            self._query(
+                "SELECT value FROM gateway_state WHERE key = 'next_message_seq'"
+            ),
+            [("5",)],
+        )
+
+        owner = PrincipalRegistry(storage).get("owner-a")
+        self.assertIsNotNone(storage.get_message("m1", owner))
+        self.assertIsNone(storage.get_message("m3", owner))
+        with self.assertRaises(StorageError) as orphan_ctx:
+            storage.get_message("orphan", owner)
+        self.assertEqual(str(orphan_ctx.exception), "invalid_session")
+        self.assertEqual(
+            storage.list_sessions(owner),
+            [SessionKey("account-a", "cli", "one", "")],
+        )
+
+        storage.close()
+
+        def fail_factory(prefix: str) -> str:
+            raise AssertionError(f"unexpected ID allocation for {prefix}")
+
+        reopened = Storage(self.db_path, id_factory=fail_factory)
+        reopened.open()
+        self.addCleanup(reopened.close)
+        self.assertEqual(
+            self._query("SELECT session_id FROM sessions ORDER BY rowid"),
+            [("sess-1",), ("sess-2",)],
+        )
+
+    def test_transition_pending_marker_is_completed(self) -> None:
+        self._create_ap22_null()
+        self._execute(
+            "INSERT INTO gateway_state (key, value) "
+            "VALUES ('session_metadata_transition', 'pending')"
+        )
+        storage = Storage(self.db_path, id_factory=_sequential_id_factory())
+        storage.open()
+        self.addCleanup(storage.close)
+        self.assertEqual(
+            self._query(
+                "SELECT value FROM gateway_state "
+                "WHERE key = 'session_metadata_transition'"
+            ),
+            [("complete",)],
+        )
+
+    def test_transition_unknown_marker_fails_without_writes(self) -> None:
+        self._create_ap22_null()
+        self._execute(
+            "INSERT INTO gateway_state (key, value) "
+            "VALUES ('session_metadata_transition', 'unknown')"
+        )
+        storage = Storage(self.db_path, id_factory=_sequential_id_factory())
+        with self.assertRaises(StorageError) as ctx:
+            storage.open()
+        self.assertEqual(str(ctx.exception), "transition_conflict")
+        self.assertFalse(storage.is_open)
+        self.assertEqual(
+            self._query("SELECT COUNT(*) FROM sessions WHERE session_id IS NULL"),
+            [(2,)],
+        )
+        self.assertEqual(
+            self._query("SELECT COUNT(*) FROM messages WHERE seq IS NULL"),
+            [(4,)],
+        )
+
+    def test_transition_failure_rolls_back_data_and_marker(self) -> None:
+        self._create_ap22_null()
+        calls = 0
+
+        def interrupted_factory(prefix: str) -> str:
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise _TransitionInterruptError
+            return f"{prefix}-{calls}"
+
+        storage = Storage(self.db_path, id_factory=interrupted_factory)
+        with self.assertRaises(_TransitionInterruptError):
+            storage.open()
+        self.assertFalse(storage.is_open)
+        self.assertEqual(
+            self._query("SELECT COUNT(*) FROM sessions WHERE session_id IS NULL"),
+            [(2,)],
+        )
+        self.assertEqual(
+            self._query(
+                "SELECT COUNT(*) FROM messages WHERE session_id IS NULL OR seq IS NULL"
+            ),
+            [(4,)],
+        )
+        self.assertEqual(
+            self._query(
+                "SELECT value FROM gateway_state "
+                "WHERE key = 'session_metadata_transition'"
+            ),
+            [],
+        )
+        self.assertEqual(
+            self._query(
+                "SELECT value FROM gateway_state WHERE key = 'next_message_seq'"
+            ),
+            [("1",)],
+        )
+
+        restarted = Storage(self.db_path, id_factory=_sequential_id_factory())
+        restarted.open()
+        self.addCleanup(restarted.close)
+        self.assertEqual(restarted.schema_version(), 5)
+
+    def test_ensure_session_returns_stable_record_and_validates_metadata(self) -> None:
+        calls: list[str] = []
+        storage = self._open(id_factory=_sequential_id_factory(calls))
+        key = SessionKey("stable", "cli", "session", "")
+        record = storage.ensure_session(
+            key,
+            self.principal,
+            created_at=7,
+            session_type="primary",
+            provenance="agent",
+        )
+        self.assertEqual(record.session_id, "sess-1")
+        self.assertEqual(record.created_at, 7)
+        self.assertEqual(record.updated_at, 7)
+        self.assertEqual(record.provenance, "agent")
+        self.assertEqual(
+            storage.ensure_session(
+                key,
+                self.principal,
+                created_at=99,
+                session_type="fork",
+                provenance="system",
+            ),
+            record,
+        )
+        self.assertEqual(calls, ["sess"])
+
+        for kwargs in (
+            {"session_type": "invalid"},
+            {"provenance": "invalid"},
+            {"parent_session_id": "sess-missing"},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(StorageError) as ctx:
+                    storage.ensure_session(
+                        SessionKey("invalid", "cli", str(kwargs), ""),
+                        self.principal,
+                        **kwargs,
+                    )
+                self.assertEqual(str(ctx.exception), "invalid_session")
+        self.assertEqual(calls, ["sess"])
+
+        child = storage.ensure_session(
+            SessionKey("child", "cli", "session", ""),
+            self.principal,
+            created_at=8,
+            session_type="side",
+            parent_session_id=record.session_id,
+            provenance="agent",
+        )
+        self.assertEqual(child.session_id, "sess-2")
+        self.assertEqual(child.parent_session_id, record.session_id)
+        self.assertEqual(calls, ["sess", "sess"])
+
+    def test_seq_monotonic_per_insert(self) -> None:
+        storage = self._open(id_factory=_sequential_id_factory())
+        session = storage.ensure_session(
+            SessionKey("seq", "cli", "session", ""), self.principal
+        )
+        for expected_seq in range(1, 101):
+            accepted, seq = storage.accept_message(
+                IncomingMessage(
+                    f"m-{expected_seq}",
+                    session.key,
+                    "user",
+                    f"content-{expected_seq}",
+                ),
+                self.principal,
+                created_at=expected_seq,
+            )
+            self.assertTrue(accepted)
+            self.assertEqual(seq, expected_seq)
+        stats = storage.stats(self.principal)
+        self.assertEqual(stats["messages"], 100)
+        self.assertEqual(stats["sessions"], 1)
+        self.assertEqual(stats["turns"], 0)
+        self.assertEqual(stats["next_message_seq"], 101)
+        self.assertEqual(stats["max_message_seq"], 100)
+
+    def test_accept_message_returns_seq_and_dedup(self) -> None:
+        storage = self._open(id_factory=_sequential_id_factory())
+        first = storage.ensure_session(
+            SessionKey("first", "cli", "session", ""), self.principal
+        )
+        second = storage.ensure_session(
+            SessionKey("second", "cli", "session", ""), self.principal
+        )
+        original = IncomingMessage("shared", first.key, "user", "original")
+        self.assertEqual(storage.accept_message(original, self.principal), (True, 1))
+        self.assertEqual(
+            storage.accept_message(
+                IncomingMessage("shared", first.key, "user", "replacement"),
+                self.principal,
+            ),
+            (False, 1),
+        )
+        with self.assertRaises(StorageError) as duplicate_ctx:
+            storage.accept_message(
+                IncomingMessage("shared", second.key, "user", "replacement"),
+                self.principal,
+            )
+        self.assertEqual(str(duplicate_ctx.exception), "duplicate_message")
+        with self.assertRaises(StorageError) as role_ctx:
+            storage.accept_message(
+                IncomingMessage(
+                    "assistant-inbound",
+                    first.key,
+                    "assistant",
+                    "not inbound",
+                    role="assistant",
+                    provenance="agent",
+                ),
+                self.principal,
+            )
+        self.assertEqual(str(role_ctx.exception), "invalid_message")
+
+        other = self._create_owner(storage, "owner-b")
+        other_session = storage.ensure_session(
+            SessionKey("other", "cli", "session", ""), other
+        )
+        with self.assertRaises(IdentityError) as scope_ctx:
+            storage.accept_message(
+                IncomingMessage("shared", other_session.key, "user", "foreign"),
+                other,
+            )
+        self.assertEqual(str(scope_ctx.exception), "scope_denied")
+        self.assertEqual(
+            self._query(
+                "SELECT value FROM gateway_state WHERE key = 'next_message_seq'"
+            ),
+            [("2",)],
+        )
+        self.assertEqual(
+            self._query("SELECT message_id, content FROM messages"),
+            [("shared", "original")],
+        )
+
+    def test_sequence_counter_corruption_fails_closed(self) -> None:
+        for case in ("missing", "corrupt", "behind"):
+            with self.subTest(case=case):
+                path = self.root / f"counter-{case}.sqlite"
+                storage = Storage(path)
+                storage.open()
+                self.addCleanup(storage.close)
+                principal = PrincipalRegistry(storage).initialize_local_owner(
+                    uid=1000, created_at=1
+                )
+                session = storage.ensure_session(
+                    SessionKey("counter", "cli", "session", ""), principal
+                )
+                self.assertEqual(
+                    storage.accept_message(
+                        IncomingMessage("m1", session.key, "user", "one"), principal
+                    ),
+                    (True, 1),
+                )
+                conn = sqlite3.connect(str(path))
+                try:
+                    if case == "missing":
+                        conn.execute(
+                            "DELETE FROM gateway_state WHERE key = 'next_message_seq'"
+                        )
+                    elif case == "corrupt":
+                        conn.execute(
+                            "UPDATE gateway_state SET value = 'not-a-number' "
+                            "WHERE key = 'next_message_seq'"
+                        )
+                    else:
+                        conn.execute(
+                            "UPDATE gateway_state SET value = '1' "
+                            "WHERE key = 'next_message_seq'"
+                        )
+                    conn.commit()
+                finally:
+                    conn.close()
+                with self.assertRaises(StorageError) as ctx:
+                    storage.accept_message(
+                        IncomingMessage("m2", session.key, "user", "two"), principal
+                    )
+                self.assertEqual(str(ctx.exception), "sequence_conflict")
+                conn = sqlite3.connect(str(path))
+                try:
+                    self.assertEqual(
+                        conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0],
+                        1,
+                    )
+                finally:
+                    conn.close()
+                storage.close()
+
+    def test_sequence_counter_rolls_back_with_failed_insert(self) -> None:
+        storage = self._open(id_factory=_sequential_id_factory())
+        session = storage.ensure_session(
+            SessionKey("rollback", "cli", "session", ""), self.principal
+        )
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            conn.executescript(
+                "CREATE TRIGGER fail_message BEFORE INSERT ON messages "
+                "WHEN NEW.message_id = 'explode' BEGIN "
+                "SELECT RAISE(ABORT, 'blocked'); END;"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        with self.assertRaises(StorageError) as ctx:
+            storage.accept_message(
+                IncomingMessage("explode", session.key, "user", "blocked"),
+                self.principal,
+            )
+        self.assertEqual(str(ctx.exception), "invalid_message")
+        self.assertEqual(
+            self._query(
+                "SELECT value FROM gateway_state WHERE key = 'next_message_seq'"
+            ),
+            [("1",)],
+        )
+        self._execute("DROP TRIGGER fail_message")
+        self.assertEqual(
+            storage.accept_message(
+                IncomingMessage("after", session.key, "user", "ok"), self.principal
+            ),
+            (True, 1),
+        )
+
+    def test_two_connections_serialize_sequence_allocation(self) -> None:
+        storage = self._open(id_factory=_sequential_id_factory())
+        session = storage.ensure_session(
+            SessionKey("concurrent", "cli", "session", ""), self.principal
+        )
+        principal = self.principal
+        storage.close()
+        barrier = threading.Barrier(2)
+
+        def writer(worker: int) -> list[tuple[bool, int]]:
+            local = Storage(self.db_path)
+            local.open()
+            try:
+                barrier.wait(timeout=10)
+                results = []
+                for item in range(10):
+                    results.append(
+                        local.accept_message(
+                            IncomingMessage(
+                                f"m-{worker}-{item}",
+                                session.key,
+                                "user",
+                                "concurrent",
+                            ),
+                            principal,
+                            created_at=item,
+                        )
+                    )
+                return results
+            finally:
+                local.close()
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(writer, range(2)))
+        flattened = [result for worker_results in results for result in worker_results]
+        self.assertTrue(all(accepted for accepted, _ in flattened))
+        self.assertEqual(sorted(seq for _, seq in flattened), list(range(1, 21)))
+        self.assertEqual(self._query("SELECT COUNT(*) FROM messages"), [(20,)])
+        self.assertEqual(
+            self._query(
+                "SELECT value FROM gateway_state WHERE key = 'next_message_seq'"
+            ),
+            [("21",)],
+        )
+
+    def test_dangling_orphan_and_invalid_fts_query(self) -> None:
+        storage = self._open(id_factory=_sequential_id_factory())
+        session = storage.ensure_session(
+            SessionKey("valid", "cli", "session", ""), self.principal
+        )
+        self._execute(
+            "INSERT INTO messages "
+            "(message_id, account, channel, conversation, topic, sender, content, "
+            "created_at, session_id, seq) VALUES "
+            "('dangling', 'missing', 'cli', 'none', '', 'user', 'dangling', "
+            "1, 'sess-missing', 99)"
+        )
+        self._execute(
+            "UPDATE gateway_state SET value = '100' WHERE key = 'next_message_seq'"
+        )
+        with self.assertRaises(StorageError) as get_ctx:
+            storage.get_message("dangling", self.principal)
+        self.assertEqual(str(get_ctx.exception), "invalid_session")
+        with self.assertRaises(StorageError) as search_ctx:
+            storage.search_messages("dangling", self.principal)
+        self.assertEqual(str(search_ctx.exception), "invalid_session")
+        with self.assertRaises(StorageError) as query_ctx:
+            storage.search_messages('"unterminated', self.principal)
+        self.assertEqual(str(query_ctx.exception), "invalid_query")
+        with self.assertRaises(StorageError) as duplicate_ctx:
+            storage.accept_message(
+                IncomingMessage("dangling", session.key, "user", "replacement"),
+                self.principal,
+            )
+        self.assertEqual(str(duplicate_ctx.exception), "invalid_session")
+        self.assertEqual(
+            storage.accept_message(
+                IncomingMessage("fresh", session.key, "user", "fresh"), self.principal
+            ),
+            (True, 100),
+        )
+
+    def _open_turn(
+        self,
+        storage: Storage,
+        session: SessionRecord,
+        principal: PrincipalRef,
+        message_id: str,
+        started_at: int = 10,
+    ) -> str:
+        accepted, _ = storage.accept_message(
+            IncomingMessage(message_id, session.key, "user", message_id),
+            principal,
+            created_at=started_at,
+        )
+        self.assertTrue(accepted)
+        return storage.begin_turn(
+            session.session_id,
+            principal,
+            None,
+            started_at,
+            message_id=message_id,
+        )
+
+    def test_begin_finish_turn_cas(self) -> None:
+        calls: list[str] = []
+        storage = self._open(id_factory=_sequential_id_factory(calls))
+        session = storage.ensure_session(
+            SessionKey("turn", "cli", "session", ""), self.principal
+        )
+        self.assertEqual(
+            storage.accept_message(
+                IncomingMessage("user-1", session.key, "user", "one"),
+                self.principal,
+            ),
+            (True, 1),
+        )
+        with self.assertRaises(StorageError) as boot_ctx:
+            storage.begin_turn(
+                session.session_id,
+                self.principal,
+                "boot-1",
+                10,
+                message_id="user-1",
+            )
+        self.assertEqual(str(boot_ctx.exception), "invalid_turn")
+        turn_id = storage.begin_turn(
+            session.session_id, self.principal, None, 10, message_id="user-1"
+        )
+        self.assertEqual(turn_id, "turn-1")
+        self.assertEqual(
+            self._query(
+                "SELECT seq, state, boot_id FROM turns WHERE turn_id = 'turn-1'"
+            ),
+            [(1, "open", None)],
+        )
+        self.assertEqual(
+            self._query("SELECT turn_id FROM messages WHERE message_id = 'user-1'"),
+            [("turn-1",)],
+        )
+
+        self.assertEqual(
+            storage.accept_message(
+                IncomingMessage("user-2", session.key, "user", "two"),
+                self.principal,
+            ),
+            (True, 2),
+        )
+        with self.assertRaises(StorageError) as active_ctx:
+            storage.begin_turn(
+                session.session_id,
+                self.principal,
+                None,
+                11,
+                message_id="user-2",
+            )
+        self.assertEqual(str(active_ctx.exception), "turn_active")
+        self.assertEqual(calls, ["sess", "turn"])
+        self.assertEqual(
+            self._query("SELECT turn_id FROM messages WHERE message_id = 'user-2'"),
+            [(None,)],
+        )
+
+        storage.finish_turn(turn_id, self.principal, "completed", 20)
+        with self.assertRaises(StorageError) as cas_ctx:
+            storage.finish_turn(turn_id, self.principal, "completed", 21)
+        self.assertEqual(str(cas_ctx.exception), "turn_state_conflict")
+        with self.assertRaises(StorageError) as state_ctx:
+            storage.finish_turn(turn_id, self.principal, "open", 21)
+        self.assertEqual(str(state_ctx.exception), "invalid_turn_state")
+        with self.assertRaises(StorageError) as unknown_ctx:
+            storage.finish_turn("turn-missing", self.principal, "completed", 21)
+        self.assertEqual(str(unknown_ctx.exception), "invalid_turn")
+
+        second_turn = storage.begin_turn(
+            session.session_id, self.principal, None, 22, message_id="user-2"
+        )
+        self.assertEqual(second_turn, "turn-2")
+        self.assertEqual(
+            self._query("SELECT seq FROM turns WHERE turn_id = 'turn-2'"),
+            [(2,)],
+        )
+        storage.finish_turn(second_turn, self.principal, "aborted", 23)
+        with self.assertRaises(StorageError) as bound_ctx:
+            storage.begin_turn(
+                session.session_id,
+                self.principal,
+                None,
+                24,
+                message_id="user-1",
+            )
+        self.assertEqual(str(bound_ctx.exception), "invalid_message")
+
+    def test_turn_seq_per_session_and_user_binding(self) -> None:
+        storage = self._open(id_factory=_sequential_id_factory())
+        first = storage.ensure_session(
+            SessionKey("first", "cli", "turn", ""), self.principal
+        )
+        second = storage.ensure_session(
+            SessionKey("second", "cli", "turn", ""), self.principal
+        )
+        for message_id, session in (
+            ("a1", first),
+            ("b1", second),
+            ("a2", first),
+        ):
+            storage.accept_message(
+                IncomingMessage(message_id, session.key, "user", message_id),
+                self.principal,
+            )
+        with self.assertRaises(StorageError) as wrong_ctx:
+            storage.begin_turn(
+                first.session_id, self.principal, None, 10, message_id="b1"
+            )
+        self.assertEqual(str(wrong_ctx.exception), "invalid_message")
+        with self.assertRaises(StorageError) as missing_ctx:
+            storage.begin_turn(
+                first.session_id, self.principal, None, 10, message_id="missing"
+            )
+        self.assertEqual(str(missing_ctx.exception), "invalid_message")
+
+        first_turn = storage.begin_turn(
+            first.session_id, self.principal, None, 10, message_id="a1"
+        )
+        storage.finish_turn(first_turn, self.principal, "completed", 11)
+        second_turn = storage.begin_turn(
+            second.session_id, self.principal, None, 12, message_id="b1"
+        )
+        self.assertEqual(
+            self._query("SELECT turn_id, seq FROM turns ORDER BY turn_id"),
+            [(first_turn, 1), (second_turn, 1)],
+        )
+
+        self._execute(
+            "INSERT INTO messages "
+            "(message_id, account, channel, conversation, topic, sender, content, "
+            "created_at, session_id, seq, role, provenance) VALUES "
+            "('assistant-raw', 'first', 'cli', 'turn', '', 'assistant', 'raw', "
+            "1, ?, 4, 'assistant', 'agent')",
+            (first.session_id,),
+        )
+        self._execute(
+            "UPDATE gateway_state SET value = '5' WHERE key = 'next_message_seq'"
+        )
+        with self.assertRaises(StorageError) as role_ctx:
+            storage.begin_turn(
+                first.session_id,
+                self.principal,
+                None,
+                13,
+                message_id="assistant-raw",
+            )
+        self.assertEqual(str(role_ctx.exception), "invalid_message")
+        third_turn = storage.begin_turn(
+            first.session_id, self.principal, None, 14, message_id="a2"
+        )
+        self.assertEqual(
+            self._query("SELECT seq FROM turns WHERE turn_id = ?", (third_turn,)),
+            [(2,)],
+        )
+
+    def test_turn_scope_and_unknown_session_denied_without_writes(self) -> None:
+        storage = self._open(id_factory=_sequential_id_factory())
+        own = storage.ensure_session(
+            SessionKey("own", "cli", "turn", ""), self.principal
+        )
+        turn_id = self._open_turn(storage, own, self.principal, "user-1")
+        other = self._create_owner(storage, "owner-b")
+        foreign = storage.ensure_session(
+            SessionKey("foreign", "cli", "turn", ""), other
+        )
+        own_other = storage.ensure_session(
+            SessionKey("own-other", "cli", "turn", ""), self.principal
+        )
+        assistant = IncomingMessage(
+            "assistant-1",
+            own.key,
+            "assistant",
+            "answer",
+            role="assistant",
+            provenance="agent",
+            turn_id=turn_id,
+        )
+        with self.assertRaises(IdentityError) as begin_ctx:
+            storage.begin_turn(own.session_id, other, None, 11, message_id="user-1")
+        self.assertEqual(str(begin_ctx.exception), "scope_denied")
+        with self.assertRaises(IdentityError) as finish_ctx:
+            storage.finish_turn(turn_id, other, "completed", 12)
+        self.assertEqual(str(finish_ctx.exception), "scope_denied")
+        with self.assertRaises(IdentityError) as record_ctx:
+            storage.record_turn(
+                turn_id,
+                own.session_id,
+                (assistant,),
+                other,
+                state="completed",
+                ended_at=12,
+            )
+        self.assertEqual(str(record_ctx.exception), "scope_denied")
+        with self.assertRaises(StorageError) as missing_ctx:
+            storage.record_turn(
+                turn_id,
+                "sess-missing",
+                (assistant,),
+                self.principal,
+                state="completed",
+                ended_at=12,
+            )
+        self.assertEqual(str(missing_ctx.exception), "invalid_session")
+        with self.assertRaises(IdentityError) as foreign_ctx:
+            storage.record_turn(
+                turn_id,
+                foreign.session_id,
+                (assistant,),
+                self.principal,
+                state="completed",
+                ended_at=12,
+            )
+        self.assertEqual(str(foreign_ctx.exception), "scope_denied")
+        with self.assertRaises(StorageError) as mismatch_ctx:
+            storage.record_turn(
+                turn_id,
+                own_other.session_id,
+                (assistant,),
+                self.principal,
+                state="completed",
+                ended_at=12,
+            )
+        self.assertEqual(str(mismatch_ctx.exception), "invalid_turn")
+        self.assertEqual(self._query("SELECT COUNT(*) FROM messages"), [(1,)])
+        self.assertEqual(self._query("SELECT state FROM turns"), [("open",)])
+        self.assertEqual(
+            self._query(
+                "SELECT value FROM gateway_state WHERE key = 'next_message_seq'"
+            ),
+            [("2",)],
+        )
+
+    def test_record_turn_nonterminal_requires_injected_timestamp(self) -> None:
+        storage = self._open(id_factory=_sequential_id_factory())
+        session = storage.ensure_session(
+            SessionKey("nonterminal", "cli", "turn", ""), self.principal
+        )
+        turn_id = self._open_turn(storage, session, self.principal, "user-1")
+        message = IncomingMessage(
+            "assistant-1",
+            session.key,
+            "assistant",
+            "partial",
+            role="assistant",
+            provenance="agent",
+            turn_id=turn_id,
+        )
+        with self.assertRaises(StorageError) as missing_time_ctx:
+            storage.record_turn(turn_id, session.session_id, (message,), self.principal)
+        self.assertEqual(str(missing_time_ctx.exception), "invalid_turn_state")
+        self.assertEqual(self._query("SELECT COUNT(*) FROM messages"), [(1,)])
+
+        storage.record_turn(
+            turn_id,
+            session.session_id,
+            (message,),
+            self.principal,
+            created_at=7,
+        )
+        self.assertEqual(
+            self._query(
+                "SELECT seq, created_at FROM messages WHERE message_id = 'assistant-1'"
+            ),
+            [(2, 7)],
+        )
+        self.assertEqual(
+            self._query("SELECT state FROM turns WHERE turn_id = ?", (turn_id,)),
+            [("open",)],
+        )
+        self.assertEqual(storage.stats(self.principal)["next_message_seq"], 3)
+        storage.finish_turn(turn_id, self.principal, "completed", 8)
+
+    def test_record_turn_atomic_rollback(self) -> None:
+        storage = self._open(id_factory=_sequential_id_factory())
+        session = storage.ensure_session(
+            SessionKey("record", "cli", "turn", ""), self.principal
+        )
+        first_turn = self._open_turn(storage, session, self.principal, "user-1")
+        first_messages = (
+            IncomingMessage(
+                "assistant-1",
+                session.key,
+                "assistant",
+                "working",
+                role="assistant",
+                provenance="agent",
+                turn_id=first_turn,
+            ),
+            IncomingMessage(
+                "tool-1",
+                session.key,
+                "echo",
+                "result",
+                role="tool",
+                provenance="agent",
+                turn_id=first_turn,
+            ),
+        )
+        with self.assertRaises(StorageError) as shape_ctx:
+            storage.record_turn(
+                first_turn,
+                session.session_id,
+                list(first_messages),
+                self.principal,
+            )
+        self.assertEqual(str(shape_ctx.exception), "invalid_message")
+        with self.assertRaises(StorageError) as repeated_ctx:
+            storage.record_turn(
+                first_turn,
+                session.session_id,
+                (first_messages[0], first_messages[0]),
+                self.principal,
+                created_at=20,
+            )
+        self.assertEqual(str(repeated_ctx.exception), "duplicate_message")
+        with self.assertRaises(StorageError) as queue_ctx:
+            storage.record_turn(
+                first_turn,
+                session.session_id,
+                first_messages,
+                self.principal,
+                state="completed",
+                ended_at=20,
+                queue_id="queue-1",
+            )
+        self.assertEqual(str(queue_ctx.exception), "invalid_turn")
+        storage.record_turn(
+            first_turn,
+            session.session_id,
+            first_messages,
+            self.principal,
+            state="completed",
+            ended_at=20,
+        )
+        self.assertEqual(
+            self._query(
+                "SELECT message_id, seq, role, turn_id FROM messages ORDER BY seq"
+            ),
+            [
+                ("user-1", 1, "user", first_turn),
+                ("assistant-1", 2, "assistant", first_turn),
+                ("tool-1", 3, "tool", first_turn),
+            ],
+        )
+        loaded = storage.get_message("assistant-1", self.principal)
+        self.assertIsNotNone(loaded)
+        assert loaded is not None
+        self.assertEqual(loaded.role, "assistant")
+        self.assertEqual(loaded.provenance, "agent")
+        self.assertEqual(loaded.turn_id, first_turn)
+        stats = storage.stats(self.principal)
+        self.assertEqual(stats["messages"], 3)
+        self.assertEqual(stats["turns"], 1)
+        self.assertEqual(stats["next_message_seq"], 4)
+        self.assertEqual(stats["max_message_seq"], 3)
+        with self.assertRaises(StorageError) as repeat_ctx:
+            storage.record_turn(
+                first_turn,
+                session.session_id,
+                first_messages,
+                self.principal,
+                state="completed",
+                ended_at=21,
+            )
+        self.assertEqual(str(repeat_ctx.exception), "turn_state_conflict")
+
+        second_turn = self._open_turn(storage, session, self.principal, "user-2")
+        second_messages = (
+            IncomingMessage(
+                "assistant-2",
+                session.key,
+                "assistant",
+                "working",
+                role="assistant",
+                provenance="agent",
+                turn_id=second_turn,
+            ),
+            IncomingMessage(
+                "tool-2",
+                session.key,
+                "echo",
+                "result",
+                role="tool",
+                provenance="agent",
+                turn_id=second_turn,
+            ),
+        )
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            conn.executescript(
+                "CREATE TRIGGER fail_tool BEFORE INSERT ON messages "
+                "WHEN NEW.message_id = 'tool-2' BEGIN "
+                "SELECT RAISE(ABORT, 'blocked'); END;"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        with self.assertRaises(StorageError) as insert_ctx:
+            storage.record_turn(
+                second_turn,
+                session.session_id,
+                second_messages,
+                self.principal,
+                state="completed",
+                ended_at=30,
+            )
+        self.assertEqual(str(insert_ctx.exception), "invalid_message")
+        self.assertEqual(
+            self._query(
+                "SELECT COUNT(*) FROM messages WHERE message_id IN "
+                "('assistant-2', 'tool-2')"
+            ),
+            [(0,)],
+        )
+        self.assertEqual(
+            self._query("SELECT state FROM turns WHERE turn_id = ?", (second_turn,)),
+            [("open",)],
+        )
+        self.assertEqual(
+            self._query(
+                "SELECT value FROM gateway_state WHERE key = 'next_message_seq'"
+            ),
+            [("5",)],
+        )
+        self._execute("DROP TRIGGER fail_tool")
+
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            conn.executescript(
+                "CREATE TRIGGER fail_completion BEFORE UPDATE ON turns "
+                "WHEN NEW.turn_id = 'turn-2' BEGIN "
+                "SELECT RAISE(ABORT, 'blocked'); END;"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        with self.assertRaises(StorageError) as completion_ctx:
+            storage.record_turn(
+                second_turn,
+                session.session_id,
+                second_messages,
+                self.principal,
+                state="completed",
+                ended_at=30,
+            )
+        self.assertEqual(str(completion_ctx.exception), "transaction_failed")
+        self.assertEqual(
+            self._query(
+                "SELECT COUNT(*) FROM messages WHERE message_id IN "
+                "('assistant-2', 'tool-2')"
+            ),
+            [(0,)],
+        )
+        self.assertEqual(
+            self._query(
+                "SELECT value FROM gateway_state WHERE key = 'next_message_seq'"
+            ),
+            [("5",)],
+        )
+        self._execute("DROP TRIGGER fail_completion")
+        storage.record_turn(
+            second_turn,
+            session.session_id,
+            second_messages,
+            self.principal,
+            state="completed",
+            ended_at=30,
+        )
+        self.assertEqual(
+            self._query(
+                "SELECT message_id, seq FROM messages "
+                "WHERE message_id IN ('assistant-2', 'tool-2') ORDER BY seq"
+            ),
+            [("assistant-2", 5), ("tool-2", 6)],
+        )
+
+    def test_claim_legacy_sessions_null_only_idempotent_and_role_checked(self) -> None:
+        self._create_ap22_null()
+        storage = Storage(self.db_path, id_factory=_sequential_id_factory())
+        storage.open()
+        self.addCleanup(storage.close)
+        registry = PrincipalRegistry(storage)
+        owner = registry.get("owner-a")
+        for role in ("agent", "admin"):
+            principal = PrincipalRef(
+                principal_id=f"{role}-1",
+                subject=f"{role}-1",
+                role=role,
+                channel="cli",
+                owner_scope=owner.owner_scope,
+            )
+            storage.insert_principal(principal, created_at=1)
+            with self.subTest(role=role):
+                with self.assertRaises(IdentityError) as ctx:
+                    storage.claim_legacy_sessions(principal, claimed_at=50)
+                self.assertEqual(str(ctx.exception), "scope_denied")
+        self.assertEqual(
+            self._query("SELECT COUNT(*) FROM sessions WHERE owner_principal IS NULL"),
+            [(1,)],
+        )
+
+        revoked_owner = self._create_owner(storage, "owner-b")
+        registry.revoke(revoked_owner.principal_id, revoked_at=2)
+        self._execute(
+            "INSERT INTO sessions "
+            "(session_id, account, channel, conversation, topic, created_at, "
+            "session_type, provenance, owner_principal, updated_at) VALUES "
+            "('sess-revoked', 'account-c', 'cli', 'three', '', 3, "
+            "'primary', 'system', ?, 5)",
+            (revoked_owner.principal_id,),
+        )
+        self.assertEqual(storage.claim_legacy_sessions(owner, claimed_at=99), 1)
+        self.assertEqual(storage.claim_legacy_sessions(owner, claimed_at=100), 0)
+        self.assertEqual(
+            self._query(
+                "SELECT account, session_id, owner_principal, provenance, updated_at "
+                "FROM sessions ORDER BY rowid"
+            ),
+            [
+                ("account-a", "sess-1", "owner-a", "agent", 1),
+                ("account-b", "sess-2", "owner-a", "untrusted", 99),
+                (
+                    "account-c",
+                    "sess-revoked",
+                    revoked_owner.principal_id,
+                    "system",
+                    5,
+                ),
+            ],
+        )
+        self.assertEqual(
+            self._query("SELECT session_id FROM messages WHERE message_id = 'orphan'"),
+            [(None,)],
+        )
+        self.assertIsNotNone(storage.get_message("m3", owner))
+        registry.revoke(owner.principal_id, revoked_at=101)
+        with self.assertRaises(IdentityError) as revoked_ctx:
+            storage.claim_legacy_sessions(owner, claimed_at=102)
+        self.assertEqual(str(revoked_ctx.exception), "principal_revoked")
 
 
 if __name__ == "__main__":
