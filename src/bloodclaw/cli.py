@@ -122,7 +122,9 @@ def _cmd_gateway_status(args: argparse.Namespace) -> int:
     if result.readiness == Readiness.FAILED:
         print(f"status:failed:{result.error}", file=sys.stderr)
         return 1
-    assert result.storage is not None
+    if result.storage is None:
+        print("status:failed:no_storage", file=sys.stderr)
+        return 1
     diag = bootstrap.diagnose()
     print(json.dumps(diag, indent=2, default=str))
     bootstrap.stop()

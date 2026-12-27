@@ -107,6 +107,12 @@ class Storage:
         self._db_path = db_path
         self._conn: sqlite3.Connection | None = None
 
+    def _require_conn(self) -> sqlite3.Connection:
+        """Return the active connection or fail closed."""
+        if self._conn is None:
+            raise StorageError("not_open")
+        return self._conn
+
     def open(self) -> None:
         """Open the database and run pending migrations."""
         if self._conn is not None:
@@ -128,8 +134,7 @@ class Storage:
 
     def _migrate(self) -> None:
         """Apply versioned migrations. Interrupted migrations resume safely."""
-        assert self._conn is not None
-        conn = self._conn
+        conn = self._require_conn()
         # schema_version is managed outside the migration list so that an
         # interrupted migration never duplicates its bookkeeping row.
         conn.execute(
@@ -149,23 +154,23 @@ class Storage:
                 conn.execute("UPDATE schema_version SET version = ?", (version,))
 
     def schema_version(self) -> int:
-        assert self._conn is not None
-        row = self._conn.execute("SELECT version FROM schema_version").fetchone()
+        conn = self._require_conn()
+        row = conn.execute("SELECT version FROM schema_version").fetchone()
         return int(row[0]) if row else 0
 
     # --- Global pause state (persisted, survives restarts) ---
 
     def is_paused(self) -> bool:
-        assert self._conn is not None
-        row = self._conn.execute(
+        conn = self._require_conn()
+        row = conn.execute(
             "SELECT value FROM gateway_state WHERE key = 'paused'"
         ).fetchone()
         return row is not None and row[0] == "1"
 
     def set_paused(self, paused: bool) -> None:
-        assert self._conn is not None
-        with self._conn:
-            self._conn.execute(
+        conn = self._require_conn()
+        with conn:
+            conn.execute(
                 "INSERT INTO gateway_state (key, value) VALUES ('paused', ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 ("1" if paused else "0",),
@@ -174,9 +179,9 @@ class Storage:
     # --- Session management ---
 
     def ensure_session(self, session: SessionKey, created_at: int = 0) -> None:
-        assert self._conn is not None
-        with self._conn:
-            self._conn.execute(
+        conn = self._require_conn()
+        with conn:
+            conn.execute(
                 "INSERT OR IGNORE INTO sessions "
                 "(account, channel, conversation, topic, created_at) "
                 "VALUES (?, ?, ?, ?, ?)",
@@ -190,8 +195,8 @@ class Storage:
             )
 
     def list_sessions(self) -> list[SessionKey]:
-        assert self._conn is not None
-        rows = self._conn.execute(
+        conn = self._require_conn()
+        rows = conn.execute(
             "SELECT account, channel, conversation, topic FROM sessions"
         ).fetchall()
         return [
@@ -207,9 +212,9 @@ class Storage:
         Deduplication happens before dispatch: a duplicate message_id is
         rejected and produces exactly zero additional turns.
         """
-        assert self._conn is not None
-        with self._conn:
-            cursor = self._conn.execute(
+        conn = self._require_conn()
+        with conn:
+            cursor = conn.execute(
                 "INSERT OR IGNORE INTO messages "
                 "(message_id, account, channel, conversation, topic, sender, "
                 "content, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -227,8 +232,8 @@ class Storage:
             return cursor.rowcount > 0
 
     def get_message(self, message_id: str) -> IncomingMessage | None:
-        assert self._conn is not None
-        row = self._conn.execute(
+        conn = self._require_conn()
+        row = conn.execute(
             "SELECT message_id, account, channel, conversation, topic, sender, "
             "content FROM messages WHERE message_id = ?",
             (message_id,),
@@ -246,8 +251,8 @@ class Storage:
 
     def search_messages(self, query: str, limit: int = 20) -> list[IncomingMessage]:
         """Full-text search over message content via FTS5."""
-        assert self._conn is not None
-        rows = self._conn.execute(
+        conn = self._require_conn()
+        rows = conn.execute(
             "SELECT m.message_id, m.account, m.channel, m.conversation, m.topic, "
             "m.sender, m.content FROM messages_fts f "
             "JOIN messages m ON m.rowid = f.rowid "
@@ -269,11 +274,9 @@ class Storage:
     # --- Diagnostics ---
 
     def stats(self) -> dict[str, Any]:
-        assert self._conn is not None
-        msg_count = self._conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
-        session_count = self._conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[
-            0
-        ]
+        conn = self._require_conn()
+        msg_count = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+        session_count = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
         return {
             "schema_version": self.schema_version(),
             "paused": self.is_paused(),

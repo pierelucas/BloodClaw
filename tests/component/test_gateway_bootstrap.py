@@ -90,7 +90,8 @@ class BootstrapTests(unittest.TestCase):
 
     def test_unknown_config_key_blocks_start(self) -> None:
         self.config_path.write_text(
-            '[storage]\ndata_root = "/tmp/x"\nunsafe = true\n', encoding="utf-8"
+            f'[storage]\ndata_root = "{self.data_root}"\nunsafe = true\n',
+            encoding="utf-8",
         )
         bootstrap = GatewayBootstrap(self.config_path)
         result = bootstrap.start(env={})
