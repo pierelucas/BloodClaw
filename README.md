@@ -2,7 +2,7 @@
   <img src="assets/bloodclaw.png" width="154" alt="BloodClaw — a crimson B shaped by three claws">
   <h1>BloodClaw</h1>
   <p><strong>An always-on agent that learns between conversations.</strong></p>
-  <p><a href="ARCHITECTURE.md">Architecture</a> · <a href="DESIGN.md">Product design</a> · <a href="CONTRIBUTING.md">Contributing</a></p>
+  <p><a href="ARCHITECTURE.md">Architecture</a> · <a href="DESIGN.md">Product design</a> · <a href="BUILD_PLAN.md">Implementation plan</a> · <a href="CONTRIBUTING.md">Contributing</a></p>
 </div>
 
 > **Design stage** · This repository contains the specification, project checks, a plugin SDK preview and a standalone [secret manager adapter](integrations/secret_manager.py) for protected files and optional Bitwarden CLI reads. There is no runnable agent, installation package or container image yet.

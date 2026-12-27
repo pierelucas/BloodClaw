@@ -1,0 +1,187 @@
+# BloodClaw implementieren
+
+Planungsbasis ist [main bei ab816c7](https://github.com/pierelucas/BloodClaw/commit/ab816c7fef92db594a88f5e0dc4610cf66b42273). Alle Etappen sind offen. Der erste Liefergegenstand ist ein offline reproduzierbarer Agentenlauf. Der erste nutzbare lokale Chat folgt in Etappe 5. Für den Dauerbetrieb müssen zusätzlich Wiederanlauf, Isolation und Wiederherstellung in beiden Betriebsarten nachgewiesen sein.
+
+## Auftrag für den ausführenden Agenten
+
+1. Lies [AGENTS.md](AGENTS.md), die betroffenen Abschnitte von [ARCHITECTURE.md](ARCHITECTURE.md) und [DESIGN.md](DESIGN.md) sowie die angrenzenden Tests. Bei Widersprüchen gilt diese Reihenfolge. [COMMANDS.md](COMMANDS.md) bestimmt die geplante Bedienung. Die folgenden Modulpfade sind Vorschläge.
+2. Vergleiche den aktuellen Branch mit der Planungsbasis. Prüfe für jede bereits begonnene Etappe den genannten Nachweis. Übernimm vorhandene Implementierungen und schließe nur belegte Lücken.
+3. Beginne mit der ersten offenen Etappe, deren Voraussetzungen erfüllt sind. Halte dich an [CONTRIBUTING.md](CONTRIBUTING.md). Verwende pro Aufgabe einen Branch und bei paralleler Arbeit getrennte Worktrees. Keine direkten Pushes nach `main`. Merge und Veröffentlichung erfordern einen eigenen Auftrag.
+4. Bearbeite je PR einen prüfbaren Ablauf einschließlich Fehlerpfad, Tests, Verdrahtung und Dokumentation. Große Etappen in der angegebenen Reihenfolge aufteilen. Im PR Etappennummer, Commit, getestete Grenze, Ergebnis, Restrisiko und Rückweg festhalten. Bei fehlendem Nachweis bleibt die Etappe offen.
+
+## Ausgangslage und Zuständigkeiten
+
+Es fehlen Paket, Lockfile, CLI, produktiver Agentenloop, Gateway und Dienstinstallation. Sieben Workflows existieren bereits. Eine grüne Prüfung des aktuellen Repositories belegt noch keinen Agentenbetrieb.
+
+| Vorhandener Baustein | Weiterverwendung | Was noch zu beweisen ist |
+|---|---|---|
+| [SecretManager](integrations/secret_manager.py) | Geschützte Dateien und optionaler Bitwarden-CLI-Leseweg | Bindung an Aufrufer und Zweck, Schlüsselbund, Rotation, Redaktion an echten Ausgängen |
+| [Plugin-SDK](bloodclaw_plugin_sdk/README.md) und [Wortzähler](examples/plugins/word-count/plugin.toml) | Paketformat und Beispiel für Vertragstests | Isolierter Prozess, freigegebene Generation, Wechsel im Betrieb |
+| [DevelopmentQueue](integrations/plugin_development.py) | Vorhandene SQLite-Migration und private Markdown-Sicht | Gateway-Identität, Bestätigungen, Abbruch des Entwicklungsworkers, UI |
+| [Autorenskill](skills/plugin-author/SKILL.md) | Anleitung für den Entwicklungsjob | Durchsetzung der Modi und Budgets im Dienst |
+| [Komponententests](tests/component) | Unverändert als Ausgangsregression ausführen | Zusätzlich Installation außerhalb des Checkouts und Verhalten über echte Eingänge |
+
+Das Gateway besitzt die typisierte Konfiguration, Identitäten, Freigaben, SQLite und Secret-Zugriffe. Der Agentenloop beantragt Aktionen über den Dispatcher. Worker sehen nur die jeweils genehmigten Daten. Workspace-Dateien sind für ihre Inhalte maßgeblich. Das Gateway verwaltet Herkunft und Versionen separat. Suchindizes, Menüs und das Vorschlagsbuch in Markdown sind abgeleitete Ansichten. Keine zweite Vorschlagsdatenbank und keine zweite Policy in einem Adapter anlegen.
+
+## Reihenfolge und Abhängigkeiten
+
+| Ziel | Benötigte Etappen | Abnahme |
+|---|---|---|
+| Offline ausführbarer Kern | 1 → 2 → 3 | Installiertes Paket verarbeitet einen Turn und lehnt unzulässige Aktionen ab |
+| Lokaler Chat | 4 → 5 nach 3 | Ein Betreiber führt einen budgetierten Dialog und setzt ihn nach Neustart fort |
+| Kanalbetrieb | 6 nach 5, dann 7 | Neun Adapter bestehen dieselben Identitäts- und Zustelltests |
+| Lernender Agent | 8 und 9 nach 5, dann 10 → 11 | Unterbrechbares Lernen aus belegten Aufgaben |
+| Externe Werkzeuge | 12 und 13 nach 6 | Suche, Geräte und Integrationen bleiben auf ihren Scope begrenzt |
+| Erweiterungen | 14 nach 6 und 8, dann 15 nach 11 und 14 | Geprüftes Plugin samt Skill ohne Gateway-Neustart austauschbar |
+| Betriebsfreigabe | 16 nach allen Etappen | Nativ und in Kiri aus einer Sicherung wiederanlaufen |
+
+Etappen 7, 8 und 9 lassen sich nach ihren jeweiligen Voraussetzungen getrennt bearbeiten. Änderungen an gemeinsamem Schema, Command Registry und Gateway-Start zuerst zusammenführen. Installations- und Isolationstests ab Etappe 3 mitführen.
+
+## 1 · Erster PR auf `build/offline-agent-loop`
+
+Die [Testing-Action](.github/workflows/testing.yml) aktiviert beim ersten `pyproject.toml` alle Python-Prüfungen gleichzeitig. Folgende Schritte gehören deshalb in denselben ersten grünen PR.
+
+1. Python ab 3.12, Build-Backend, Paket `src/bloodclaw`, Einstiegspunkt `bloodclaw`, pytest, einen Typprüfer und `uv.lock` einrichten. Bestehende Importpfade und eigenständige SDK- und Secret-Workflows erhalten. Explizit festlegen, welche Pakete im Wheel landen. Keine lokale Modelllaufzeit als Pflichtabhängigkeit.
+2. In `core/turn.py` einen asynchronen Turn mit typisierter Eingabe, Modellantwort, Tool-Anforderung, Ergebnis und Abbruchsignal implementieren. Modell, Uhr und Toolregister injizieren. Begrenzte Schritte und Zeitlimit erzwingen. Der erste echte Handler liest ausschließlich lokale Laufzeitinformationen ohne Datei-, Netzwerk- oder Shellzugriff. Alle anderen Fähigkeiten bleiben gesperrt.
+3. In `eval/replay.py` den echten Loop mit einem deterministischen Modelladapter aufrufen. Fixtures in `tests/fixtures/traces` nach Architektur §12.3 validieren. Pro Turn die exakten Dispatches, Argumente, Ergebnisse und ausbleibende Aufrufe prüfen. Fehlende Erwartungen, leere Suite, unbekannte Felder und nicht verbrauchte Schritte führen zum Fehler.
+4. In `cli.py` den Prozessaufruf `bloodclaw eval run` anbinden. Positivfall mit Tool und Folgeantwort, gesperrtes Tool mit null Ausführungen und Abbruch vor dem zweiten Aufruf anlegen. Jeden Pflichtfall zusätzlich gegen einen leeren Lauf prüfen. Einen erwarteten Wert in einer temporären Kopie verändern und einen Fehlerstatus nachweisen.
+5. Wheel in frischer Umgebung installieren. Außerhalb des Repos mit expliziter Testsuite prüfen, dass der Einstiegspunkt ohne Checkout-Importe funktioniert. In CI die vorhandenen Bedingungen beibehalten. Kein leerer Erfolgsmodus bei fehlenden Fixtures.
+
+**Abnahme** — Den Abschlusslauf am Ende dieses Plans ausführen. Replay zweimal ohne Netz und Betreiberprofil starten. Erwartet werden dieselben fachlichen Ergebnisse, keine externen Aufrufe und ein Fehlercode bei beschädigter Fixture.
+
+## 2 · Gateway und persistenter Zustand
+
+- In `gateway/bootstrap.py` und `config/` eine Startreihenfolge für Konfiguration, Datenwurzel, exklusiven Besitz, Migrationen, Recovery und Bereitschaft implementieren. Env-Overrides nie zurückschreiben. Unbekannte Sicherheitswerte blockieren den Start.
+- In `storage/` einen seriellen SQLite-Worker mit FTS5, versionierten Migrationen und kurzen Transaktionen einführen. Eigentümer und Agent vor jedem Zugriff bestimmen. Sessions nach Konto, Kanal, Gespräch und Thema trennen. Deduplizierung vor Dispatch, begrenzte Warteschlange pro Session und faire Bedienung zwischen Sessions.
+- Einrichtung, Status, Pause und lesende Diagnose lokal anbieten. Bootstrap nach Architektur §14 nur um fehlende Dateien ergänzen. Geschützte Steuerdateien vom generischen Dateizugriff trennen.
+
+**Abnahme** — Echte Datenbank zweimal öffnen, Migration unterbrechen, Einrichtung wiederholen, zweite Gateway-Generation abweisen. Doppelte Nachricht erzeugt genau einen Turn. Nach Neustart bleibt eine globale Pause aktiv.
+
+## 3 · Freigaben und Worker-Isolation
+
+1. In `policy/` Identität, Pairing, Rolle, Autonomie, Tool-Overrides und Scope zu einer Entscheidung verbinden. Ausgeschlossene Tools vor dem Prompt filtern und beim Dispatch erneut prüfen. Freigaben an Aktion, Argumente, Route, Frist und Revision binden. OTP bei konfigurierten Aktionen vor Ausführung prüfen.
+2. In `tools/dispatcher.py` Vorbereitung, Freigabe, isolierte Ausführung, optionales Erfolgsreceipt, Redaktion und begrenzte History verbinden. Konfligierende Schreibzugriffe serialisieren. Ergebnisse in Aufrufreihenfolge liefern.
+3. In `worker/` einen begrenzten Auftragskanal, minimale Umgebung, Pfad- und Befehlsprüfung, Zeit- und Ressourcenlimits sowie Abbruch des Prozessbaums implementieren. Nativ getrennte Dienstidentitäten, in Kiri getrennte unprivilegierte Container testen. Netzwerk standardmäßig sperren. Keine Gateway-Volumes oder Runtime-Sockets für Worker.
+
+**Abnahme** — Mit echtem Worker Symlink-Ausbruch, verbotenen Interpreter, unerreichbaren Approver, abgelaufenes OTP und fehlende Isolation prüfen. Selbst bei `full` mit `always_ask` ohne Antwort null Ausführungen. Kein Erfolgsreceipt für Fehler. Nach Freigabe geänderte Policy vor Dispatch beachten.
+
+## 4 · Secrets, Kosten und erster Modelladapter
+
+- Vor dem ersten externen Modellaufruf den bestehenden SecretManager an die Gateway-Factory anschließen. Bindungen je Dienst und Zweck prüfen. Nativen Schlüsselbund, geschützte Headless-Datei und optional Bitwarden getrennt testen. Fehlende CLI oder gesperrter Tresor dürfen keine stillen Wechsel auslösen.
+- In `usage/` Tages- und Monatsbudget atomar reservieren, nach jeder Antwort abgleichen und unbekannten Verbrauch konservativ buchen. Unbepreiste Tokens sichtbar halten. JSONL mit Attribution, Rotation und redigierten Fehlern, optional OTLP. Kein LLM-Payload im Standardbetrieb.
+- In `providers/` zuerst einen konfigurierten Textadapter mit Streaming und Toolaufrufen anschließen. Routing vor jedem Versuch gegen Fähigkeiten, Datenfreigabe und Kosten prüfen. Erst danach Fallbacks ergänzen.
+
+**Abnahme** — Bei Restbudget für einen Aufruf darf von zwei konkurrierenden Anfragen exakt eine starten. Fehler vor Ausgabe darf zum zulässigen Ersatz führen. Nach erstem sichtbarem Token, Toolaufruf oder Abbruch erfolgt kein Replay. Synthetischer Secret-Marker fehlt in Prozessargumenten, UI, Logs und History.
+
+## 5 · Lokaler Chat, Modelle und Bedienung
+
+- Textual über das Gateway verbinden. Befehlsnamen, Aliase, Flächen, Rechte, Argumente und i18n-Schlüssel in einer Registrierung führen. Hilfe nach Aufgaben filtern. Unbekannte Slash-Befehle lokal ablehnen. Pro späterem Feature dessen Befehle und Tests zusammen liefern.
+- Zuerst privaten Chat mit Status, Modellwahl, Abbruch, Fortsetzen und Kostenauskunft liefern. Anschließend die Anbieter aus Architektur §5 nach Protokollfamilie integrieren. Pro Profil explizite Modellwahl, Discovery, Fähigkeiten, Limits und geordnete Ersatzrouten prüfen. Angeforderte und tatsächlich bedienende Route getrennt zeigen.
+- Alle acht Rollen und sechs Thinking-Stufen verdrahten. Ultra orchestriert über dieselbe Policy. Uncensored bleibt explizit und sichtbar. Für Decision einschließlich ONNX, Embedding, STT und TTS jeweils lokalen Worker und API-Weg anbieten. Modellartefakte vor dem Laden prüfen und nur bei Bedarf laden.
+
+**Abnahme** — Textual bei 80×24 und 120×40 bedienen. Modell wechseln, abbrechen und nach Neustart fortsetzen. `/btw` und `/side` verändern die Hauptsession nicht. `/thinking` steuert Aufwand, `/reasoning` nur zulässige Zusammenfassungen. Bei `local_only` und ausgefallenem Worker findet kein API-Aufruf statt.
+
+## 6 · Telegram, Signal und optionale Web-UI
+
+Zuerst einen gemeinsamen Adaptervertrag für Identität, Nachrichten-ID, Thread, Medien, Zustellung und Freigabeantwort implementieren. Telegram-Kurzmenü, Inline-Buttons, Streaming-Updates und Signal-Tokenantworten anschließen. Danach die standardmäßig deaktivierte Web-UI als weiteren Gateway-Client mit derselben Rechteprüfung umsetzen.
+
+**Abnahme** — Zwei Konten mit gleichem Anzeigenamen und getrennten Themen simulieren. Fremder Button, wiederholte Antwort, geänderter Auftrag und Timeout starten kein Tool. Im erlaubten Ursprungsdialog genau eine Ausführung nachweisen. Web-UI ausgeschaltet bedeutet keinen Web-Listener.
+
+## 7 · Weitere Kanäle
+
+Je Adapter einen PR mit gemeinsamer Vertragssuite liefern. WhatsApp, Slack und Discord zuerst mit verifizierten Eingängen und kontogebundenen Interaktionen anbinden. Danach XMPP, Matrix und Threema mit Wiederverbindung und Raumzuordnung. E-Mail über IMAP mit persistentem UID-Zustand und Wiederanlauf implementieren. Keine Slash-Befehle oder Freigaben aus E-Mails auswerten.
+
+**Abnahme** — Für alle neun Kanäle die Fälle aus Design §14 mit simulierten Gegenstellen durchlaufen. Ungültige Signaturen, fremde Installation, Wiederholung nach Verbindungsabbruch und geänderte UIDVALIDITY prüfen. Bei unklarer Zustellung keine blinde Wiederholung.
+
+## 8 · Memory, History und Skills
+
+1. In `memory/` Instructions, privaten Frozen Core, Episodic und Prospective getrennt laden. Herkunft bei der Aufnahme erfassen. FTS5 aus freigegebenen Quellen wiederaufbauen. Embedding-Index nach Modell und Version trennen. Relationship Memory nur nach Opt-in und expliziter Operation.
+2. Vor Compaction Memory-Flush ausführen. Nur ganze Turns samt Toolpaaren kürzen. Abbruch und sichtbaren Rückfall auf Trimmen testen. Inkognito-Marker nach Neustart in allen dauerhaften Senken suchen. Bei `forget` Quelle, Index, Evidenz und offene Jobs invalidieren und erneuten Import verhindern.
+3. In `skills/` Index, Frontmatter, progressive Offenlegung und sichere Referenzauflösung umsetzen. Anlegen, Bearbeiten, Diff, Freigabe, Versionen, Undo, Pin, Sperre und Archiv zuerst manuell anbieten. Skripte ausschließlich über den Dispatcher starten.
+
+**Abnahme** — Privaten Marker im Gruppenchat, Fork, Export und delegierten Kontext ausschließen. Nach Vergessen Index neu aufbauen und erneut suchen. Skill über TUI anlegen, über Telegram bearbeiten, konkurrierende Revision ablehnen und vorherige Fassung wiederherstellen.
+
+## 9 · Dauerbetrieb und Hintergrundjobs
+
+In `jobs/` je Jobart einen kanonischen Besitzer definieren. Erst Lease, Heartbeat, Cursor, Abbruch und atomaren Endzustand implementieren. Dann Cron, Heartbeat, Webhooks, SOP, Goals und Delegation einzeln anbinden. Subagenten standardmäßig sperren, bei Freigabe auf Tiefe eins begrenzen. Rechte, Memory-Scope und Budget dürfen nur enger werden.
+
+**Abnahme** — Prozess vor und nach Dispatch beenden. Nur nachweislich verlorene Arbeit übernehmen. Bei ungewissem externem Ergebnis keine doppelte Wirkung erzeugen. Nutzerarbeit unterbricht einen Hintergrundjob vor dessen nächstem Commit. Unbeaufsichtigte Jobs können sich weder selbst freigeben noch unzulässig neu planen.
+
+## 10 · Evidenz und Skill-Lernen
+
+Aus autorisierten abgeschlossenen Aufgaben redigierte Evidenz mit Herkunft und tatsächlichem Ergebnis erzeugen. Evidenz, Cursor und Lernjob atomar speichern. In `learning/` streng validierte Änderungsvorschläge gegen die aktuelle Zielrevision anwenden. Lernen im Turn und über `/learn` mit den Modi `auto`, `propose` und `off` verbinden.
+
+**Abnahme** — Dieselbe Aufgabe zweimal einspielen. Nur ein Kandidat entsteht. Modellbehauptungen ohne Ausführungsbeleg ergeben keinen verifizierten Erfolg. Ein gesperrter Skill, entzogene Rechte oder ein zwischenzeitliches `forget` verhindern den Commit. Lernjobs erzeugen keine weitere Lernevidenz.
+
+## 11 · Idle und Night Dreaming
+
+- Idle prüft Leerlauf, neue Evidenz, Cooldown und Budget vor jedem Modellaufruf. Pro Lauf genau eine begrenzte Mikroarbeit mit Utility. Bei Nutzerarbeit oder wartender Freigabe abbrechen, Cursor sichern und verspätete Ergebnisse verwerfen.
+- Night läuft im lokalen Nachtfenster durch Light, REM und Deep. Nur Deep darf im Dreaming in den kuratierten Core schreiben. Vorher Preimage, Herkunft, Verlustquote und Bootstrap-Budget prüfen. Anschließend fälligen Curator, Backfill und Tagebuch ausführen. Fremde Skills ohne Adoption und gepinnte Skills vor automatischer Stilllegung schützen.
+
+**Abnahme** — Mit injizierter Uhr eine fehlende Frühjahrsstunde, doppelte Herbststunde und Neustart mitten in Deep simulieren. Höchstens ein Nachtbudget verbrauchen. Ohne neue Arbeit null Idle-Modellaufrufe. Tagebuch sowie fremde und systemgenerierte Inhalte gelangen nie automatisch in den Core.
+
+## 12 · Web, Dokumente, Browser und SSH
+
+- Webfetch mit Zielprüfung vor jeder Verbindung und Weiterleitung, Größenlimit und untrusted Herkunft implementieren. Tavily, Parallel, Brave, Context.dev und DeepSeek jeweils gegen den vorgesehenen Suchvertrag prüfen. Fehlende Suchfähigkeit sichtbar melden. Primärprofil, Fallback, Liste, Auswahl und `/search default` pro Session testen.
+- Dokumente, Archive, OCR und Browser im isolierten Worker verarbeiten. Dateiänderungen über Diff und Revisionsvergleich absichern. Browserzustand nach Scope trennen.
+- Dauerhafte SSH-Gerätebindung mit expliziter Registrierung, Hostschlüsselprüfung, Secret-Handle, kontrollierter Wiederverbindung und Widerruf umsetzen. Jede Aufgabe erneut autorisieren.
+
+**Abnahme** — DNS-Wechsel auf gesperrtes Ziel, übergroßes Archiv, nachträglich bearbeitete Projektdatei und ausgetauschten SSH-Hostschlüssel ablehnen. Nach Gerätewiderruf darf auch eine bestehende Verbindung keine neue Aufgabe ausführen.
+
+## 13 · MCP und GitHub
+
+Manager in Textual und Web-UI auf denselben Gateway-Dienst aufsetzen. Konfiguration prüfen, Tools inspizieren, Bundles zuweisen, Verbindung testen, aktivieren und widerrufen. Stdio isolieren und Remote-Transport an die Netzwerkregeln binden. GitHub-Profile für Repository, Branches, Dateien, Issues, PRs und Checks anschließen. Native API und MCP dürfen keine unterschiedlichen Schreibrechte erzeugen.
+
+**Abnahme** — In beiden Oberflächen einen Server ändern und deaktivieren. Unbekannte Tools bleiben gesperrt. Autoritätsnahe Server fehlen im Subagenten. Gleiche GitHub-Aktion über beide Zugänge mit identischer Policy testen. Bei unklarem Schreibresultat keine automatische Wiederholung.
+
+## 14 · Plugin-Laufzeit und Hot-Reload
+
+Ein Unterverzeichnis entspricht einem Paket. SDK-Manifest und zugehörigen Skill prüfen, unveränderlichen Kandidaten bilden und Tests im isolierten Worker ausführen. Freigabe an Paketinhalt und Rechte binden. Erst bei erfolgreicher Bereitschaft Toolregister und Nutzungsskill gemeinsam wechseln. Alte Aufrufe kontrolliert beenden. Drittcode nie im Gateway importieren.
+
+**Abnahme** — Wortzähler installieren und während eines laufenden Aufrufs ändern. Defektes Paket und erweiterte Rechte ohne Freigabe lassen die bisherige Generation aktiv. Gültiges Update und Rollback wechseln Tool und Skill gemeinsam bei unverändertem Gateway-Prozess.
+
+## 15 · Agentische Plugin-Entwicklung
+
+Wiederholten Bedarf gegen vorhandene Tools und Skills prüfen. Ist ein Skill ausreichend, keinen Pluginbau starten. Sonst die bestehende Queue mit dem Lernjob und der Budgetreservierung verbinden. Agent erzeugt Paket, Tests und erklärenden Nutzungsskill als isolierten Entwurf. Aktivierung bleibt separat.
+
+| Modus | Erwartung im selben Bedarfstest |
+|---|---|
+| Auto | Budget vor Generierung reservieren und Entwicklung ohne Bau-Rückfrage starten |
+| Approval | Vorschlag dauerhaft führen, vor Go keine Codegenerierung, nach Go genau einen Lauf zulassen |
+| Off | Keine Pluginvorschläge, Erinnerungen oder Entwicklungsaufrufe. Skill-Lernen folgt seinen eigenen Regeln |
+
+**Abnahme** — Über `/ideas` verschieben, nach neuem Bedarf erneut anbieten, ablehnen und mit frischer Eigentümerbestätigung zurücksetzen. Nach Neustart fehlen Vorschläge und Sperren. Alte Buttons und Worker bleiben auch bei gleicher Kennung ungültig. Bereits installierte Plugins bleiben bestehen. Alle Fälle aus Design §14 zur Plugin-Abnahme wiederholen.
+
+## 16 · Betrieb, Wiederherstellung und Freigabe
+
+1. Natives Dienstpaket und Kiri-Definition mit getrenntem Gateway und Worker aus derselben gesperrten Abhängigkeitsbasis erstellen. Identische Datenstruktur und Diagnose verwenden. Dockerfile- und Compose-Prüfungen bleiben Dateiprüfungen im Repository.
+2. Je Betriebsart saubere Installation, Upgrade einer Kopie, Pause, Crash während Toolaufruf und Dreaming, Neustart und kontrolliertes Herunterfahren prüfen. Bereitschaft erst nach Recovery melden.
+3. Konsistente Sicherung mit aktiver SQLite-WAL erstellen. In isolierter Datenwurzel wiederherstellen, Integrität, Rechte, FTS5 und Secret-Bindungen kontrollieren. Nach Sicherung vergessene Quellen dürfen nicht wieder erscheinen. Erst nach Prüfung Arbeit freigeben.
+4. Für jedes Kriterium in Design §14 Testpfad oder manuelles Protokoll mit Revision, Umgebung, Aktion, Soll und Ist hinterlegen. Fehlende Live- oder Kiri-Nachweise als offen markieren. Keine Betriebsfreigabe bei ungeklärtem Datenverlust, ungetesteter Isolation oder fehlender Wiederherstellung.
+
+## Prüfungen und Rückweg je PR
+
+Vor dem ersten Paket die bestehende Basis prüfen. Während der Umsetzung nur gezielte Tests ausführen.
+
+```bash
+python3 .github/scripts/check.py "$(git branch --show-current)"
+python3 .github/scripts/test_checks.py
+python3 -B -m unittest discover -s tests/component
+```
+
+Ab Etappe 1 zusätzlich zum Abschluss im Projektstamm ausführen. Die Typprüfung folgt der Auswahl der Testing-Action.
+
+```bash
+uv sync --locked
+uv run --locked ruff check . .github/scripts
+uv run --locked ruff format --check . .github/scripts
+if test -x .venv/bin/pyright; then .venv/bin/pyright; else .venv/bin/mypy .; fi
+.venv/bin/pytest -m "not live" --ignore=tests/live
+.venv/bin/bloodclaw eval run
+uv build
+git diff --check
+```
+
+Ruff dafür bereits in Etappe 1 als Entwicklungsabhängigkeit sperren. Unit-Tests für isolierte Regeln, Komponententests für echte Stores, Integrationstests für mehrere Dienste und Systemtests für sichtbares Verhalten einsetzen. Externe Dienste simulieren. Live-Tests nur nach explizitem Auftrag mit separaten Testkonten. Bei UI-Änderungen die Aktion und das sichtbare Ergebnis dokumentieren.
+
+**Rückweg** — Vor Schemaänderungen Sicherung und Wiederanlauf an einer Kopie nachweisen. Ohne Datenänderung den betroffenen PR per Revert zurücknehmen. Bei inkompatiblem Schema Schreibzugriffe stoppen, aktuellen Bestand samt WAL sichern und die letzte kompatible Version mit verifizierter Sicherung isoliert starten. Neuere Änderungen und Löschungen vor Umschaltung abgleichen. Keine automatische Rückmigration oder erneute Ausführung unklarer Aufträge.
