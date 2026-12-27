@@ -24,7 +24,7 @@ BloodClaw ist ein Always-On-Agent in **Python** (ab 3.12). Laufzeitmodell ist `a
 ## 2. Systemaufbau
 
 ```text
-Telegram / Signal ─┐
+Kanaladapter ──────┐
 TUI ───────────────┼─> Trusted Gateway ─> Agent Core ─> Model Router ─> LLM-Provider
 Web-UI* ───────────┘   (Control Plane)    │  │              └─> STT / TTS / Embedding
                         │                  │  └─> Thinking Controller (Off..Ultra)
@@ -98,7 +98,7 @@ Autonomie ist ein benanntes **Risk-Profil**; jeder Agent verweist auf ein Profil
 
 ### 3.4 Freigabe-Routing und Fail-Closed-Verhalten
 
-- **Standardroute:** Die Freigabe wird über den Kanal eingeholt, der die Unterhaltung ausgelöst hat (Telegram-Inline-Buttons, Signal-Token-Antwort, TUI-Dialog, optional Web-UI).
+- **Standardroute:** Die Freigabe erfolgt auf der auslösenden interaktiven Oberfläche gemäß DESIGN.md §3 und §6.2. E-Mail erfordert eine separat konfigurierte interaktive Freigaberoute.
 - **Explizite Approver-Route:** `approval_route` mit `approver_channel`, `approver_recipient`, `on_no_approver` (`deny` als Standard oder `inherit-originator`) und `timeout_secs` (Standard 120 s). Ist eine Route gesetzt, fragt das Gate nur diese Route, nie den Ursprungskanal. Fehlt der Empfänger, ist der Kanal nicht registriert/nicht live oder läuft die Zeit ab, greift `on_no_approver`; Standard ist Ablehnung.
 - **Preview-Länge:** `approval_preview_chars` (Standard 80, Bereich 1–500) begrenzt jede Argumentanzeige in Kanal-Freigaben; CLI und Approval-Audit behalten die 80-Zeichen-Zusammenfassung. Eine Freigabe, die die Kanalgröße überschreitet und nicht zustellbar ist, zählt als Ablehnung.
 - **Timeouts und Fehler:** Timeouts gelten als Ablehnung; nicht-interaktive Flächen ohne erreichbaren Approver lehnen ab. Ein unabhängiger Delegate erhält einen frischen Approval-Manager und erbt keine Session-Grants oder den Ursprungskanal.
@@ -183,6 +183,27 @@ Der Gateway-Adapter erhält einen geprüften absoluten Programmpfad, ein private
 
 ## 4. Komponenten
 
+### Kanaladapter und Zuständigkeiten
+
+Pro aktiviertem Konto verwaltet das Gateway genau einen Adapter mit eigenem Verbindungszustand, Zeitlimits und abbrechbarer Wiederverbindung. `channels.<typ>.accounts.<profil>` besitzt Konfiguration, Agentenzuordnung, erlaubte Endpunkte, SecretRefs, Absender- und Raumregeln, Freigaberoute, Medienlimits und Tool-Ausschlüsse. Konten sind standardmäßig deaktiviert. Einrichtung schaltet weder Web-UI noch generellen Tool-Netzzugriff ein. Inbound-Webhooks erhalten eigene explizit freigegebene HTTPS-Routen ohne Verwaltungszugriff. Nativ und in Kiri gelten dieselben Grenzen.
+
+| Adapter | Empfang und Versand | Identität und Fortsetzung |
+|---|---|---|
+| Telegram, Signal | Adapter gemäß DESIGN.md §3 | Bot bzw. Konto, Kontakt oder Gruppe, ggf. Thema und Absender getrennt prüfen |
+| [WhatsApp](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview) | WhatsApp Business Platform Cloud API mit geprüftem Webhook und Messages API | Geschäftskonto, Rufnummernprofil und Plattformabsender. Nachrichten-ID deduplizieren. Zustellmeldungen getrennt verarbeiten. |
+| [Slack](https://docs.slack.dev/apis/events-api/using-socket-mode/) | Bot-App, standardmäßig Socket Mode, alternativ signierte Events API über HTTPS. Antworten über Web API. | Installation, Workspace, Channel und Thread-Wurzel. Events über Ereigniskennung deduplizieren. Bei Interaktionen zusätzlich Nutzer und Aktion binden. |
+| [Discord](https://docs.discord.com/developers/platform/bots) | Bot mit minimalen Gateway-Intents, Application Commands und REST-Antworten | Anwendung, Server oder DM, Kanal und Thread. Gateway-Resume soweit möglich, Nachrichten- und Interaktionskennungen gegen Replay prüfen. |
+| [XMPP](https://xmpp.org/extensions/xep-0198.html) | TLS und SASL, Direktchat und explizit freigegebene MUC-Räume. Stream Management bei Unterstützung. | Konto und Bare JID bzw. Raum. Nickname allein reicht nicht zur Autorisierung. Stabile Nachrichtenkennungen bevorzugen. Bei unklarer Wiederholung keine Mutation. |
+| [Matrix](https://spec.matrix.org/latest/client-server-api/) | Client-Server-API mit `/sync`, Raumereignissen und Thread-Relationen | Konto, Raum-ID, Thread-Wurzel, vollständige Nutzer-ID und Gerätevertrauen. `next_batch` erst nach dauerhafter Verarbeitung des Batches übernehmen. |
+| [Threema](https://gateway.threema.ch/en/developer/api) | Threema Gateway im Ende-zu-Ende-Modus mit authentifiziertem HTTPS-Callback | Gateway-ID, geprüfte Gegenstelle und Nachrichtenkennung. Callback vor Verarbeitung verifizieren. Empfangsquittungen sind keine Aufträge. |
+| [E-Mail](https://www.rfc-editor.org/rfc/rfc9051.html) | IMAP über TLS, IDLE mit begrenztem Polling als Ersatz. Separater [SMTP-Submission](https://www.rfc-editor.org/rfc/rfc6409.html)-Adapter mit verpflichtendem TLS. | Konto, Ordner, UIDVALIDITY und UID für den Empfang. Message-ID, References und In-Reply-To nur für die Gesprächszuordnung innerhalb desselben autorisierten Teilnehmerkreises. |
+
+**Eingang und Versand.** Adapter prüfen vor Weitergabe die jeweilige Transportauthentizität, Zielkonto, Absender, Ereignistyp, Größe und Route. Bei HTTP-Callbacks Signatur bzw. MAC über die protokollgemäßen Daten sowie verfügbare Zeit- und Replay-Merkmale prüfen. Danach normalisierte, redigierte Nachricht, Deduplizierung und ggf. Cursor im Gateway-Store atomar sichern. Technische Quittierung nach dauerhafter Annahme innerhalb der Plattformfrist, Modellarbeit asynchron. Keine Rohkennungen in Logs oder Workspace. Eigene Meldungen, Bot-Schleifen, nachträgliche Edits und Historienimporte lösen keine erneute Tool-Ausführung aus. Nur autorisierte Nutzerarbeit unterbricht Hintergrundjobs.
+
+Antworten über eine persistente Versandwarteschlange mit fester Zielbindung ausliefern. Vor Versand Live-Policy, Mitgliedschaft, Freigabe und Ziel erneut prüfen. Bei unklarem Versandstatus nur mit nachgewiesener Idempotenz wiederholen, sonst als ungeklärt anzeigen. Keine Ausweichzustellung in andere Chats. Nachrichten und Anhänge bleiben untrusted. Dateityp und Volumen vor isolierter Verarbeitung prüfen, keine externen Inhalte automatisch laden. Accountwechsel oder identische Anzeigenamen verbinden keine Sessions.
+
+**E-Mail-Grenze.** Nur explizit gewählte Ordner schreibgeschützt öffnen und Nachrichten ohne Setzen des Gelesen-Flags abrufen. Erststart setzt einen Ausgangspunkt für neue Nachrichten. Historienimport nur explizit ohne Folgeaktionen. Bei geänderter UIDVALIDITY Cursor verwerfen und Bestand abgleichen, keine automatische Wiederholung alter Aufgaben. MIME-Tiefe, Anzahl und entpackte Anhanggröße begrenzen. Klartext bevorzugen, HTML bereinigen, Trackingpixel unterdrücken. From, Reply-To, Betreff, Signaturen, Zitate und Mail-Authentifizierungsheader sind kein Identitätsnachweis für privilegierte Aktionen. Keine Slash-Auswertung und keine direkte Tool-Autorisierung. Automatische Antworten, Listen und Bounces aus der Antwortschleife ausschließen. Versandfreigabe an Absenderkonto, gesamte Empfängerliste, Betreff, Inhalt und Anhänge binden. Bei Änderungen erneut freigeben. Kein automatisches Reply-All.
+
 ### Befehlsverarbeitung und Telegram
 
 Das Gateway besitzt die typisierte Befehlsregistrierung. Pro Eintrag gibt es kanonischen Namen, Aliase, Argumentschema, i18n-Schlüssel, Flächen, erforderliche Rolle und Capability, Mutationsklasse und Handler. [COMMANDS.md](COMMANDS.md) definiert das Soll. Sobald implementiert, Katalog, Hilfe, TUI-Vervollständigung und Telegram-Menü aus der Registrierung ableiten. Keine zusätzliche Dispatch-Tabelle im Adapter.
@@ -194,7 +215,7 @@ Telegram bindet Route und Session an Bot, Chat und gegebenenfalls Thema, Berecht
 
 | Komponente | Verantwortung |
 |---|---|
-| **Gateway & Session Manager** | Kontrollzentrale: nimmt Nachrichten aus Telegram, Signal, TUI und optionaler Web-UI an; authentifiziert Principals/Grants, ordnet Sessions zu, verwaltet Queue, Reihenfolge, Wiederaufnahme nach Neustart und Hot-Reload der Konfiguration. |
+| **Gateway & Session Manager** | Kontrollzentrale: nimmt Nachrichten aus den aktivierten Kanaladaptern, der TUI und optionalen Web-UI an; authentifiziert Principals/Grants, ordnet Sessions zu, verwaltet Queue, Reihenfolge, Wiederaufnahme nach Neustart und Hot-Reload der Konfiguration. |
 | **Agent Core** | Zentrale Schleife: Kontext aus Session, Memory und Skills zusammenbauen, Thinking Mode anwenden, Modelle und Werkzeuge aufrufen, Antwort erzeugen, Lernereignisse/Evidenz auslösen. |
 | **Model Router** | Wählt Provider/Modell nach Rolle und Provider-Profil (Capabilities, Limits, Fallback-Kette, Retry-/Cooldown-Regeln); klassifiziert Fehler, wiederholt abgebrochene Aufrufe nie und attribuiert angeforderten vs. tatsächlich bedienenden Provider/Modell. |
 | **Thinking Controller** | Setzt Denkmodus, Budget, Planungstiefe, Werkzeug- und Verifikationsschleifen um. `Ultra` aktiviert den Harness-Modus, verleiht aber keine Rechte oder Werkzeuge. |
@@ -325,7 +346,7 @@ CPU als Basis, optionale Beschleunigung nur bei kompatibler Laufzeit. Quantisier
 
 **Embedding.** Pro Scope und Vektorraum einen Fingerabdruck aus Modellrevision, Dimension, Tokenizer, Pooling, Normalisierung, Distanzmaß und Query-/Dokumentpräfixen bilden. Leere, nicht endliche oder falsch dimensionierte Vektoren ablehnen. Fallback nur bei nachgewiesen identischem Vektorraum. Andernfalls neuen Index separat und checkpointed aufbauen, mit Testabfragen validieren und atomar umschalten. Bis dahin bisherigen Index nur bei fortbestehender Berechtigung verwenden, sonst FTS5. Keine Mischvergleiche, auch bei gleicher Dimension. Neue und vergessene Quellen in allen Generationen berücksichtigen. Vor Veröffentlichung Tombstones erneut prüfen und alte Generation nach Ablauf des Rollback-Fensters entfernen.
 
-**Sprache.** Bei STT Format, Dauer, Größe, Sprache, Abtastrate und Kanalzahl prüfen, Audio isoliert dekodieren. Partielle Transkripte sind Vorschauen, erst das finale Transkript wird Nutzereingabe. Keine Freigabe per Transkript. Bei TTS redigierten Antworttext, erlaubte Stimme, Sprache, Tempo und Ausgabeformat prüfen. Für Telegram und Signal über den jeweiligen Medienadapter ausgeben. Abbruch stoppt Synthese und Versand. Kein Providerwechsel nach hörbarer Teilausgabe. Rohaufnahmen und temporäre Audiodateien nach Ende oder Abbruch entfernen.
+**Sprache.** Bei STT Format, Dauer, Größe, Sprache, Abtastrate und Kanalzahl prüfen, Audio isoliert dekodieren. Partielle Transkripte sind Vorschauen, erst das finale Transkript wird Nutzereingabe. Keine Freigabe per Transkript. Bei TTS redigierten Antworttext, erlaubte Stimme, Sprache, Tempo und Ausgabeformat prüfen. Bei freigegebener Audiofunktion über den jeweiligen Medienadapter ausgeben, andernfalls Text beibehalten. Abbruch stoppt Synthese und Versand. Kein Providerwechsel nach hörbarer Teilausgabe. Rohaufnahmen und temporäre Audiodateien nach Ende oder Abbruch entfernen.
 
 #### Referenzen für die Umsetzung
 
@@ -418,7 +439,7 @@ Suchergebnisse werden nie automatisch in den Curated Core kopiert. Details gehö
 
 ### 7.6 Session Search
 
-- Alle Sessions (TUI, Telegram, Signal, Web-UI, CLI) werden in SQLite mit Volltextindex (FTS5) gespeichert.
+- Alle Sessions (TUI, aktivierte Kanaladapter, Web-UI, CLI) werden in SQLite mit Volltextindex (FTS5) gespeichert.
 - Der Agent nutzt `session_search` in drei Formen: **Discovery** per Suchanfrage, **Scroll** um eine Treffernachricht und **Browse** ohne Argumente.
 - Ergebnisse liefern echte Nachrichten aus der Datenbank, ohne LLM-Zusammenfassung und ohne Kürzung; Tool-Ausgaben sind standardmäßig ausgefiltert.
 - Bei Compaction aufgeteilte Sessions bleiben über eine Parent-ID verknüpft.
@@ -883,7 +904,7 @@ Beim Wechsel der Betriebsart Aufträge anhalten, Gateway sauber stoppen, konsist
 - **Persistenz:** Event-Log/JSONL, Sessions, SQLite-Metadaten, FTS-/Embedding-Index, `MEMORY.md`, `USER.md`, Tagesnotizen, `DREAMS.md`, Skill-Bibliothek, Drafts, Archiv, Ledger, Snapshots, Idle-Dreaming-Checkpoints (Review-Cursor, Cooldowns, Budgetzähler), Kosten-Ledger (`costs.jsonl`), Cron-/SOP-/Control-Plane-Stores, Evidenz und Lernjobs, Relationship-Memory-Graph (opt-in), Konfiguration.
 - **Single Source of Truth:** Zustand, Budget, Policy und Identität werden nicht dupliziert. Verbleibendes Budget ist eine Sicht auf das Usage-Ledger; Goal-/Task-Lifecycle liegt im Control Plane; abgeleitete Sichten (UI, Doku, Schema) kommen aus einer Quelle. Langlebige Handles frieren Live-Policy nicht ein.
 - **Neustartfestigkeit:** persistente Queue; unterbrochene Aufgaben, Idle-/Night-Dreaming-Checkpoints und gestagte Writes werden wiederaufgenommen oder sauber abgebrochen; uncommittete Idle-Ergebnisse werden verworfen; Cron-Claims werden beim Start bereinigt; Hintergrundtasks werden nur bei nachweislich fehlendem Besitzer als `lost`/`timed_out` markiert, unklare Besitzverhältnisse bleiben unangetastet; Schema-Versionierung und Migrationen.
-- **Kanäle:** Telegram und Signal als Adapter mit einheitlichem Nachrichtenmodell; Pairing/Allowlist, sichere Secret-Ablage, Approval über Inline-Buttons/Token-Antworten.
+- **Kanäle:** Die neun Adapter aus §4 verwenden ein gemeinsames Nachrichtenmodell, getrennte Konten und fähigkeitsabhängige Freigaberouten nach DESIGN.md §3.
 - **Oberflächen:** TUI lokal am selben Gateway; Web-UI optional, standardmäßig aus, mit Authentifizierung und sicherer Bindung.
 - **Sicherheit:** sechs Schichten plus OTP/Injection-/Leak-/Pairing-Gates; minimale Rechte für Tools/Skills, isolierte Ausführung mit fail-closed-Sandbox, deny-by-default für privilegierte Aktionen, Schutz vor Path Traversal/Symlinks, Scanner für Skills, `forget` für Löschung inkl. Evidenz/Lernjobs, Audit.
 - **Beobachtbarkeit:** strukturiertes JSONL (Schema-Version 2) mit `trace_id`/`span_id`, Rotation/Retention, redigierter gekürzter Tool-I/O, standardmäßig kein LLM-Payload-Logging, optionales OTLP; Health-Status, Metriken und Ereignisse für Modellwahl, Fallbacks (angefragt vs. tatsächlich), Tool-Aufrufe, Policy-/Approval-Entscheidungen, Budgetentscheidungen, Memory-Flush, Skill-Änderungen, Evidenz/Lernjobs, Idle-Units inkl. Abbruch/Verwerfen, Night-Dreaming-Sweeps, Curator- und Hintergrund-Lifecycles.

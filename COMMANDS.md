@@ -4,7 +4,7 @@ Soll-Spezifikation vom 27.12.2026. Dieser Katalog ergänzt [DESIGN.md](DESIGN.md
 
 ## Bedienregeln
 
-Standard sind TUI und autorisierte interaktive Chats. Web und Signal verwenden dieselben Aktionen soweit darstellbar. Persönliche Daten und Schreibdialoge sind auf private, berechtigte Sitzungen begrenzt. Betriebsänderungen benötigen den Eigentümer oder eine explizit delegierte Administrationsrolle. Freigaben bleiben an die ursprüngliche Route gebunden. Ohne passende Fähigkeit ist der Befehl in der Hilfe ausgeblendet und liefert bei direkter Eingabe einen lokalisierten Hinweis. Niemals an ein Sprachmodell weiterleiten.
+Standard sind TUI und autorisierte interaktive Chats. Alle interaktiven Adapter verwenden dieselbe Registrierung mit ihren jeweils verfügbaren Funktionen. Slack und Discord können über den nativen Einstieg `/bloodclaw <Befehl> [Argumente]` auf die autorisierten Befehle zugreifen. In XMPP und Matrix ist zusätzlich `!bc <Befehl> [Argumente]` vorgesehen. WhatsApp und Threema verwenden Textbefehle. In E-Mails werden keinerlei Befehle oder Freigabeantworten ausgewertet. Persönliche Daten und Schreibdialoge sind auf private, berechtigte Sitzungen begrenzt. Betriebsänderungen benötigen den Eigentümer oder eine explizit delegierte Administrationsrolle. Freigaben bleiben an die ursprüngliche Route gebunden. Ohne passende Fähigkeit ist der Befehl in der Hilfe ausgeblendet und liefert bei direkter Eingabe einen lokalisierten Hinweis. Niemals an ein Sprachmodell weiterleiten.
 
 Bei Telegram wird aus einem Bindestrich im registrierten Namen ein Unterstrich. Die Textform bleibt gültig. Beispiel ist `/reload_skills` für `/reload-skills`. Das Kurzmenü ist eine Auswahl. Die vollständige Liste für den aktuellen Nutzer liefert `/commands`. Argumente in eckigen Klammern sind optional. Freitext nach dem Befehl ist Nutzereingabe, keine rekursive Befehlsfolge.
 
@@ -88,7 +88,7 @@ Beispiel mit bereits eingerichteten Aliasen. `/model role decision router-local`
 | `/suggestions`, `/suggest`, `/blueprint`, `/bp` | Automationsvorschläge prüfen oder Vorlagen ausfüllen. Vor Aktivierung Zeit, Budget und Zielroute bestätigen. |
 | `/activation mention/always`, `/send on/off/inherit`, `/mute [Dauer]` | Gruppenaktivierung, Versandregel und Stummschaltung. Allowlist bleibt bindend. |
 | `/topic [off/help]`, `/sethome`, `/set-home`, `/set_home`, `/handoff` | Telegram-DM-Themen verwalten, Standardziel bestätigen oder Sessionübergabe an beidseitig autorisierte Route anfragen |
-| `/platforms`, `/platform`, `/gateway` | Adapterstatus anzeigen, mit Betriebsrecht einzelne Adapter pausieren oder fortsetzen |
+| `/channels`, `/platforms`, `/platform`, `/gateway` | Adapterstatus anzeigen, mit Betriebsrecht einzelne Adapter pausieren oder fortsetzen |
 | `/approvals pending`, `/approve <id> once/session`, `/deny <id>` | Gebundene Entscheidung. Ohne ID nur bei genau einem passenden offenen Vorgang. Always gilt höchstens für die Session und nie bei always_ask. |
 
 ## MCP und GitHub
@@ -153,7 +153,7 @@ Die Manager öffnen sich in TUI und aktivierter Web-UI. In autorisierten private
 ## Kompatibilitätsgrenzen
 
 - `/bash` ist ausschließlich eine Oberfläche für das reguläre Sandbox-Shelltool. `/exec`, `/elevated`, `/elev` und `/yolo` dürfen den effektiven Status erklären, jede Lockerung wird abgelehnt. Kein Hostzugriff und keine Abschaltung von Freigaben.
-- Beispiele wie `/youtube-content` und `/pdf` sind dynamische Skill-Namen. Auch lokale Kurzbefehle wie `/deploy` und `/inbox` existieren nur bei expliziter Registrierung. Plattformbefehle für Slack, LINE und QQBot sind für Telegram und Signal nicht vorgesehen.
+- Beispiele wie `/youtube-content` und `/pdf` sind dynamische Skill-Namen. Auch lokale Kurzbefehle wie `/deploy` und `/inbox` existieren nur bei expliziter Registrierung. Plattformspezifische Befehle bleiben auf dem jeweiligen Adapter.
 - Optionale Integrationen reservieren `/acp`, `/codex`, `/codex-runtime`, `/moa`, `/kanban`, `/browser`, `/pet`, `/hatch` und `/generate-pet`. Ohne explizit freigegebenen Adapter keine Ausführung.
 - Produktspezifische Assistenten und Kontoaktionen `/openclaw`, `/hermes`, `/billing`, `/subscription`, `/topup` und `/upgrade` sind nicht Teil des Kerns. `/autoprune` ist wegen der Aufbewahrungsregeln deaktiviert. Alle melden die fehlende Unterstützung ausdrücklich.
 

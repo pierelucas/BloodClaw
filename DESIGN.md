@@ -37,7 +37,7 @@ Leitprinzipien:
 - Standardmäßig **deaktiviert** und nur per Konfiguration einschaltbar.
 - Bietet Chat, Sessions, Status, Memory-Übersicht, Skills/Workshop, Dreaming-Journal, Sicherheit/Freigaben, Hintergrundarbeit, Kosten, MCP-Manager, GitHub und Einstellungen.
 - Aktivierung erfordert Authentifizierung und sichere Zugriffsbeschränkung; keine ungeschützte öffentliche Erreichbarkeit; Bindung standardmäßig Loopback.
-- Ohne Aktivierung entstehen keine Web-Endpunkte und keine Angriffsfläche durch die Web-UI.
+- Ohne Aktivierung entstehen keine Web-UI-Endpunkte. Separat aktivierte Kanal-Webhooks stellen ausschließlich die jeweils benötigten Callback-Routen bereit.
 - Änderungen an Modell, Thinking Mode, Autonomie, Secrets oder laufenden Aufgaben sind nur mit passender Rolle (Principal/Grants) erlaubt.
 
 ## 3. Channels
@@ -62,7 +62,43 @@ Leitprinzipien:
 - Unbekannte Kontakte werden per Pairing oder Allowlist freigegeben; Gruppennachrichten gelten als untrusted, bis Absender bzw. Gruppe explizit allowlistet sind.
 - Tool-Freigaben werden im auslösenden Chat per Token-Antwort eingeholt (`<token> approve|deny|always`); ein nicht beantworteter oder nicht zustellbarer Prompt gilt als Ablehnung.
 
-Beide Kanäle nutzen denselben Agentenkern. Ein Gespräch kann in der TUI begonnen und über einen Kanal fortgesetzt werden, sofern Sessions verknüpft sind. Ausgehende Kanalantworten durchlaufen den Leak-Detector, der Zugangsdaten vor Zustellung redigiert. Freigaben können über eine explizit konfigurierte Approver-Route an einen anderen Kanal/Empfänger geleitet werden (Details Abschnitt 6); ohne erreichbaren Approver wird abgelehnt. Hintergrund-Lernbenachrichtigungen in Kanälen sind standardmäßig aus und optional aktivierbar.
+### WhatsApp
+
+Über die offizielle Business Platform einrichten. Direktnachrichten und freigegebene Medien im bestehenden Gespräch beantworten. Vor Versand geltende Nachrichtenfenster und Vorlagenpflicht prüfen. Wenn eine zulässige Vorlage fehlt, Versand blockieren und Grund anzeigen. Kein persönlicher WhatsApp-Web-Login.
+
+### Slack
+
+Je Workspace eine App-Installation verbinden. Direktnachrichten und Erwähnungen in freigegebenen Channels unterstützen. Im Ursprungsthread antworten. Für Aktionen interaktive Schaltflächen verwenden. In gemeinsam genutzten Channels externe Mitglieder separat autorisieren.
+
+### Discord
+
+Bot je Server und Kanal freigeben. Direktnachrichten, Erwähnungen, Threads und native Slash-Befehle unterstützen. Ohne Zugriff auf freie Nachrichtentexte nur verfügbare Interaktionen anbieten. Antworten mit verzögerter Verarbeitung quittieren und anschließend im gleichen Kontext abschließen. Keine ungewollten Rollen- oder Massenmentions.
+
+### XMPP
+
+Eigenes Konto und erlaubte Kontakte bzw. Konferenzräume konfigurieren. Direktchat und adressierte Raumbeiträge getrennt behandeln. Für Clients, die Slash-Eingaben selbst auswerten, den Textpräfix `!bc ` anbieten. Anonyme Raumteilnehmer dürfen keine Freigaben erteilen.
+
+### Matrix
+
+Homeserver und dediziertes Gerät einrichten. Direktnachrichten, Räume und Threads unterstützen. Beitritte nur nach expliziter Freigabe. In verschlüsselten Räumen ausschließlich bei funktionsfähiger Ende-zu-Ende-Verschlüsselung und geprüftem Gerätevertrauen antworten. Fehlende Schlüssel sichtbar melden, niemals unverschlüsselt ausweichen.
+
+### Threema
+
+Dedizierte Threema-Gateway-ID im Ende-zu-Ende-Modus einrichten. Direktnachrichten und unterstützte Medien zulassen. Bei geändertem Empfängerschlüssel bis zur erneuten Prüfung sperren. Fehlende Versandguthaben sichtbar melden. Keine automatische Zustellung über andere Kanäle.
+
+### E-Mail über IMAP
+
+Konto, TLS-Server, Authentifizierungsreferenz und Ordner auswählen. Standardmäßig nur neue E-Mails lesen und in einer getrennten Postfachansicht bereitstellen. Unbekannte Absender quarantänisieren. Nur ausdrücklich erlaubte Inhalte für Zusammenfassungen oder Antwortentwürfe an freigegebene Modelle senden. E-Mail ist keine interaktive Freigabefläche. IMAP allein genügt für den Lesebetrieb.
+
+SMTP-Versand separat aktivieren und prüfen. Vor jeder Zustellung Entwurf mit Absender, An, CC, BCC, Betreff, Nachricht und Anhängen auf einer autorisierten interaktiven Oberfläche bestätigen. Abweichendes Reply-To hervorheben. Ohne SMTP bleibt der Entwurf lokal. Im Postfach nichts automatisch löschen, verschieben oder als gelesen markieren.
+
+### Gemeinsame Kanalverwaltung
+
+In TUI und aktivierter Web-UI unter **Einstellungen → Kanäle** Konten hinzufügen, prüfen, aktivieren, pausieren und entfernen. Status zeigt Verbindung, letzte Synchronisation, verfügbare Funktionen, Zustellfehler und nächsten Versuch. Empfang und Versand getrennt prüfen. Testnachrichten nur nach ausdrücklicher Bestätigung. Pausieren stoppt Empfang, Versand und Wiederverbindung. Offene Aufträge und ausstehende Nachrichten vor Entfernen anzeigen.
+
+Für Telegram, Slack und Discord gebundene Buttons, für Signal, WhatsApp, XMPP, Matrix und Threema einmalige Token-Antworten in autorisierten privaten Chats anbieten. Fehlt eine sichere interaktive Antwortmöglichkeit, nur eine explizite Approver-Route zulassen, andernfalls ablehnen. Gruppenfreigabe ersetzt keine persönliche Berechtigung.
+
+Alle Kanäle nutzen denselben Agentenkern. Ein Gespräch kann in der TUI begonnen und über einen Kanal fortgesetzt werden, sofern Sessions verknüpft sind. Ausgehende Kanalantworten durchlaufen den Leak-Detector, der Zugangsdaten vor Zustellung redigiert. Freigaben können über eine explizit konfigurierte Approver-Route an einen anderen Kanal/Empfänger geleitet werden (Details Abschnitt 6); ohne erreichbaren Approver wird abgelehnt. Hintergrund-Lernbenachrichtigungen in Kanälen sind standardmäßig aus und optional aktivierbar.
 
 ## 4. Modellrollen und Bedienung
 
@@ -197,7 +233,7 @@ Vor Rotation oder Sperre betroffene Geräte, Kanäle und Provider anzeigen. Nach
 
 Unter **Einstellungen → Websuche** Profile für Tavily, Parallel, Brave, Context.dev und DeepSeek anlegen, testen und Primäranbieter sowie optionalen Ersatz wählen. Kein Anbieter ist vorgegeben. Die Standardkombination wird nur durch berechtigte Konfigurationsänderung geändert. Unter **Secrets** pro Profil eine native Bindung oder optional einen Bitwarden-Login per stabiler Eintragskennung wählen. Gesperrte Bindungen zeigen eine lokale Handlungsanweisung, niemals ein Eingabefeld für Schlüssel im Chat.
 
-In TUI, Telegram, Signal und optionaler Web-UI öffnet `/search` die Anbieterliste mit Profiltyp, Verfügbarkeit, Standard, aktueller Rolle und Cooldown. Alle für den Absender konfigurierten Profile einschließlich momentan nicht verfügbarer anzeigen, keine geheimen Details. Auswahl über Buttons oder Text. Telegram verwendet eine eigene Auswahlkarte mit Primär, Fallback und Default. Die Kurzmenüfolge bleibt erhalten. Wahl und Reset kosten keinen Suchaufruf. Default entfernt beide Sitzungswerte und folgt auch künftigen Änderungen des Standards. Im gemeinsamen Chat dürfen nur zur Sessionverwaltung Berechtigte die Auswahl ändern.
+In TUI, autorisierten interaktiven Chats und optionaler Web-UI öffnet `/search` die Anbieterliste mit Profiltyp, Verfügbarkeit, Standard, aktueller Rolle und Cooldown. Alle für den Absender konfigurierten Profile einschließlich momentan nicht verfügbarer anzeigen, keine geheimen Details. Auswahl über Buttons oder Text. Telegram verwendet eine eigene Auswahlkarte mit Primär, Fallback und Default. Die Kurzmenüfolge bleibt erhalten. Wahl und Reset kosten keinen Suchaufruf. Default entfernt beide Sitzungswerte und folgt auch künftigen Änderungen des Standards. Im gemeinsamen Chat dürfen nur zur Sessionverwaltung Berechtigte die Auswahl ändern.
 
 Beispiel mit Brave als Standard und Tavily als Fallback. `/search use parallel` setzt für diesen Chat Parallel vor Tavily. `/search fallback deepseek` ersetzt das Fallback. `/search default` stellt Brave vor Tavily wieder her. `/search query Python asyncio` sucht nach Quellen. `/fetch https://example.com/` liest eine freigegebene Seite direkt. Ergebnis und Fehlermeldung unterscheiden Suche, Seitenabruf und Anbieterwechsel.
 
@@ -515,7 +551,7 @@ Die Konfiguration ist typisiert, wird beim Laden validiert und ist die einzige Q
 - `gateway`: Bindung (Standard Loopback), Authentifizierung, Rollen/Grants, erlaubte Methoden
 - `providers` / `models`: Profile, Katalog, Aliase, Rollen, Hilfsaufgaben und lokale Laufzeiten nach ARCHITECTURE.md §5.2–5.4 mit geordneter Fallback-Kette; Rollen `primary`, `fallback`, `utility`, `embedding`, `decision`, `uncensored`, `stt`, `tts`; optionale deklarierte `model_routes` (z. B. `light`)
 - `thinking`: Standardmodus, erlaubte Modi (`off`, `low`, `moderate`, `high`, `max`, `ultra`), Defaults pro Agent/Modell
-- `channels`: `telegram`, `signal` mit Pairing/Allowlist, Zugriffsrechten, Approval-Timeout und optionalem Per-Channel-`excluded_tools`
+- `channels`: `telegram`, `signal`, `whatsapp`, `slack`, `discord`, `xmpp`, `matrix`, `threema`, `email` mit Konten gemäß ARCHITECTURE.md §4, Pairing/Allowlist, Zugriffsrechten, Approval-Timeout und optionalem Per-Channel-`excluded_tools`
 - `risk_profiles`: Autonomiestufe (`readonly`/`supervised`/`full`), `auto_approve`, `always_ask`, `excluded_tools`, `allowed_tools`, `deny_all_tools`, `approval_preview_chars` (80), `approval_route` (`approver_channel`, `approver_recipient`, `on_no_approver`, `timeout_secs` 120), `workspace_only` (true), `allowed_roots`, `forbidden_paths`, Shell-Policy (`allowed_commands`, `forbidden_commands`, Validator), `env_passthrough`, Sandbox (`sandbox_enabled`, `sandbox_backend = "auto"`), Netzwerk-Allowlist, OTP-Gating; Agenten verweisen per `risk_profile` darauf
 - `web.search.enabled`, `web.search.profiles`, `web.search.primary`, `web.search.fallback` und `web.fetch.enabled`. Beide Tools standardmäßig aus, bestehende Netzwerkregeln gelten zusätzlich. Konkrete Grenzen in ARCHITECTURE.md §4.
 
@@ -572,7 +608,9 @@ Die Konfiguration wird atomar und owner-only geschrieben; Environment-Overrides 
 
 - BloodClaw startet als Always-On-Prozess und bleibt über Neustarts hinweg funktionsfähig.
 - Das Gateway ist die einzige Control Plane; Kanäle, TUI und optionale Web-UI nutzen es; Web-UI ist standardmäßig aus und nur nach Aktivierung erreichbar.
-- Telegram und Signal können Nachrichten senden und empfangen; unbekannte Absender werden per Pairing/Allowlist behandelt; ausgehende Antworten werden bei erkannten Zugangsdaten redigiert.
+- Für alle neun Adapter mit simuliertem Gegenüber Empfang, Fremdabsender, falsches Zielkonto, doppelte Zustellung, Neustart und redigierte Antwort prüfen. Bei E-Mail Versand nur mit aktiviertem SMTP. Ohne Freigaberoute darf kein geschützter Aufruf starten.
+- WhatsApp-Signaturfehler und fehlende Vorlage, fremde Slack-Interaktion, Discord-Threadwechsel, XMPP-Nickwechsel, fehlende Matrix-Schlüssel und ungültigen Threema-Callback an der jeweiligen Adaptergrenze ablehnen. Echte Konten ausschließlich in expliziten Live-Tests.
+- IMAP mit IDLE-Abbruch, UIDVALIDITY-Wechsel und identischem Betreff verschiedener Absender prüfen. Manipuliertes Reply-To, eingebettetes `/approve`, Trackingpixel, ZIP-Übergröße, geänderter Entwurf und SMTP-Timeout dürfen weder automatische Freigabe noch Doppelversand auslösen.
 - Tool-Ausführung ist von Gateway-Credentials getrennt; Policy-Entscheidungen werden im Code durchgesetzt und protokolliert; ein Isolationsfehler führt zur Ablehnung, nicht zur ungesandboxten Ausführung.
 - Die drei Autonomiestufen `readonly`/`supervised`/`full` wirken; `always_ask` sticht `full`, `auto_approve` und Session-Grants; `excluded_tools` blendet Tools vor Prompt und Ausführung aus (auch per Channel und vererbt).
 - Freigaben werden über den Ursprungskanal oder eine konfigurierte `approval_route` eingeholt; Timeout, fehlender/unerreichbarer Approver und nicht-interaktive Flächen lehnen ab; unbeaufsichtigte Läufe (Cron, Heartbeat, SOP, Subagent, Dreaming, Lernjob) erteilen sich nie selbst Freigaben.

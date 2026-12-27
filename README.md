@@ -21,7 +21,14 @@ Imagine correcting the way your agent prepares a weekly report. BloodClaw is des
 
 A trusted gateway owns identity, policy, approvals and budgets. Isolated workers receive only the access needed for an approved task. A webpage cannot grant permission or promote its own text into trusted memory.
 
-The planned Textual terminal, Telegram, Signal and optional web interface share that gateway. Background jobs cannot approve their own requests.
+The planned Textual terminal and optional web interface share that gateway with nine channels.
+
+- **Messaging** — Telegram, Signal, WhatsApp Business and Threema Gateway
+- **Team chat** — Slack and Discord
+- **Federated chat** — XMPP and Matrix
+- **Email** — IMAP for reading, with optional SMTP submission for approved replies
+
+Each account is enabled separately. Background jobs cannot approve their own requests.
 
 ## Choose where each task runs
 
