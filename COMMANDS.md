@@ -1,14 +1,44 @@
-# Slash-Befehle für BloodClaw
+# BloodClaw · Befehle nach Aufgabe
 
 Soll-Spezifikation vom 27.12.2026. Dieser Katalog ergänzt [DESIGN.md](DESIGN.md) §12. Er beschreibt die geplante Bedienung. Die Zuordnung zu den internen Diensten und die Prüfung am Gateway stehen in [ARCHITECTURE.md](ARCHITECTURE.md) §4.
 
-## Bedienregeln
+## Schnellstart
 
-Standard sind TUI und autorisierte interaktive Chats. Alle interaktiven Adapter verwenden dieselbe Registrierung mit ihren jeweils verfügbaren Funktionen. Slack und Discord können über den nativen Einstieg `/bloodclaw <Befehl> [Argumente]` auf die autorisierten Befehle zugreifen. In XMPP und Matrix ist zusätzlich `!bc <Befehl> [Argumente]` vorgesehen. WhatsApp und Threema verwenden Textbefehle. In E-Mails werden keinerlei Befehle oder Freigabeantworten ausgewertet. Persönliche Daten und Schreibdialoge sind auf private, berechtigte Sitzungen begrenzt. Betriebsänderungen benötigen den Eigentümer oder eine explizit delegierte Administrationsrolle. Freigaben bleiben an die ursprüngliche Route gebunden. Ohne passende Fähigkeit ist der Befehl in der Hilfe ausgeblendet und liefert bei direkter Eingabe einen lokalisierten Hinweis. Niemals an ein Sprachmodell weiterleiten.
+| Ich möchte … | Eingabe |
+|---|---|
+| eine neue Unterhaltung starten | `/new` |
+| einen Lauf anhalten | `/stop` |
+| eine Nebenfrage stellen | `/btw Was bedeutet FTS5?` |
+| den Denkaufwand ändern | `/think high` |
+| die verfügbare Denkzusammenfassung anzeigen | `/reasoning show` |
+| ein Modell auswählen | `/model` |
+| Suchanbieter anzeigen | `/search list` |
+| einen Skill erstellen | `/skills create word-count` |
+| Pluginvorschläge prüfen | `/ideas` |
 
-Bei Telegram wird aus einem Bindestrich im registrierten Namen ein Unterstrich. Die Textform bleibt gültig. Beispiel ist `/reload_skills` für `/reload-skills`. Das Kurzmenü ist eine Auswahl. Die vollständige Liste für den aktuellen Nutzer liefert `/commands`. Argumente in eckigen Klammern sind optional. Freitext nach dem Befehl ist Nutzereingabe, keine rekursive Befehlsfolge.
+**Hilfe im Chat**
 
-## Einstieg und Sitzungen
+`/help` zeigt häufige Aktionen und die Themenauswahl. `/commands` führt durch die für dich verfügbaren Themen. Mit `/commands suche` findest du passende Aktionen über Namen, Alias und Beschreibung. Die Treffer zeigen je Aktion einen Hauptbefehl und ein kurzes Beispiel. Erst die Detailansicht zeigt Optionen und Aliase wie `/side` für `/btw` oder `/thinking` für `/think`.
+
+## Pluginvorschläge
+
+`/ideas` öffnet das Buch mit offenen und verschobenen Ideen. Wähle direkt am Eintrag **Bauen**, **Später** oder **Ablehnen**. Für installierte Pakete und den Entwicklungsmodus nutze `/plugins`.
+
+| Eingabe | Wirkung |
+|---|---|
+| `/ideas build word-count` | Nutzen, Rechte und Tokenlimit prüfen und den Bau einmal freigeben. Aktivierung bleibt separat. |
+| `/ideas later word-count` | Um sieben Tage verschieben. Mit `/ideas later word-count 30` sind es 30 Tage. |
+| `/ideas reject word-count` | Endgültig entfernen und weitere Vorschläge derselben Kennung sperren. |
+| `/ideas reset` | Gesamtzahl, gesperrte Kennungen und freigegebene oder laufende Arbeiten prüfen. Nur **Buch vollständig löschen** bestätigt den Reset. |
+
+**Nach dem Reset** können auch früher abgelehnte Ideen wieder vorgeschlagen werden. Plugins, Skills und Einstellungen bleiben erhalten. `/reset` betrifft nur die Sitzung.
+
+## Befehlsreferenz
+
+Öffne das passende Thema. Angaben in `[ ]` sind optional. Ersetze Platzhalter in `< >` durch eigene Werte.
+
+<details>
+<summary><strong>Unterhaltungen · starten, fortsetzen und exportieren</strong></summary>
 
 | Aufruf oder Alias | Wirkung |
 |---|---|
@@ -24,7 +54,10 @@ Bei Telegram wird aus einem Bindestrich im registrierten Namen ein Unterstrich. 
 | `/retry`, `/undo`, `/rewind [N]` | Letzte Eingabe als neuen Auftrag bestätigen, letzten Turn aus dem aktiven Kontext nehmen oder zu einer Turn-Grenze zurückgehen. Keine automatische Wiederholung von Nebenwirkungen. |
 | `/save <json/md/html>`, `/export-session`, `/export`, `/export-trajectory`, `/trajectory` | Privater, redigierter Session- bzw. Ablaufexport. Überschreiben erfordert Bestätigung. Für vollständige Sicherung explizit `/backup export` verwenden. |
 
-## Laufsteuerung und Modelle
+</details>
+
+<details>
+<summary><strong>Laufsteuerung · stoppen, einreihen und nebenbei fragen</strong></summary>
 
 | Aufruf oder Alias | Wirkung |
 |---|---|
@@ -32,13 +65,24 @@ Bei Telegram wird aus einem Bindestrich im registrierten Namen ein Unterstrich. 
 | `/queue [list/edit/rm/move/clear]`, `/q`, `/followup <Text>` | Warteschlange anzeigen und ändern. Freitext reiht einen Turn ein. `/queue mode <Modus>` ändert ausdrücklich das Verhalten. |
 | `/busy [queue/steer/interrupt/status]`, `/steer <Text>`, `/tell` | Verhalten bei laufendem Turn setzen oder Hinweis am nächsten sicheren Übergang einfügen |
 | `/btw <Frage>`, `/side` | Isolierte Nebenfrage ohne History-Mutation oder Schreibtools, mit regulärer Kostenbuchung |
+
+</details>
+
+<details>
+<summary><strong>Denkaufwand, Ausgabe, Kosten und Stimme</strong></summary>
+
+| Aufruf oder Alias | Wirkung |
+|---|---|
 | `/think`, `/thinking`, `/t`, `/reasoning`, `/reason` | Stufen gemäß DESIGN §5. Bei Reasoning steuern show/hide/on/off/stream nur verfügbare freigegebene Zusammenfassungen. Für abgeschalteten Aufwand `/think off` verwenden. Keine internen Denkprotokolle. |
 | `/fast [status/on/off/default]`, `/uc`, `/uncensored` | Unterstützte Prioritätsverarbeitung nach Kostenhinweis bzw. ausdrücklich sichtbarer Rollenwechsel |
 | `/verbose`, `/v`, `/focus`, `/trace` | Umfang des redigierten Fortschritts oder der Plugin-Diagnose einstellen |
 | `/usage [tokens/full/off/cost/reset]`, `/cost`, `/insights [Tage]` | Verbrauch, Fußzeile, Kosten und Trends. Reset betrifft nur die Anzeige, niemals Ledger oder Limits. |
 | `/voice [on/off/tts/status]`, `/tts [status/provider/limit/audio]`, `/talkvoice` | Sprachmodus, Vorlesen und verfügbare Stimme auswählen |
 
-## Modelle und Anbieter
+</details>
+
+<details>
+<summary><strong>Modelle · Anbieter, Rollen und Fallbacks</strong></summary>
 
 | Aufruf oder Alias | Wirkung |
 |---|---|
@@ -60,7 +104,10 @@ Ohne Flag gilt `-s` bzw. `--session`. `-a` bzw. `--agent` und `-g` bzw. `--globa
 
 Beispiel mit bereits eingerichteten Aliasen. `/model role decision router-local` wählt den lokalen Klassifikator, `/stt model speech-local` die lokale Transkription und `/tts model voice-api` die freigegebene externe Synthese. `/model role decision default` setzt nur Decision zurück.
 
-## Skills und Gedächtnis
+</details>
+
+<details>
+<summary><strong>Skills, Lernen und Gedächtnis</strong></summary>
 
 | Aufruf | Wirkung |
 |---|---|
@@ -78,7 +125,10 @@ Beispiel mit bereits eingerichteten Aliasen. `/model role decision router-local`
 
 **Beispiel:** Mit `/skills create weekly-report` Beschreibung und Arbeitsschritte eintragen, als Entwurf sichern, Diff prüfen und veröffentlichen. Mit `/skill weekly-report Wochenübersicht` testen. Danach über `/skills edit weekly-report` die Gliederung ändern. Nach Veröffentlichung zeigt `/skills history weekly-report` beide Fassungen. `/skills rollback weekly-report 1` legt nach Bestätigung Version 3 an.
 
-## Aufgaben und Kanäle
+</details>
+
+<details>
+<summary><strong>Aufgaben · Ziele, Agenten und Zeitpläne</strong></summary>
 
 | Aufruf oder Alias | Wirkung |
 |---|---|
@@ -86,12 +136,23 @@ Beispiel mit bereits eingerichteten Aliasen. `/model role decision router-local`
 | `/agents`, `/tasks`, `/subagents list/log/info`, `/bg`, `/review` | Eigene Aufgaben prüfen, Hintergrundauftrag oder unabhängiges Review mit höchstens geerbten Rechten anfordern |
 | `/cron`, `/loop [Intervall] <Text>`, `/proactive` | Geplante Arbeit verwalten. Wiederholungen mit `/loop status` prüfen und `/loop stop <Name>` beenden. Unbeaufsichtigte Jobs dürfen sich keine Rechte erteilen. |
 | `/suggestions`, `/suggest`, `/blueprint`, `/bp` | Automationsvorschläge prüfen oder Vorlagen ausfüllen. Vor Aktivierung Zeit, Budget und Zielroute bestätigen. |
+
+</details>
+
+<details>
+<summary><strong>Kanäle und Freigaben</strong></summary>
+
+| Aufruf oder Alias | Wirkung |
+|---|---|
 | `/activation mention/always`, `/send on/off/inherit`, `/mute [Dauer]` | Gruppenaktivierung, Versandregel und Stummschaltung. Allowlist bleibt bindend. |
 | `/topic [off/help]`, `/sethome`, `/set-home`, `/set_home`, `/handoff` | Telegram-DM-Themen verwalten, Standardziel bestätigen oder Sessionübergabe an beidseitig autorisierte Route anfragen |
 | `/channels`, `/platforms`, `/platform`, `/gateway` | Adapterstatus anzeigen, mit Betriebsrecht einzelne Adapter pausieren oder fortsetzen |
 | `/approvals pending`, `/approve <id> once/session`, `/deny <id>` | Gebundene Entscheidung. Ohne ID nur bei genau einem passenden offenen Vorgang. Always gilt höchstens für die Session und nie bei always_ask. |
 
-## Plugins
+</details>
+
+<details>
+<summary><strong>Plugins · Modus, Installation und Aktivierung</strong></summary>
 
 Geplante Gateway-Befehle. `/plugin` ist Alias für `/plugins`. Verwaltung erfordert eine berechtigte Betreiberoberfläche. Im privaten Chat dürfen berechtigte Nutzer die sichtbaren Plugins abfragen und Entwürfe anfordern.
 
@@ -100,15 +161,16 @@ Geplante Gateway-Befehle. `/plugin` ist Alias für `/plugins`. Verwaltung erford
 | `/plugins`, `/plugins list`, `/plugins inspect <Name>` | Manager bzw. gefilterte Paketdetails samt Nutzungsskill anzeigen |
 | `/plugins mode`, `/plugins mode auto`, `/plugins mode approval`, `/plugins mode off` | Effektiven Modus anzeigen oder als Betreiber ändern |
 | `/plugins create <Aufgabe>`, `/plugins drafts` | Modus beachten und Entwicklung anfragen bzw. schon erstellte Entwürfe prüfen |
-| `/plugins proposals` | Eigene offene Vorschläge aus derselben Quelle wie `PLUGIN_PROPOSALS.md` anzeigen |
-| `/plugins go <Kennung> <Revision>`, `/plugins reject <Kennung> <Revision>` | Als berechtigter Betreiber die Entwicklung innerhalb des angezeigten Limits einmal freigeben oder ablehnen. Keine Aktivierung. |
 | `/plugins install <Name>`, `/plugins update <Name>`, `/plugins reload <Name>` | Lokalen Ordner einlesen, Kandidaten vergleichen oder erneut prüfen. Keine implizite Aktivierung. |
 | `/plugins audit <Name>`, `/plugins test <Name>` | Prüfbericht bzw. gesondert autorisierten Sandbox-Test anfordern |
 | `/plugins enable <Name>`, `/plugins disable <Name>` | Freigabedialog für konkrete Revision öffnen oder Plugin einschließlich Skill sperren |
 | `/plugins rollback <Name> <Revision>`, `/plugins remove <Name>` | Frühere Generation zur Prüfung vorlegen bzw. deaktivieren und archivieren |
 | `/skill <Name> [Aufgabe]` | Zugehörige Anleitung über den normalen Skill-Pfad laden. Keine zusätzlichen Rechte. |
 
-## MCP und GitHub
+</details>
+
+<details>
+<summary><strong>MCP · Server, Tools und Berechtigungen</strong></summary>
 
 Die Manager öffnen sich in TUI und aktivierter Web-UI. In autorisierten privaten Kanalchats zeigt der nackte Befehl eine gefilterte Übersicht. Profile, Rechte und Bindungen nur in den Verwaltungsoberflächen ändern. Secret-Werte sind keine Argumente.
 
@@ -119,6 +181,14 @@ Die Manager öffnen sich in TUI und aktivierter Web-UI. In autorisierten private
 | `/mcp add`, `/mcp edit <Server>`, `/mcp test <Server>` | Profilassistent, Änderung oder begrenzte Diagnose |
 | `/mcp enable <Server>`, `/mcp disable <Server>`, `/mcp remove <Server>` | Aktivierung oder Entfernung mit Folgenvorschau |
 | `/mcp reload [Server]`, `/reload mcp`, `/reload-mcp` | Geprüfte Definitionen neu laden, Katalogänderungen zur Prüfung vorlegen |
+
+</details>
+
+<details>
+<summary><strong>GitHub · Repositories, Issues und Pull Requests</strong></summary>
+
+| Aufruf | Wirkung |
+|---|---|
 | `/github`, `/github status`, `/github repos` | Verbindung, effektive Rechte und erlaubte Projekte anzeigen |
 | `/github use <owner/repo>`, `/github default` | Repository für diese Session wählen bzw. Auswahl löschen. Ohne eindeutiges Ziel vor dem Zugriff nachfragen. |
 | `/github branches`, `/github file <Pfad>`, `/github commits`, `/github releases` | Repository erkunden |
@@ -128,7 +198,10 @@ Die Manager öffnen sich in TUI und aktivierter Web-UI. In autorisierten private
 
 `/github` ist ein reservierter Kernbefehl. Gleichnamige Skills bleiben über `/skill github` erreichbar. Dialoge dürfen Änderungen nur nach der aktionsgebundenen Freigabe auslösen.
 
-## Websuche und Webfetch
+</details>
+
+<details>
+<summary><strong>Web · Suchanbieter, Suche und Seitenabruf</strong></summary>
 
 | Aufruf | Wirkung |
 |---|---|
@@ -142,7 +215,10 @@ Die Manager öffnen sich in TUI und aktivierter Web-UI. In autorisierten private
 
 `/websearch` ist ein vollständiger Alias für `/search`. Unterbefehle einschließlich `Default` ignorieren Groß- und Kleinschreibung. Profilnamen sind eindeutig. Unbekannte Wahl ohne Änderung oder Versand ablehnen. `/default` bleibt ausschließlich die Modellrücksetzung. Suchprofile sind unabhängig von `/model` und `/models`.
 
-## Geräte und Zugangsdaten
+</details>
+
+<details>
+<summary><strong>Geräte und Secrets</strong></summary>
 
 | Aufruf | Wirkung und Grenze |
 |---|---|
@@ -154,7 +230,10 @@ Die Manager öffnen sich in TUI und aktivierter Web-UI. In autorisierten private
 
 `/pair` bleibt für Kanal- und Gerätepairing am Gateway zuständig. `/devices` verwaltet ausgehende SSH-Ziele. Das kurze Telegram-Menü bleibt unverändert. `/commands` zeigt berechtigten Nutzern die Geräteauswahl.
 
-## Betrieb und lokale Oberfläche
+</details>
+
+<details>
+<summary><strong>Betrieb, Diagnose und lokale Oberfläche</strong></summary>
 
 | Aufruf | Wirkung und Grenze |
 |---|---|
@@ -173,6 +252,31 @@ Die Manager öffnen sich in TUI und aktivierter Web-UI. In autorisierten private
 | `/diff`, `/worktree`, `/prompt`, `/compose`, `/copy`, `/paste`, `/image` | TUI für Projektänderungen, Worktrees, Eingabeeditor, Zwischenablage und lokale Anhänge |
 | `/palette`, `/skin`, `/redraw`, `/timestamps`, `/footer`, `/statusbar`, `/sb`, `/battery`, `/indicator`, `/details`, `/detail`, `/density` | Lokale Darstellung, Statusleiste und Detaildichte |
 | `/wake`, `/exit`, `/quit` | Opt-in für lokales Aktivierungswort bzw. TUI verlassen. Gateway läuft weiter. |
+
+</details>
+
+<details>
+<summary><strong>Bedienregeln und Kanalgrenzen</strong></summary>
+
+Standard sind TUI und autorisierte interaktive Chats. Alle interaktiven Adapter verwenden dieselbe Registrierung mit ihren jeweils verfügbaren Funktionen. Slack und Discord können über den nativen Einstieg `/bloodclaw <Befehl> [Argumente]` auf die autorisierten Befehle zugreifen. In XMPP und Matrix ist zusätzlich `!bc <Befehl> [Argumente]` vorgesehen. WhatsApp und Threema verwenden Textbefehle. In E-Mails werden keinerlei Befehle oder Freigabeantworten ausgewertet. Persönliche Daten und Schreibdialoge sind auf private, berechtigte Sitzungen begrenzt. Betriebsänderungen benötigen den Eigentümer oder eine explizit delegierte Administrationsrolle. Freigaben bleiben an die ursprüngliche Route gebunden. Ohne passende Fähigkeit ist der Befehl in der Hilfe ausgeblendet und liefert bei direkter Eingabe einen lokalisierten Hinweis. Niemals an ein Sprachmodell weiterleiten.
+
+Bei Telegram wird aus einem Bindestrich im registrierten Namen ein Unterstrich. Die Textform bleibt gültig. Beispiel ist `/reload_skills` für `/reload-skills`. Das Kurzmenü ist eine Auswahl. Die vollständige Liste für den aktuellen Nutzer liefert `/commands`. Argumente in eckigen Klammern sind optional. Freitext nach dem Befehl ist Nutzereingabe, keine rekursive Befehlsfolge.
+
+</details>
+
+<details>
+<summary><strong>Kompatibilität · ältere Vorschlagsbefehle</strong></summary>
+
+Die alten Formen bleiben für bestehende Verweise gültig und erscheinen nur in den Details. Eine veraltete Revision wird immer abgelehnt.
+
+| Frühere Eingabe | Heute |
+|---|---|
+| `/plugins proposals` | `/ideas` |
+| `/plugins go <Kennung> <Revision>` | `/ideas build <Kennung>` |
+| `/plugins later <Kennung> <Revision> [Tage]` | `/ideas later <Kennung> [Tage]` |
+| `/plugins reject <Kennung> <Revision>` | `/ideas reject <Kennung>` |
+
+</details>
 
 ## Kompatibilitätsgrenzen
 

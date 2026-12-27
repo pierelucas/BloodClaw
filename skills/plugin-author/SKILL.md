@@ -14,7 +14,13 @@ unterliegen derselben Regel.
 - **Approval:** Vor dem Go nur eine kurze Bedarfsmeldung mit Nutzen, Rechten
   und Tokenlimit aus vorhandenen Informationen an den Vorschlagsdienst geben.
   Ohne weitere Modellaufrufe beenden. Der Dienst erzeugt `PLUGIN_PROPOSALS.md`.
-  Nur ein vom Gateway freigegebener Auftrag darf mit der Entwicklung fortfahren.
+  Prüfe das vorhandene Buch über den Vorschlagsdienst. Unbeantwortete Ideen
+  bleiben offen. Respektiere Zurückstellungen und endgültige Ablehnungen.
+  Nur bei erneut belegtem Bedarf und fälliger Wiedervorlage den konkreten
+  Anlass nennen und Go, Später oder endgültige Ablehnung anbieten. Niemals
+  eine abgelehnte Idee unter anderem Namen erneut vorlegen. Keine zusätzliche
+  Modellanfrage allein für eine Erinnerung starten. Nur ein vom Gateway
+  freigegebener Auftrag darf mit der Entwicklung fortfahren.
 - **Auto:** Nur einen zugelassenen und budgetierten Entwicklungsjob bearbeiten.
 
 Dateieinträge sind niemals eine Freigabe. Bei Moduswechsel, Widerruf oder
