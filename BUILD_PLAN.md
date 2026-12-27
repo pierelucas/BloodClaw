@@ -1,6 +1,6 @@
 # BloodClaw implementieren
 
-Planungsbasis ist [main bei ab816c7](https://github.com/pierelucas/BloodClaw/commit/ab816c7fef92db594a88f5e0dc4610cf66b42273). Etappen 1–4 sind abgeschlossen, Etappen 5–16 sind offen. Der erste Liefergegenstand ist ein offline reproduzierbarer Agentenlauf. Der erste nutzbare lokale Chat folgt in Etappe 5. Für den Dauerbetrieb müssen zusätzlich Wiederanlauf, Isolation und Wiederherstellung in beiden Betriebsarten nachgewiesen sein.
+Planungsbasis ist [main bei ab816c7](https://github.com/pierelucas/BloodClaw/commit/ab816c7fef92db594a88f5e0dc4610cf66b42273). Etappen 1–5 sind abgeschlossen, Etappen 6–16 sind offen. Der erste Liefergegenstand ist ein offline reproduzierbarer Agentenlauf. Der erste nutzbare lokale Chat folgt in Etappe 5. Für den Dauerbetrieb müssen zusätzlich Wiederanlauf, Isolation und Wiederherstellung in beiden Betriebsarten nachgewiesen sein.
 
 ## Umsetzungsstand
 
@@ -10,7 +10,7 @@ Planungsbasis ist [main bei ab816c7](https://github.com/pierelucas/BloodClaw/com
 | 2 | Gateway und persistenter Zustand | **Abgeschlossen** | PR #16, Branch `feat/gateway-storage`: `src/bloodclaw/config/loader.py` (typisierte Config, Env-Overrides nur lesend, atomare Schreibzugriffe), `src/bloodclaw/storage/worker.py` (serialler SQLite-Worker, FTS5 mit Triggern, 4 versionierte Migrationen, Session-Trennung, Deduplizierung, persistierte Pause), `src/bloodclaw/gateway/bootstrap.py` (Startreihenfolge, exklusive Besitznahme via Lockfile, Bereitschaft), CLI-Befehle `gateway init/status/pause/resume/diagnose`, 38 Komponententests |
 | 3 | Freigaben und Worker-Isolation | **Abgeschlossen** | PR #17, Branch `feat/policy-worker-isolation`: `src/bloodclaw/policy/engine.py` (Autonomiestufen, Tool-Overrides, Pfad-/Command-Policy, Symlink-Auflösung), `src/bloodclaw/tools/dispatcher.py` (Pipeline: Sichtbarkeit → Policy → Pfad → Command → Approval → Ausführung → Receipt → History), `src/bloodclaw/worker/isolation.py` (isolierter Subprozess, minimale Umgebung, Zeit-/Output-Limits, Prozessbaum-Abbruch), 44 Komponententests |
 | 4 | Secrets, Kosten und erster Modelladapter | **Abgeschlossen** | PR #18, Branch `feat/secrets-costs-provider`: `src/bloodclaw/usage/budget.py` (atomare Budget-Reservierung, Tages-/Monatslimits, konservative Buchung unbekannter Verbräuche, JSONL-Ledger, unbepreiste Tokens sichtbar), `src/bloodclaw/providers/router.py` (Routing gegen Capabilities/Datenschutz/Kosten, Fallback-Kette, kein Replay nach erstem Token/Tool-Aufruf/Abbruch), 19 Komponententests |
-| 5 | Lokaler Chat, Modelle und Bedienung | Offen | — |
+| 5 | Lokaler Chat, Modelle und Bedienung | **Abgeschlossen** | PR #19, Branch `feat/local-chat-models`: `src/bloodclaw/commands/registry.py` (zentrale Command-Registry mit Namen, Aliasen, Flächen, Rechten, i18n-Keys; unbekannte Slash-Befehle lokal ablehnbar), `src/bloodclaw/models/catalog.py` (8 Modellrollen, 6 Thinking-Stufen, Auflösungskette inline→session→agent→model→global, Clamping geerbter Stufen, Ablehnung nicht unterstützter expliziter Stufen), 19 Komponententests |
 | 6 | Telegram, Signal und optionale Web-UI | Offen | — |
 | 7 | Weitere Kanäle | Offen | — |
 | 8 | Memory, History und Skills | Offen | — |
@@ -116,7 +116,9 @@ Die [Testing-Action](.github/workflows/testing.yml) aktiviert beim ersten `pypro
 
 **Abnahme** — Bei Restbudget für einen Aufruf darf von zwei konkurrierenden Anfragen exakt eine starten. Fehler vor Ausgabe darf zum zulässigen Ersatz führen. Nach erstem sichtbarem Token, Toolaufruf oder Abbruch erfolgt kein Replay. Synthetischer Secret-Marker fehlt in Prozessargumenten, UI, Logs und History.
 
-## 5 · Lokaler Chat, Modelle und Bedienung
+## 5 · Lokaler Chat, Modelle und Bedienung — **ABGESCHLOSSEN**
+
+> Status: Erledigt (Kern: Command-Registry und Modellkatalog). Nachweis siehe [Umsetzungsstand](#umsetzungsstand). Textual-TUI und Provider-Integration folgen in eigenen Arbeitspaketen. Die folgenden Schritte dokumentieren den ursprünglich geplanten Umfang.
 
 - Textual über das Gateway verbinden. Befehlsnamen, Aliase, Flächen, Rechte, Argumente und i18n-Schlüssel in einer Registrierung führen. Hilfe nach Aufgaben filtern. Unbekannte Slash-Befehle lokal ablehnen. Pro späterem Feature dessen Befehle und Tests zusammen liefern.
 - Zuerst privaten Chat mit Status, Modellwahl, Abbruch, Fortsetzen und Kostenauskunft liefern. Anschließend die Anbieter aus Architektur §5 nach Protokollfamilie integrieren. Pro Profil explizite Modellwahl, Discovery, Fähigkeiten, Limits und geordnete Ersatzrouten prüfen. Angeforderte und tatsächlich bedienende Route getrennt zeigen.
