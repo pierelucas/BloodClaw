@@ -1,0 +1,36 @@
+name: Containers
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  containers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Hadolint
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-linux-x86_64 -o hadolint
+          echo 'f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3  hadolint' | sha256sum -c -
+          chmod +x hadolint
+      - name: Smoke test and validate tracked container definitions
+        shell: bash
+        run: |
+          printf 'FROM scratch\n' | "$RUNNER_TEMP/hadolint" -
+          printf 'services:\n  demo:\n    image: example.invalid/demo:1\n' | docker compose -f - config --quiet
+          git ls-files -z > "$RUNNER_TEMP/paths"
+          count=0
+          while IFS= read -r -d '' path; do
+            case "${path##*/}" in
+              Dockerfile|Dockerfile.*|*.Dockerfile|Containerfile|Containerfile.*)
+                "$RUNNER_TEMP/hadolint" "./$path" ;;
+              compose.yml|compose.yaml|compose.*.yml|compose.*.yaml|docker-compose.yml|docker-compose.yaml|docker-compose.*.yml|docker-compose.*.yaml)
+                docker compose -f "./$path" config --no-interpolate --no-env-resolution --no-consistency --quiet ;;
+              *) continue ;;
+            esac
+            count=$((count + 1))
+          done < "$RUNNER_TEMP/paths"
+          echo "Validated $count tracked container definitions." >> "$GITHUB_STEP_SUMMARY"

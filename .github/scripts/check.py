@@ -1,4 +1,5 @@
 """Lokale Dokumentationsziele und Branch-Konventionen prüfen."""
+
 import re
 import sys
 from pathlib import Path
