@@ -1,6 +1,6 @@
 # BloodClaw implementieren
 
-Planungsbasis ist [main bei ab816c7](https://github.com/pierelucas/BloodClaw/commit/ab816c7fef92db594a88f5e0dc4610cf66b42273). Etappen 1–2 sind abgeschlossen, Etappen 3–16 sind offen. Der erste Liefergegenstand ist ein offline reproduzierbarer Agentenlauf. Der erste nutzbare lokale Chat folgt in Etappe 5. Für den Dauerbetrieb müssen zusätzlich Wiederanlauf, Isolation und Wiederherstellung in beiden Betriebsarten nachgewiesen sein.
+Planungsbasis ist [main bei ab816c7](https://github.com/pierelucas/BloodClaw/commit/ab816c7fef92db594a88f5e0dc4610cf66b42273). Etappen 1–3 sind abgeschlossen, Etappen 4–16 sind offen. Der erste Liefergegenstand ist ein offline reproduzierbarer Agentenlauf. Der erste nutzbare lokale Chat folgt in Etappe 5. Für den Dauerbetrieb müssen zusätzlich Wiederanlauf, Isolation und Wiederherstellung in beiden Betriebsarten nachgewiesen sein.
 
 ## Umsetzungsstand
 
@@ -8,7 +8,7 @@ Planungsbasis ist [main bei ab816c7](https://github.com/pierelucas/BloodClaw/com
 |---|---|---|---|
 | 1 | Offline-Agent-Loop | **Abgeschlossen** | PR #15, Branch `build/offline-agent-loop`: `pyproject.toml` + `uv.lock`, `src/bloodclaw/core/turn.py`, `src/bloodclaw/eval/replay.py`, `src/bloodclaw/cli.py`, `src/bloodclaw/tools/runtime_info.py`, 3 Fixtures in `tests/fixtures/traces`, 31 Komponententests, Wheel-Installation außerhalb des Repos verifiziert |
 | 2 | Gateway und persistenter Zustand | **Abgeschlossen** | PR #16, Branch `feat/gateway-storage`: `src/bloodclaw/config/loader.py` (typisierte Config, Env-Overrides nur lesend, atomare Schreibzugriffe), `src/bloodclaw/storage/worker.py` (serialler SQLite-Worker, FTS5 mit Triggern, 4 versionierte Migrationen, Session-Trennung, Deduplizierung, persistierte Pause), `src/bloodclaw/gateway/bootstrap.py` (Startreihenfolge, exklusive Besitznahme via Lockfile, Bereitschaft), CLI-Befehle `gateway init/status/pause/resume/diagnose`, 38 Komponententests |
-| 3 | Freigaben und Worker-Isolation | Offen | — |
+| 3 | Freigaben und Worker-Isolation | **Abgeschlossen** | PR #17, Branch `feat/policy-worker-isolation`: `src/bloodclaw/policy/engine.py` (Autonomiestufen, Tool-Overrides, Pfad-/Command-Policy, Symlink-Auflösung), `src/bloodclaw/tools/dispatcher.py` (Pipeline: Sichtbarkeit → Policy → Pfad → Command → Approval → Ausführung → Receipt → History), `src/bloodclaw/worker/isolation.py` (isolierter Subprozess, minimale Umgebung, Zeit-/Output-Limits, Prozessbaum-Abbruch), 44 Komponententests |
 | 4 | Secrets, Kosten und erster Modelladapter | Offen | — |
 | 5 | Lokaler Chat, Modelle und Bedienung | Offen | — |
 | 6 | Telegram, Signal und optionale Web-UI | Offen | — |
@@ -96,7 +96,9 @@ Die [Testing-Action](.github/workflows/testing.yml) aktiviert beim ersten `pypro
 
 **Abnahme** — Echte Datenbank zweimal öffnen, Migration unterbrechen, Einrichtung wiederholen, zweite Gateway-Generation abweisen. Doppelte Nachricht erzeugt genau einen Turn. Nach Neustart bleibt eine globale Pause aktiv.
 
-## 3 · Freigaben und Worker-Isolation
+## 3 · Freigaben und Worker-Isolation — **ABGESCHLOSSEN**
+
+> Status: Erledigt. Nachweis siehe [Umsetzungsstand](#umsetzungsstand). Die folgenden Schritte dokumentieren den ursprünglich geplanten Umfang.
 
 1. In `policy/` Identität, Pairing, Rolle, Autonomie, Tool-Overrides und Scope zu einer Entscheidung verbinden. Ausgeschlossene Tools vor dem Prompt filtern und beim Dispatch erneut prüfen. Freigaben an Aktion, Argumente, Route, Frist und Revision binden. OTP bei konfigurierten Aktionen vor Ausführung prüfen.
 2. In `tools/dispatcher.py` Vorbereitung, Freigabe, isolierte Ausführung, optionales Erfolgsreceipt, Redaktion und begrenzte History verbinden. Konfligierende Schreibzugriffe serialisieren. Ergebnisse in Aufrufreihenfolge liefern.
