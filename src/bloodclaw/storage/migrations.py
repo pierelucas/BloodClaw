@@ -160,12 +160,18 @@ class MigrationError(RuntimeError):
 
 
 def _current_version(conn: sqlite3.Connection, script_count: int) -> int:
-    conn.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
-    rows = conn.execute("SELECT version FROM schema_version").fetchall()
-    if not rows:
-        conn.execute("INSERT INTO schema_version (version) VALUES (0)")
+    try:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)"
+        )
         rows = conn.execute("SELECT version FROM schema_version").fetchall()
-    conn.commit()
+        if not rows:
+            conn.execute("INSERT INTO schema_version (version) VALUES (0)")
+            rows = conn.execute("SELECT version FROM schema_version").fetchall()
+        conn.commit()
+    except sqlite3.Error as exc:
+        conn.rollback()
+        raise MigrationError("schema_version_conflict") from exc
     if len(rows) != 1 or type(rows[0][0]) is not int:
         raise MigrationError("schema_version_conflict")
     current = rows[0][0]
@@ -176,6 +182,8 @@ def _current_version(conn: sqlite3.Connection, script_count: int) -> int:
 
 def apply_migrations(conn: sqlite3.Connection, scripts: Sequence[str]) -> None:
     """Apply pending scripts atomically, including their version bookkeeping."""
+    if conn.in_transaction:
+        raise MigrationError("migration_transaction_active")
     current = _current_version(conn, len(scripts))
     for version in range(current + 1, len(scripts) + 1):
         script = scripts[version - 1]

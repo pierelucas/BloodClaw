@@ -48,6 +48,12 @@ class IncomingMessage:
     content: str
 
 
+def _require_message_session(session_id: object, seq: object) -> None:
+    """Reject orphaned legacy rows; new rows receive seq in AP-2.3."""
+    if session_id is None and seq is not None:
+        raise StorageError("invalid_session")
+
+
 class Storage:
     """Serial SQLite storage. One connection, short transactions."""
 
@@ -181,10 +187,7 @@ class Storage:
         ).fetchone()
         if row is None:
             return None
-        # The v5 backfill assigns seq to every legacy row. A backfilled row
-        # without a session_id is orphaned and must not be returned as valid.
-        if row[7] is None and row[8] is not None:
-            raise StorageError("invalid_session")
+        _require_message_session(row[7], row[8])
         return IncomingMessage(
             message_id=row[0],
             session=SessionKey(
@@ -199,22 +202,28 @@ class Storage:
         conn = self._require_conn()
         rows = conn.execute(
             "SELECT m.message_id, m.account, m.channel, m.conversation, m.topic, "
-            "m.sender, m.content FROM messages_fts f "
+            "m.sender, m.content, m.session_id, m.seq FROM messages_fts f "
             "JOIN messages m ON m.rowid = f.rowid "
             "WHERE messages_fts MATCH ? LIMIT ?",
             (query, limit),
         ).fetchall()
-        return [
-            IncomingMessage(
-                message_id=r[0],
-                session=SessionKey(
-                    account=r[1], channel=r[2], conversation=r[3], topic=r[4]
-                ),
-                sender=r[5],
-                content=r[6],
+        messages: list[IncomingMessage] = []
+        for row in rows:
+            _require_message_session(row[7], row[8])
+            messages.append(
+                IncomingMessage(
+                    message_id=row[0],
+                    session=SessionKey(
+                        account=row[1],
+                        channel=row[2],
+                        conversation=row[3],
+                        topic=row[4],
+                    ),
+                    sender=row[5],
+                    content=row[6],
+                )
             )
-            for r in rows
-        ]
+        return messages
 
     # --- Diagnostics ---
 

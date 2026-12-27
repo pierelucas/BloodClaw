@@ -413,10 +413,12 @@ ON CONFLICT(key) DO NOTHING;
 
 | Feld | Eintrag |
 |---|---|
-| Revision | [ ] |
-| Befehl | [ ] `uv run --locked pytest -q tests/component/test_storage.py` |
-| Beobachtetes Ergebnis | [ ] |
-| User-Boundary-Nachweis | [ ] `bloodclaw gateway status` gegen eine migrierte Kopie zeigt `schema_version: 5` (Prozessprotokoll im PR) |
+| Revision | [ ] `2b80a47` plus Review-Nachkorrektur; finale Revision und CI folgen |
+| Befehl | [x] `uv run --locked pytest -q tests/component/test_storage.py`; [x] vollständiger Offline-Lauf mit Ruff, Format, Mypy, Security, Replay und Wheel-Smoke |
+| Beobachtetes Ergebnis | [x] Storage **24 passed**. Vollständig lokal **217 collected, 216 passed, 1 skipped**; Ruff **59 files**, Mypy **28 Quelldateien**, Security und beide Replays **3/3** grün. CI für die finale Review-Revision steht noch aus |
+| User-Boundary-Nachweis | [x] Auf dem aktuellen Review-Arbeitsstand echter Prozess `.venv/bin/bloodclaw gateway --config <temp-config> status` aus fremdem CWD gegen eine synthetische v4-Kopie: Exit 0, JSON `readiness=ready`, `schema_version=5`, `messages=2`, `sessions=1`; Legacy-IDs, `seq=[1,2]`, `next_message_seq=3`, `integrity=ok`, Lock entfernt, Endmarker `migration_status_smoke_ok`. Finale Revisions-/CI-Zuordnung folgt |
+
+**Paketgrenze:** Die Vergabe neuer `session_id`-/`seq`-Werte bleibt ausdrücklich AP-2.3 vorbehalten. `get_message` und `search_messages` lehnen backfillte Bestandszeilen mit gesetztem `seq`, aber ohne `session_id` als `invalid_session` ab; neue Zeilen vor AP-2.3 behalten `seq=NULL` und ihr bisheriges Verhalten. Principals, Scopes und Queue-Zugriffe wurden nicht vorzeitig verdrahtet.
 
 ### AP-2.2 · Principals und Owner/Scope vor jedem Zugriff
 

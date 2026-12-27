@@ -264,13 +264,15 @@ class StorageTests(unittest.TestCase):
         self._create_v4()
         conn = sqlite3.connect(str(self.db_path))
         calls = 0
+        fired = False
 
         def interrupt() -> None:
-            nonlocal calls
-            if not conn.in_transaction:
+            nonlocal calls, fired
+            if fired or not conn.in_transaction:
                 return
             calls += 1
             if calls >= 20:
+                fired = True
                 raise _MigrationInterruptError
 
         try:
@@ -278,6 +280,7 @@ class StorageTests(unittest.TestCase):
             with self.assertRaises(MigrationError) as ctx:
                 apply_migrations(conn, MIGRATIONS)
             self.assertEqual(str(ctx.exception), "migration_failed:5")
+            self.assertTrue(fired)
             self.assertGreaterEqual(calls, 20)
             self.assertEqual(
                 conn.execute("SELECT version FROM schema_version").fetchone()[0],
@@ -321,6 +324,16 @@ class StorageTests(unittest.TestCase):
             with self.assertRaises(StorageError) as ctx:
                 storage.get_message("orphan")
             self.assertEqual(str(ctx.exception), "invalid_session")
+            with self.assertRaises(StorageError) as search_ctx:
+                storage.search_messages("orphan")
+            self.assertEqual(str(search_ctx.exception), "invalid_session")
+            self.assertEqual(
+                {
+                    message.message_id
+                    for message in storage.search_messages("programming")
+                },
+                {"m1", "m3"},
+            )
             self.assertEqual(
                 conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0],
                 4,
@@ -358,6 +371,47 @@ class StorageTests(unittest.TestCase):
                     "SELECT name FROM sqlite_master "
                     "WHERE type = 'table' AND name = 'principals'"
                 ).fetchone()
+            )
+        finally:
+            conn.close()
+
+    def test_invalid_version_schema_has_stable_storage_error(self) -> None:
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            conn.execute("CREATE TABLE schema_version (wrong TEXT)")
+            conn.execute("INSERT INTO schema_version VALUES ('4')")
+            conn.commit()
+        finally:
+            conn.close()
+
+        storage = Storage(self.db_path)
+        with self.assertRaises(StorageError) as ctx:
+            storage.open()
+        self.assertEqual(str(ctx.exception), "schema_version_conflict")
+        self.assertFalse(storage.is_open)
+
+    def test_apply_migrations_rejects_active_transaction(self) -> None:
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            conn.execute("CREATE TABLE caller_data (value TEXT)")
+            conn.execute("INSERT INTO caller_data VALUES ('uncommitted')")
+            self.assertTrue(conn.in_transaction)
+
+            with self.assertRaises(MigrationError) as ctx:
+                apply_migrations(conn, MIGRATIONS)
+
+            self.assertEqual(str(ctx.exception), "migration_transaction_active")
+            self.assertTrue(conn.in_transaction)
+            self.assertIsNone(
+                conn.execute(
+                    "SELECT name FROM sqlite_master "
+                    "WHERE type = 'table' AND name = 'schema_version'"
+                ).fetchone()
+            )
+            conn.rollback()
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM caller_data").fetchone()[0],
+                0,
             )
         finally:
             conn.close()
