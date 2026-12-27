@@ -634,6 +634,8 @@ Designentscheidungen zur DDL:
 
 ### AP-10.7 — End-to-End-Verdrahtung am Turn-Ende, Systemtests, Doku-Abgleich
 
+**Zusätzliche Abnahme** — Die Auslöser, Quellen und Revisionskonflikte im vollständigen Lernzyklus abnehmen. [Vertrag L](coverage.md#l--geschlossener-lernzyklus).
+
 - **Voraussetzungen/Dateien:** AP-10.1–10.6; `src/bloodclaw/core/turn.py` (MODIFY: Turn-Ende-Hook), `tests/integration/test_learning_e2e.py`, `tests/system/test_learning_e2e.py` (ADD).
 - **Implementierungsschritte:** Der Agent-Core übergibt nach jedem abgeschlossenen autorisierten Turn (nicht Inkognito) `TurnResult` + `RunContext` an `LearningPipeline.on_turn_end(turn, ctx)`; die Orchestrierung (emit + creation_rules + jobs.create in einem `router.run_serial` und einer Gateway-DB-Transaktion) läuft asynchron außerhalb des Antwortpfads und blockiert keine Nutzerantwort. Der Turn selbst lief bereits über den via `Router.for_turn(...)` erzeugten `BoundRouterAdapter` als einziges `model` von `run_turn` (Phase 4): `run_turn` selbst ruft `BoundRouterAdapter.complete` auf, die Kette ist `complete` → aggregierende `execute_with_attribution` → `stream_with_attribution` → `HttpModelAdapter.stream` — kein äußerer Router-Aufruf um `run_turn`/AgentCore und kein zweiter Loop (`test_no_duplicate_model_call_around_turn`, Phase 4); `on_turn_end` macht selbst keinen Modellaufruf. Verdrahtung des Job-Runners in den Gateway-Start (nach Recovery aus Phase 9). Systemtests über alle internen Grenzen.
 - **Produktive Verdrahtung:** Kompletter Pfad „Nutzer-Turn → Tool-Evidenz → redigierte Evidence + Cursor + Job (atomar) → Lernjob mit Lease und Budget → Utility-Aufruf → Adapter-Commit → Skill/Memory-Änderung → Statusansicht“ ohne Mock an internen Grenzen (nur externe Provider gemockt).

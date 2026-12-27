@@ -1055,6 +1055,8 @@ Reihenfolge verbindlich. Änderungen an `storage/worker.py`, `storage/migrations
 
 ### AP-8.2 Memory-Tiers, Store und Engine
 
+**Zusätzliche Abnahme** — Die bestehende Workspace-Einrichtung verwenden. Die Editor- und Lernnachweise aus Abschnitt L gelten zusätzlich für AP-8.6–10. [Vertrag W](coverage.md#w--workspace-und-identität).
+
 - **Voraussetzungen/Dateien:** AP-8.1. Dateien: `src/bloodclaw/memory/tiers.py`, `store.py`, `engine.py`, `__init__.py` (ADD; Zielpfad-Gate gemäß README §1 für jeden Pfad), `tests/component/test_memory_tiers.py`, `test_memory_store.py`, `test_memory_engine.py` (ADD), `tests/support/fake_workspace.py` (ADD).
 - **Implementierungsschritte:** `TierLoader` mit Scope-Regel (Abschnitt 6.1); `MemoryStore` mit Budgetdurchsetzung 2.200/1.375 Zeichen, Preimage vor jeder Änderung, Metadaten-Pflege; `MemoryEngine` mit `freeze_core` (Frozen Snapshot zu Sessionbeginn) und den drei Werkzeug-Methoden `memory_add`/`memory_patch`/`memory_remove` als Dispatcher-Werkzeuge mit Provenance-Erfassung und Staged-Write-Pfad bei `memory.write_approval=true`.
 - **Produktive Verdrahtung:** `AgentCore.run` (AP-8.10 Verdrahtung, Schnittstelle hier eingefroren) ruft `freeze_core` zu Sessionbeginn und reicht die drei Memory-Werkzeuge über `tools/registry.py` an den `ToolDispatcher`; der Frozen Core geht in den Systemprompt; Änderungen erscheinen im Prompt erst bei neuer Session oder Compaction (Test: schreiben, Prompt unverändert, `/new`, Prompt aktualisiert).

@@ -642,6 +642,8 @@ Die Konfiguration wird atomar und owner-only geschrieben; Environment-Overrides 
 
 ## 14. Akzeptanzkriterien
 
+Die [ergänzenden Abnahmeszenarien](first_build/coverage.md) konkretisieren die folgenden Prüfungen. Nach dem Restore eines vor dem Vorschlagsbuch-Reset erzeugten Archivs dürfen weder frühere Ideen noch Entwicklungsrechte wieder erscheinen.
+
 ### Betriebs- und Wiederherstellungsprüfungen
 
 | Nachweis | Aktion und erwartetes Ergebnis |

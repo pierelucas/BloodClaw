@@ -839,6 +839,8 @@ Verbindliche Integrationsreihenfolge: **AP-6.1 → AP-6.2 → AP-6.3 → AP-6.6 
 
 ### AP-6.4 Telegram-Adapter
 
+**Zusätzliche Abnahme** — Die echte Menü- und Callback-Navigation einschließlich Medien, Stopp und Themenbindung abnehmen. [Vertrag C](coverage.md#c--kanäle-oberflächen-und-befehle).
+
 - **Voraussetzungen/Dateien:** AP-6.1–6.3 und AP-6.6 (DocumentRegistry produktiv). Dateien: `src/bloodclaw/channels/telegram.py` (ADD), `tests/component/test_telegram_adapter.py` (ADD), `tests/support/fake_telegram.py` (ADD).
 - **Implementierungsschritte:** `TelegramAdapter` exakt nach Abschnitt 6.5 implementieren: Long Polling mit `update_id`-Cursor über `accept_inbound`; `register_menu` aus der Registry (PE-6-3); Update-Behandlung für `message`, `edited_message` (keine erneute Ausführung), `callback_query` (→ `submit_callback`); Gruppenlogik (Erwähnung/adressierter Befehl/Antwort); Topics über `message_thread_id` → `SessionKey.topic`; Streaming-Preview mit gedrosselten Edits und Stop-Schaltfläche; Medien-Download über die Bot-API `getFile` mit Größenlimit → `DocumentRegistry.extract`; Sprachnachrichten → STT (nur finales Transkript wird Nutzereingabe); TTS-Antworten optional als `sendVoice` über die Outbox; HTML-Rendering mit Klartext-Fallback.
 - **Produktive Verdrahtung:** Echter Eingang = Telegram Bot API (HTTPS gegen `api.telegram.org` produktiv, `FakeTelegramServer` in Tests) → `run` → `host.resolve_identity` → `host.accept_inbound` → `SessionScheduler.submit`/`next_action` (Phase 2, `gateway/queue.py`) → `AgentCore.run` → Antwort → `OutboxService.enqueue` → `drain` → `TelegramAdapter.send`. Befehle: Text `/befehl@BotName` → Parser mit `bot_username` → derselbe `CommandDispatcher` wie in der TUI.

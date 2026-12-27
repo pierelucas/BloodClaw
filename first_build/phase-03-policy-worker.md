@@ -550,6 +550,8 @@ Die Tabelle enthält bewusst keine Rohpfade, Handles, Grant-Texte oder Sekretwer
 
 ### AP-3.2 · Schema-gebundene Pfad-/Command-Prüfung (L2)
 
+**Zusätzliche Abnahme** — Die wirksamen Namen aus Design §13 bis zur Ausführungsgrenze prüfen. [Vertrag S](coverage.md#s--sicherheits--und-integrationsgrenzen).
+
 - **Voraussetzungen/Dateien:** AP-3.1. Dateien: `src/bloodclaw/tools/registry.py` (neu), `src/bloodclaw/tools/dispatcher.py`, `src/bloodclaw/tools/runtime_info.py` (Schema-Eintrag), `tests/component/test_tool_schema.py` (neu), `tests/component/test_dispatcher.py`.
 - **Klassen/Methoden:** `ArgumentKind`, `ToolArgumentSpec`, `ToolSchema`, `ToolSchemaRegistry` (Abschnitt 6); Dispatcher-Schritte 2/4/5.
 - **Doku im selben Paket:** PE-3-1 schema-gebundene Argumentrollen in `ARCHITECTURE.md` §3.8 und `DESIGN.md` §6.3.

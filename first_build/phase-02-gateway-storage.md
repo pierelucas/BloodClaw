@@ -564,6 +564,8 @@ ON CONFLICT(key) DO NOTHING;
 
 ### AP-2.8 · CLI-Verdrahtung, Dokumentationsabgleich und Phasenabschluss
 
+**Zusätzliche Abnahme** — Vor dem Abschluss den Workspace über die gemeinsame Einrichtungsroutine initialisieren und den nach Neustart fortgesetzten Dialog prüfen. [Vertrag W](coverage.md#w--workspace-und-identität).
+
 - **Voraussetzungen/Dateien:** AP-2.1–AP-2.7. Dateien: `src/bloodclaw/cli.py`, `ARCHITECTURE.md`, `DESIGN.md`; `BUILD_PLAN.md` und `first_build/README.md` bleiben unverändert.
 - **Klassen/Methoden:** `_cmd_gateway_status`/`_cmd_gateway_diagnose` geben die erweiterte Read-only-Sicht aus (Boot-Historie, Recovery, Queue-Tiefen); `pause`/`resume` unverändert über vollen Bootstrap.
 - **Doku im selben Paket:** Nur abschließender Link-/Konsistenzcheck; die semantischen Änderungen wurden bereits in AP-2.1–AP-2.7 synchronisiert.

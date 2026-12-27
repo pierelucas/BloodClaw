@@ -547,6 +547,8 @@ CREATE INDEX IF NOT EXISTS idx_provider_attempts_scope
 
 ### AP-4.2 · SecretManager an die Gateway-Factory binden (L1)
 
+**Zusätzliche Abnahme** — Native Bindungen mit OS-Schlüsselbund und geschütztem Headless-Dateispeicher sowie optionalem Bitwarden getrennt prüfen. Kosten- und Logregeln gelten zusätzlich in AP-4.3/7. [Vertrag S](coverage.md#s--sicherheits--und-integrationsgrenzen).
+
 - **Voraussetzungen/Dateien:** AP-4.1. Dateien: `src/bloodclaw/gateway/secrets.py` (neu, per `git mv` aus `integrations/secret_manager.py`), `integrations/secret_manager.py` (DELETE durch Move), `.github/workflows/secret-manager.yml`, `src/bloodclaw/gateway/bootstrap.py`, `src/bloodclaw/storage/revocations.py` (unveränderte Nutzung aus Phase 3), `tests/component/test_secret_manager.py`, `tests/component/test_secret_factory.py` (neu).
 - **Klassen/Methoden:** `SecretBindingRecord`, `build_authorize_resolver`, `GatewayBootstrap.secret_manager()` (Abschnitt 6); Bestands-`SecretManager`/`BitwardenCLI`/`Binding` unverändert in die Paketdatei übernommen.
 - **Doku im selben Paket:** PE-4-1 Secret-Pfad, Factory, SecretBindingService und Widerruf in `ARCHITECTURE.md` §3.10.1 und `DESIGN.md` §6.6.

@@ -671,6 +671,8 @@ CREATE TABLE github_connection_state (
 
 ### AP-13.10 — Manager-Oberflächen TUI und Web-UI (Viewport und CSRF konkret)
 
+**Zusätzliche Abnahme** — TUI, Web-UI und beide GitHub-Zugänge mit denselben Berechtigungsfällen abnehmen. [Vertrag S](coverage.md#s--sicherheits--und-integrationsgrenzen).
+
 - **Voraussetzungen und Dateien:** AP-13.6, AP-13.8, Phase 5 (TUI), Phase 6 (Web-UI). Dateien: `src/bloodclaw/tui/settings.py`, `src/bloodclaw/tui/app.py`, `src/bloodclaw/web/server.py`, `src/bloodclaw/web/auth.py`, `src/bloodclaw/i18n/locales/de.ftl`, `tests/system/test_mcp_manager_tui.py`, `tests/system/test_mcp_manager_web.py`, `tests/manual/mcp_manager_viewport_protokoll.md`.
 - **Implementierungsschritte (Reihenfolge):**
   1. TUI: `McpManagerScreen` und `GitHubScreen` in `tui/settings.py` gemäß den fünf Bedienschritten aus `DESIGN.md` §10.5.1 implementieren (Übersicht mit Filter → Hinzufügen/Bearbeiten → Prüfen → Freigeben mit Diff-Vorschau → Betreiben); alle Dialoge tastaturbedienbar; Status und Fehler auch ohne Farben verständlich; in schmalen Terminals Details auf eigener Seite.

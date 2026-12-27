@@ -869,6 +869,8 @@ CREATE TABLE IF NOT EXISTS sop_checkpoints (
 
 ### AP-9.9 — `jobs/recovery.py`, Bootstrap-Verdrahtung, Config, Befehle, End-to-End
 
+**Zusätzliche Abnahme** — Unterbrechung und Wiederanlauf in der phasenübergreifenden Lernabnahme nachweisen. [Vertrag L](coverage.md#l--geschlossener-lernzyklus).
+
 - **Voraussetzungen/Dateien:** AP-9.1–9.8; `src/bloodclaw/jobs/recovery.py` (ADD), `src/bloodclaw/gateway/bootstrap.py` (MODIFY), `src/bloodclaw/config/loader.py`/`schema.py`/`validation.py` (MODIFY gemäß PE-9-7; ADD-Owner war Phase 5), `src/bloodclaw/commands/registry.py` (MODIFY), `src/bloodclaw/i18n/locales/de.ftl` (MODIFY), `tests/component/test_recovery.py`, `tests/component/test_commands_jobs.py`, `tests/integration/test_background_stores.py`, `tests/system/test_background_jobs_e2e.py` (ADD).
 - **Implementierungsschritte:**
   1. `RecoveryService` gemäß 6.11 implementieren; Startreihenfolge in `GatewayBootstrap.start()` fixieren: Config → Datenwurzel → Lockfile → Router+Migrationen → Boot-Identität → `run_startup_recovery()` → Cron-Scheduler starten → SOP-Store-Bereitschaft prüfen → `READY`. Bereitschaft erst nach Recovery melden (ARCHITECTURE.md §14.1).
