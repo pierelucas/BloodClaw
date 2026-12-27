@@ -196,10 +196,10 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
 
 | Feld | Eintrag |
 |---|---|
-| Revision | [ ] |
-| Befehl | [ ] `uv run --locked pytest -q tests/component/test_turn.py` |
-| Beobachtetes Ergebnis | [ ] |
-| User-Boundary-Nachweis | [ ] CLI-Prozess `bloodclaw eval run` mit Slow-Fixture aus `tests/manual` endet mit Exit 1 statt Traceback |
+| Revision | [x] `ae33fb9`; Rot-Nachweis gegen `6065825` |
+| Befehl | [x] `uv run --locked pytest -q tests/component/test_turn.py` |
+| Beobachtetes Ergebnis | [x] `11 passed` im Paketlauf; alter Stand: `3 failed` in den neuen Deadline-Regressionen; finaler PR-Lauf grün |
+| User-Boundary-Nachweis | [x] `python3 tests/manual/deadline_smoke.py`: finaler Deadline-Lauf Exit 1 mit `deadline_exceeded`, kein Traceback; Tool-Lauf Exit 1 ohne Marker; Positivkontrolle Exit 0 mit Marker |
 
 ### AP-1.2 · Deadline-Check vor jedem Tool-Dispatch (L2)
 
@@ -218,10 +218,10 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
 
 | Feld | Eintrag |
 |---|---|
-| Revision | [ ] |
-| Befehl | [ ] `uv run --locked pytest -q tests/component/test_turn.py -k deadline` |
-| Beobachtetes Ergebnis | [ ] |
-| User-Boundary-Nachweis | [ ] Replay-Lauf `bloodclaw eval run` Exit 0; Timeout-Fixture aus `tests/manual` erzeugt kontrollierten Exit 1 ohne Tool-Spur |
+| Revision | [x] `ae33fb9` |
+| Befehl | [x] `uv run --locked pytest -q tests/component/test_turn.py` (umfasst alle Deadline-Fälle) |
+| Beobachtetes Ergebnis | [x] `11 passed` im Paketlauf; Handler-Zähler 0 nach Deadline und genau 1 zwischen zwei Calls; finaler PR-Lauf grün |
+| User-Boundary-Nachweis | [x] Kanonischer Replay `3/3` Exit 0; `deadline_smoke.py` Tool-Fall Exit 1 ohne Tool-Marker und ohne Traceback; Positivkontrolle mit Marker |
 
 ### AP-1.3 · `session_id` produktiv machen (L3)
 
@@ -242,10 +242,10 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
 
 | Feld | Eintrag |
 |---|---|
-| Revision | [ ] |
-| Befehl | [ ] `uv run --locked pytest -q tests/unit/test_session_id.py tests/component/test_turn.py tests/component/test_eval_replay.py` |
-| Beobachtetes Ergebnis | [ ] |
-| User-Boundary-Nachweis | [ ] Für die reine Funktion „nicht anwendbar" begründet; Boundary-Nachweis erfolgt in AP-1.4 am CLI-Prozess |
+| Revision | [x] `ae33fb9` |
+| Befehl | [x] `uv run --locked pytest -q tests/unit/test_session_id.py tests/component/test_turn.py tests/component/test_eval_replay.py` |
+| Beobachtetes Ergebnis | [x] `38 passed, 10 subtests`; ungültige IDs vor Modellaufruf, Trim, alle Rückgabepfade und `session_mismatch` abgedeckt |
+| User-Boundary-Nachweis | [x] Reine Funktion: nicht anwendbar; CLI-/Replay-Grenze in AP-1.4 und im finalen PR-Lauf nachgewiesen |
 
 ### AP-1.4 · Default-Suite aus Paketressourcen (L4)
 
@@ -266,10 +266,10 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
 
 | Feld | Eintrag |
 |---|---|
-| Revision | [ ] |
-| Befehl | [ ] `uv run --locked pytest -q tests/component/test_cli_eval.py tests/integration/test_eval_package_suite.py` |
-| Beobachtetes Ergebnis | [ ] |
-| User-Boundary-Nachweis | [ ] Echter CLI-Prozess aus fremdem CWD: Revision, Aktion, Umgebung, Erwartung und beobachtete Ausgabe im PR dokumentieren |
+| Revision | [x] `ae33fb9` |
+| Befehl | [x] `uv run --locked pytest -q tests/component/test_cli_eval.py tests/integration/test_eval_package_suite.py` |
+| Beobachtetes Ergebnis | [x] `15 passed, 3 subtests`; Byte-Sync, fehlende/leere Resource, Env-Ablehnung und Paket-Replay grün |
+| User-Boundary-Nachweis | [x] Echter CLI-Prozess aus temporärem CWD mit absolutem Quell-PYTHONPATH: Exit 0, `3/3 fixtures passed`; installierter Wheel-Lauf in AP-1.5 ebenfalls Exit 0 |
 
 ### AP-1.5 · Wheel-Nachweis in CI und manuelles Smoke-Skript (L5)
 
@@ -289,10 +289,10 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
 
 | Feld | Eintrag |
 |---|---|
-| Revision | [ ] |
-| Befehl | [ ] `python3 tests/manual/wheel_smoke.py` und CI-Lauf des PR |
-| Beobachtetes Ergebnis | [ ] |
-| User-Boundary-Nachweis | [ ] Installierter Prozess aus `$RUNNER_TEMP`/Temp-Verzeichnis: Exit 0, `3/3 fixtures passed`, keine Checkout-Importe |
+| Revision | [x] `ae33fb9` lokal; CI-Revision ausstehend |
+| Befehl | [x] `python3 tests/manual/wheel_smoke.py`; [ ] CI-Lauf des PR |
+| Beobachtetes Ergebnis | [x] Lokal Exit 0: Wheel-Fixtures `3/3`, frische `uv`-venv, Import ohne Checkout, installierter Eval `3/3`, Systemtest `1 OK`; [ ] CI-Ergebnis |
+| User-Boundary-Nachweis | [x] Installierter Prozess aus Temp-Verzeichnis ohne `PYTHONPATH`: Exit 0 und `3/3 fixtures passed`; [ ] `$RUNNER_TEMP`-CI-Nachweis |
 
 ### AP-1.6 · Test-Taxonomieverzeichnisse anlegen und befüllen (L6)
 
@@ -313,10 +313,10 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
 
 | Feld | Eintrag |
 |---|---|
-| Revision | [ ] |
-| Befehl | [ ] `uv run --locked pytest --collect-only -q tests` |
-| Beobachtetes Ergebnis | [ ] |
-| User-Boundary-Nachweis | [ ] „Nicht anwendbar" begründet (reine Strukturänderung); Verhaltensnachweise liegen in AP-1.1–AP-1.5 |
+| Revision | [x] `ae33fb9` |
+| Befehl | [x] `uv run --locked pytest --collect-only -q tests`; [x] `uv run --locked pytest -q -m live tests/live` |
+| Beobachtetes Ergebnis | [x] `201 tests collected`, Exit 0; Unit/Integration/System vorhanden, System ohne Gate `1 skipped`; Live-Verzeichnis leer, aber pytest Exit 5 (`no tests ran`) statt Plan-Erwartung Exit 0 — offen |
+| User-Boundary-Nachweis | [x] Reine Strukturänderung: nicht anwendbar; Verhaltensnachweise liegen in AP-1.1–AP-1.5; Live-Opt-in-Vertrag in `tests/live/README.md` |
 
 ### AP-1.7 · Dokumentationsabgleich und Phasenabschluss
 
@@ -337,10 +337,17 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
 
 | Feld | Eintrag |
 |---|---|
-| Revision | [ ] |
-| Befehl | [ ] `git diff --check && python3 .github/scripts/check.py "$(git branch --show-current)"` |
-| Beobachtetes Ergebnis | [ ] |
-| User-Boundary-Nachweis | [ ] „Nicht anwendbar" begründet (reine Doku-Änderung) |
+| Revision | [x] `ae33fb9` |
+| Befehl | [x] `git diff --check && python3 .github/scripts/check.py "$(git branch --show-current)"` |
+| Beobachtetes Ergebnis | [x] Beide Checks Exit 0; `BUILD_PLAN.md` unverändert; PE-1-1–PE-1-3 in `ARCHITECTURE.md` und `DESIGN.md` synchronisiert |
+| User-Boundary-Nachweis | [x] Reine Doku-Änderung: nicht anwendbar; Verhaltensnachweise liegen in AP-1.1–AP-1.5 |
+
+### Implementierungsnachweise und Abweichungen in `ae33fb9`
+
+- Hatchling enthält die drei JSON-Dateien über die vorhandene `packages = ["src/bloodclaw"]`-Konfiguration bereits. Ein zusätzlicher `force-include`-Eintrag erzeugte nachweislich doppelte Wheel-Pfade und wurde entfernt. Der anschließende Wheel-Bau und die Archivprüfung belegen `3/3` Paket-Fixtures; die fachliche Anforderung ist damit ohne doppelte Registrierung erfüllt.
+- `uv venv --no-python-downloads` ersetzt `python3 -m venv`, weil auf dem Nachweis-Host `ensurepip` fehlt. Derselbe portable Mechanismus steht im CI-Schritt. Die Installation erfolgt offline aus dem gebauten Wheel.
+- Der finale lokale Lauf umfasst `200 passed, 1 skipped`, Mypy für 27 Quelldateien, Ruff/Format, kanonischen Replay `3/3`, Deadline-Smoke und Wheel-/System-Smoke. Der CI-Lauf steht noch aus.
+- Der leere Live-Lauf liefert bei pytest 9.2.0 Exit 5 (`no tests ran`). Die wörtliche Planerwartung Exit 0 ist nicht durch einen Platzhalter-Test oder eine abgeschwächte Assertion „repariert“ worden; dieser Punkt bleibt offen.
 
 ## 9. End-to-End-Abläufe
 
@@ -373,13 +380,13 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
 
 **Pakete:**
 
-- [ ] AP-1.1 Deadline-Behandlung vereinheitlicht, Regressionstests grün, Rot-Nachweis dokumentiert.
-- [ ] AP-1.2 Kein Tool-Dispatch nach Deadline, Handler-Zähler-Tests grün.
-- [ ] AP-1.3 `session_id` validiert und attribuiert, Unit- und Komponententests grün.
-- [ ] AP-1.4 Default-Suite aus Paketressourcen, Sync-Test grün, fremder CWD nachgewiesen.
-- [ ] AP-1.5 CI-Wheel-Schritt grün, `tests/manual/wheel_smoke.py` lokal Exit 0.
-- [ ] AP-1.6 Taxonomieverzeichnisse versioniert, Collection-Nachweise vorliegen.
-- [ ] AP-1.7 Doku-Abgleich PE-1-1–PE-1-3 synchron, Check-Skript grün.
+- [x] AP-1.1 Deadline-Behandlung vereinheitlicht, Regressionstests grün, Rot-Nachweis dokumentiert (`ae33fb9`; Altstand `6065825`: 3 erwartete Failures).
+- [x] AP-1.2 Kein Tool-Dispatch nach Deadline, Handler-Zähler-Tests grün; manueller CLI-Smoke mit Positivkontrolle grün.
+- [x] AP-1.3 `session_id` validiert und attribuiert, Unit- und Komponententests grün (`38 passed, 10 subtests`).
+- [x] AP-1.4 Default-Suite aus Paketressourcen, Sync-Test grün, fremder CWD nachgewiesen (`15 passed, 3 subtests`; CLI `3/3`).
+- [ ] AP-1.5 Lokaler Wheel-/System-Smoke grün (`ae33fb9`); CI-Wheel-Schritt noch ausstehend.
+- [ ] AP-1.6 Taxonomieverzeichnisse versioniert und Collection `201 tests` nachgewiesen; der leere Live-Lauf endet mit pytest Exit 5 statt des im Plan genannten Exit 0 und bleibt zur Klärung offen.
+- [x] AP-1.7 Doku-Abgleich PE-1-1–PE-1-3 synchron, `git diff --check` und Repository-Check grün; finale Phasenfreigabe wartet auf die offenen Punkte oben.
 
 **Migrationen:** keine (Abschnitt 7).
 

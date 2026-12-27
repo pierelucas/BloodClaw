@@ -151,14 +151,14 @@ The following phases have no qualifying production runtime in the baseline. “M
 
 ### Next executable work — Phase 1, in binding order
 
-- [ ] **AP-1.1:** unify deadline handling; add final-deadline and user-abort regressions. Batch the code diff with AP-1.2 as directed by Phase 1 §10.
-- [ ] **AP-1.2:** prevent every post-deadline tool dispatch; add handler-count and between-call regressions.
-- [ ] **AP-1.3:** validate and attribute `session_id` through turn and replay; add unit/component tests.
-- [ ] **AP-1.4:** resolve the default suite from package resources; add byte-synced fixtures and foreign-CWD/negative tests.
-- [ ] **AP-1.5:** add installed-wheel system/manual/CI proof.
-- [ ] **AP-1.6:** add and populate the five-level test taxonomy and live opt-in contract.
-- [ ] **AP-1.7:** synchronize `ARCHITECTURE.md` and `DESIGN.md`; run documentation checks. Do not alter `BUILD_PLAN.md`.
-- [ ] Only after the complete Phase 1 Definition of Done: begin **Phase 2 / AP-2.1** with the central migration register and real v4→v5 migration proofs.
+- [x] **AP-1.1:** deadline handling unified at `ae33fb9`; final-deadline/user-abort regressions and red proof against `6065825` recorded.
+- [x] **AP-1.2:** post-deadline dispatch prevented; handler-count, between-call, and manual CLI boundary proofs pass.
+- [x] **AP-1.3:** `session_id` validated and attributed through turn and replay; `38 passed, 10 subtests`.
+- [x] **AP-1.4:** packaged default suite, byte-sync, env validation, and foreign-CWD proof pass; `15 passed, 3 subtests` plus CLI `3/3`.
+- [ ] **AP-1.5:** local installed-wheel and system smoke pass at `ae33fb9`; the CI wheel run is still pending.
+- [ ] **AP-1.6:** taxonomy and collection proof exist (`201 tests`), but the empty live run returns pytest exit 5 rather than the plan's stated exit 0; clarification remains open.
+- [x] **AP-1.7:** `ARCHITECTURE.md` and `DESIGN.md` synchronized; diff and repository checks pass. `BUILD_PLAN.md` is unchanged.
+- [ ] Only after the complete Phase 1 Definition of Done: begin **Phase 2 / AP-2.1** with the central migration register and real v4→v5 migration proofs. The open CI and live-run items currently block that transition.
 - [ ] Continue strictly through Phases 2→16 and tooling T1→T5; update each phase checklist with revision, command, observed result, changed files, limitations, and user-boundary evidence.
 
 ### External evidence gates (not silently waived)
@@ -173,8 +173,19 @@ The following phases have no qualifying production runtime in the baseline. “M
 
 **Changed file:** `first_build/phase-00-audit.md` (this audit). No production code was changed during Phase 0.
 
-**Validation:** the targeted baseline commands and results are recorded in §1. No full offline suite, type check, live test, Kiri test, push, PR, or merge was run or claimed.
+**Validation:** the targeted baseline commands and results are recorded in §1. During Phase 0, no full offline suite, type check, live test, Kiri test, push, PR, or merge was run or claimed; subsequent Phase 1 evidence is recorded separately below.
 
 **Rollback:** delete this new audit document if the audit itself must be reverted. The execution branch/worktree can be removed only after confirming that it contains no uncommitted work or needed commits. The original checkout and its pre-existing edits were not modified by the baseline synchronization.
 
-**Next action:** implement AP-1.1 and AP-1.2 in `src/bloodclaw/core/turn.py` and `tests/component/test_turn.py`, then run only the targeted turn tests and the required CLI/replay boundary check before proceeding to AP-1.3.
+**Next action:** obtain the CI result for `ae33fb9` and resolve the documented empty-live-run exit-status discrepancy before starting Phase 2. Do not silently mark Phase 1 complete while those acceptance items remain open.
+
+## 8. Phase 1 progress update — `ae33fb9`
+
+- Implementation commit: `ae33fb9` (`feat: complete offline agent loop corrections`), following the Phase 0 audit commit `41f3d9f`.
+- Final local validation: locked sync, Ruff, Ruff format, and Mypy all exit 0; Mypy checked 27 source files. Offline pytest collected 201 items and finished with `200 passed, 1 skipped` (the installed-CLI test is skipped without its explicit gate).
+- Canonical replay: `3/3 fixtures passed`, exit 0. Packaged default suite from a foreign CWD: `3/3 fixtures passed`, exit 0.
+- `python3 tests/manual/deadline_smoke.py`: exit 0. Final-deadline CLI case reports `deadline_exceeded` without traceback; tool-deadline case exits 1 with no tool marker; positive control exits 0 with the marker.
+- `python3 tests/manual/wheel_smoke.py`: exit 0. The wheel contains all three fixtures, installs into a fresh `uv` venv without index access, imports without checkout paths, passes `3/3` through the installed CLI, and passes the gated system test (`1 OK`).
+- Red proof: the three new deadline regressions fail on an archived `6065825` baseline (`3 failed, 10 deselected`) and pass on `ae33fb9`.
+- Packaging note: Hatchling already includes the JSON files through `packages = ["src/bloodclaw"]`. An additional `force-include` caused duplicate archive entries and was removed; the rebuilt wheel was inspected and contains all three files. `uv venv --no-python-downloads` replaces `python3 -m venv` because this host lacks `ensurepip`; the CI step uses the same portable mechanism.
+- Open evidence: CI has not yet run for this revision. The intentionally empty `tests/live` run collects zero tests but returns pytest's standard exit 5 (`no tests ran`), while the phase plan literally says exit 0. This is recorded as an open acceptance discrepancy, not hidden or replaced with a placeholder live test.
