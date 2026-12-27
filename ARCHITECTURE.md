@@ -651,6 +651,46 @@ Das Gateway setzt bei jeder Nutzeraktivität (Nachricht, TUI-Eingabe, Sprachbefe
 - **Isolation:** MCP-Server laufen nicht als Code im Gateway-Prozess, sondern als isolierte Kindprozesse/Worker mit minimalen Capabilities, Zeit-/Speicherlimits und ohne Gateway-/Provider-Umgebungscredentials. Autoritätsnahe Server werden an Delegationsgrenzen nicht vererbt; kanalbezogene Ausschlüsse folgen der Arbeit des Kanals.
 - MCP-Deaktivierung (`mcp.enabled = false`) verhindert das Laden von Tools, ohne Definitionen zu entfernen.
 
+#### 12.1.1 MCP-Manager
+
+| Zustand | Verantwortliche Komponente |
+|---|---|
+| Serverprofile, Bundles und Zuordnungen | Typisierte Gateway-Konfiguration. Der Manager ist der einzige Schreibpfad beider Oberflächen. |
+| Geprüfter Tool-Vertrag | Freigabe je Serverrevision, Toolname und Schema-Hash in der Bindung. Der vom Server gelieferte Katalog ist nur eine abgeleitete Sicht. |
+| Prozesse, Verbindungen, laufende Aufrufe | MCP-Host mit eigenem Lebenszyklus je Eigentümer und Profilrevision. Nach Neustart Verfügbarkeit neu ermitteln. |
+| Authentifizierung | Secret-Manager mit Verbraucher, Zweck und Zielbindung. Keine Secrets im exportierten Profil. |
+
+**Profilschema.** `mcp.servers` enthält eindeutige stabile Kennungen, Anzeigename, Aktivierung, Transport, Limits für Start, Aufruf, Antwortgröße und Parallelität sowie eine Policy-Referenz. Genau eine Transportvariante ist erlaubt. Kennungen mit dem Namensraumtrenner `__`, doppelte Namen, unbekannte Optionen und widersprüchliche Profile ablehnen.
+
+- **stdio:** Absoluter geprüfter Programmpfad, Argumentliste, `working_dir`, explizite nicht geheime Umgebungsvariablen und isoliertes Worker-Profil. Kein Shell-String, kein automatischer Paketdownload. Nativ und in Kiri gelten dieselben Isolationsanforderungen. Ohne passenden isolierten Worker kein Start.
+- **Streamable HTTP:** Fester HTTPS-Endpunkt mit Domain- und IP-Prüfung vor jeder Verbindung, TLS-Prüfung, keine automatischen Weiterleitungen. JSON und anfragegebundene SSE-Antworten begrenzen. Optional zielgebundene Bearer-Referenz oder MCP-OAuth mit PKCE und Prüfung von Aussteller, Ressource und Zielgruppe. Kein Token-Passthrough. Browser und TUI erhalten keine Zugriffstokens.
+- **Protokoll:** Zielversion [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports). Versions- und Capability-Metadaten pro Anfrage prüfen. Nur unterstützte Versionen akzeptieren. Abbruch über die transportabhängige Mechanik. [Autorisierung](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) ersetzt keine lokale Tool-Freigabe.
+
+**Administrationsablauf.** Beide Oberflächen nutzen dieselben Gateway-Operationen für Liste, Detail, Validierung, Test, Diff, Speichern, Zuweisung, Status, Aktualisierung, Stoppen und Entfernen. Lesen und Verwalten getrennt autorisieren. Änderungen mit erwarteter Revision und erneuter Live-Policy-Prüfung atomar übernehmen. Web-Schreibzugriffe zusätzlich gegen fremde Origins und CSRF absichern. Bei Revisionskonflikt aktuellen Diff zurückgeben. Keine stillen Überschreibungen.
+
+Der explizite Betreibertest ist eine zeitlich begrenzte Diagnose mit eigener Freigabe für Prozessstart bzw. Netzwerk. Auch der Test erfordert aktiviertes MCP, Sandbox und Netzpolicy. Er darf ein inaktives Profil ohne Agentenzuweisung prüfen, aber keine fachlichen Tools aufrufen oder dauerhafte Verbindung hinterlassen. Paginierte Kataloge für Tools, Ressourcen und Prompts begrenzen. Beschreibungen als untrusted Text darstellen. Keine Ressourcen automatisch lesen oder Prompts in den Systemkontext übernehmen.
+
+**Aktivierung und Widerruf.** Die effektive Auswahl ist die Schnittmenge aus aktiven Profilen, expliziten Bundles, geprüften Tool-Verträgen und aktueller Policy. Neue oder geänderte Tools bleiben gesperrt, entfernte werden sofort ausgeblendet. Änderungen an Endpoint, Programm, Argumenten, Credential-Bindung oder Sicherheitsprofil invalidieren bisherige Freigaben. Vor Dispatch und bei Ergebnisannahme Revision überprüfen. Deaktivieren, Entfernen oder Widerruf beendet betroffene Verbindungen, stoppt weitere Aufrufe und verwirft späte Antworten. Bei ungeklärtem Ausführungsergebnis keine Wiederholung. Reconnect mit begrenztem Backoff nur bei transienten Transportfehlern. Fehler eines Servers blockieren keine unabhängigen Profile.
+
+#### 12.1.2 GitHub-Integration
+
+Der native Python-Adapter nutzt die [GitHub REST API](https://docs.github.com/en/rest) unabhängig von MCP. Optional kann der [offizielle GitHub MCP Server](https://github.com/github/github-mcp-server) über ein geprüftes Profil eingebunden werden. Der gewählte Weg ist pro Aktion eindeutig. Kein automatischer Wechsel bei Fehlern. Der native Adapter benötigt weder lokalen Git-Checkout noch `gh` noch Zugriff auf Benutzer-Credentials.
+
+**Zugriff.** `github.connections` enthält eine stabile Kennung, Authentifizierungsart, SecretRef, erlaubte Repository-IDs mit Anzeigenamen, zugelassene Aktionen und Agentenzuweisungen. Standardmäßig keine Verbindung. Bevorzugt [GitHub App mit Installationstoken](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app), alternativ ein fein abgestuftes persönliches Token. Private Schlüssel und Tokens nur beim zuständigen Adapter auflösen. Installationstokens mit begrenzter Laufzeit und kleinstmöglichem Scope verwenden. Keine Speicherung in Git-URLs oder Worker-Umgebungen. Bei Widerruf sofort sperren.
+
+**Gemeinsame Grenze.** Vor jedem nativen oder MCP-Aufruf die Zielidentität und Aktion auf denselben typisierten Vertrag abbilden. Nicht eindeutig abbildbare GitHub-MCP-Tools sperren. Berechtigungen ergeben sich aus Konto, Repository-Allowlist, Agent, Kanal, Tool-Policy und Providerrechten. Auch bei Listen, Suche, Forks und PRs mit fremdem Head Ziel und Quelle prüfen. Keine beliebigen REST-Pfade oder freien GraphQL-Abfragen. Nur der explizit eingerichtete Adapter darf GitHub-Credentials nutzen. Autoritätsnahe Verbindungen niemals implizit delegieren.
+
+| Bereich | Geplante Aktionen |
+|---|---|
+| Repository | Freigegebene Projekte, Branches, Dateien, Commits, Vergleiche und Releases lesen |
+| Issues | Suchen, ansehen, anlegen, kommentieren, schließen und wieder öffnen |
+| Pull Requests | Auflisten, Diff und Reviews lesen, Arbeitsbranch anlegen, geprüfte Dateiänderung committen, PR erstellen, kommentieren und Review abgeben |
+| Actions | Workflows, Läufe und Checks lesen, gekürzte redigierte Logs abrufen, ausdrücklich genehmigte Läufe erneut starten oder abbrechen |
+
+Nach Aktivierung zunächst nur Lesen der explizit freigegebenen Bereiche. Schreibrechte je Aktion separat aktivieren. Vor jeder Mutation eine interaktive Einzelfreigabe mit Repository, Ziel, Aktion und konkretem Inhalt bzw. Diff verlangen. Bestätigung an Revision und erwarteten Ausgangsstand binden. Bei geändertem Head oder geänderten Berechtigungen abbrechen und neu prüfen. Keine direkten Commits auf Standard- oder geschützte Branches, Force-Pushes, Änderungen an Schutzregeln, Workflow-Dateien, Secrets oder Repository-Löschungen. Merge ausschließlich als gesondert aktivierte Aktion mit ausdrücklichem Merge-Auftrag, erwarteter Head-SHA, erfüllten Reviews und Checks sowie ohne Bypass. Bei unklarem Status ablehnen.
+
+**Fehler und Daten.** Pagination, Ausgabelimits und Rate-Limits beachten. Nach unklarer Schreibantwort zunächst Zustand abgleichen, keine automatische Wiederholung. Ausgehenden Inhalt vor Veröffentlichung auf vertrauliche Daten prüfen. Dateien, Kommentare, PR-Texte und Logs sind untrusted. Keine Anweisungen daraus ausführen. Private Ergebnisse nur im autorisierten Kontext anzeigen. Keine automatischen Webhooks oder Hintergrundkommentare.
+
 ### 12.2 Plugins und Erweiterungen
 
 - Erweiterungspunkte: Tool-, Channel-, Memory- und Provider-Plugins sowie Skill-Bundles. Plugins werden **nicht** automatisch geladen; Installation/Aktivierung benötigt explizite Freigabe (Manifest, Signatur-/Vertrauensprüfung, Allowlist).

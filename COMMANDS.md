@@ -70,6 +70,26 @@ Bei Telegram wird aus einem Bindestrich im registrierten Namen ein Unterstrich. 
 | `/platforms`, `/platform`, `/gateway` | Adapterstatus anzeigen, mit Betriebsrecht einzelne Adapter pausieren oder fortsetzen |
 | `/approvals pending`, `/approve <id> once/session`, `/deny <id>` | Gebundene Entscheidung. Ohne ID nur bei genau einem passenden offenen Vorgang. Always gilt höchstens für die Session und nie bei always_ask. |
 
+## MCP und GitHub
+
+Die Manager öffnen sich in TUI und aktivierter Web-UI. In autorisierten privaten Kanalchats zeigt der nackte Befehl eine gefilterte Übersicht. Profile, Rechte und Bindungen nur in den Verwaltungsoberflächen ändern. Secret-Werte sind keine Argumente.
+
+| Aufruf | Wirkung |
+|---|---|
+| `/mcp`, `/mcp list`, `/mcp status [Server]` | Manager, Serverliste oder Verbindungsstatus |
+| `/mcp tools <Server>`, `/mcp bundles` | Effektive Werkzeuge bzw. Zuweisungen prüfen |
+| `/mcp add`, `/mcp edit <Server>`, `/mcp test <Server>` | Profilassistent, Änderung oder begrenzte Diagnose |
+| `/mcp enable <Server>`, `/mcp disable <Server>`, `/mcp remove <Server>` | Aktivierung oder Entfernung mit Folgenvorschau |
+| `/mcp reload [Server]`, `/reload mcp`, `/reload-mcp` | Geprüfte Definitionen neu laden, Katalogänderungen zur Prüfung vorlegen |
+| `/github`, `/github status`, `/github repos` | Verbindung, effektive Rechte und erlaubte Projekte anzeigen |
+| `/github use <owner/repo>`, `/github default` | Repository für diese Session wählen bzw. Auswahl löschen. Ohne eindeutiges Ziel vor dem Zugriff nachfragen. |
+| `/github branches`, `/github file <Pfad>`, `/github commits`, `/github releases` | Repository erkunden |
+| `/github issues [Suche]`, `/github issue <Nummer>`, `/github issue create` | Issues suchen, öffnen oder Entwurf erstellen |
+| `/github prs`, `/github pr <Nummer>`, `/github pr create`, `/github pr review <Nummer>` | PR-Liste, Detailansicht, Erstellung oder Review-Dialog |
+| `/github checks <PR>`, `/github actions`, `/github logs <Lauf>` | Checks, Workflow-Läufe und redigierte Logs anzeigen |
+
+`/github` ist ein reservierter Kernbefehl. Gleichnamige Skills bleiben über `/skill github` erreichbar. Dialoge dürfen Änderungen nur nach der aktionsgebundenen Freigabe auslösen.
+
 ## Websuche und Webfetch
 
 | Aufruf | Wirkung |
@@ -101,7 +121,7 @@ Bei Telegram wird aus einem Bindestrich im registrierten Namen ein Unterstrich. 
 | Aufruf oder Alias | Wirkung und Grenze |
 |---|---|
 | `/tools`, `/toolsets`, `/allowlist`, `/pair` | Effektive Werkzeuge bzw. Zugriffsliste und Gerätepaarung prüfen. Änderungen nur über autorisierte Verwaltung. |
-| `/config`, `/mcp`, `/plugin`, `/plugins`, `/reload`, `/reload-mcp` | Redigierte Konfiguration und Komponenten prüfen. Änderungen mit validiertem Diff. Kein Secret-Import aus Chattext. |
+| `/config`, `/plugin`, `/plugins`, `/reload` | Redigierte Konfiguration und Komponenten prüfen. Änderungen mit validiertem Diff. Kein Secret-Import aus Chattext. |
 | `/login`, `/connectors`, `/restart`, `/update` | Lokale Betreiberoberfläche für Anmeldung, Konten, kontrollierten Neustart oder Updateprüfung |
 | `/debug`, `/diagnostics`, `/egress`, `/dashboard` | Lokale Diagnose, Netzwerkstatus und Übersicht. Kein automatischer Upload. |
 | `/backup`, `/snapshot`, `/snap`, `/import`, `/rollback` | Lokale Sicherung, geprüfter Import oder Workspace-Wiederherstellung mit Preimage. Keine Verwechslung mit Skill-Rollback. |
@@ -112,7 +132,7 @@ Bei Telegram wird aus einem Bindestrich im registrierten Namen ein Unterstrich. 
 ## Kompatibilitätsgrenzen
 
 - `/bash` ist ausschließlich eine Oberfläche für das reguläre Sandbox-Shelltool. `/exec`, `/elevated`, `/elev` und `/yolo` dürfen den effektiven Status erklären, jede Lockerung wird abgelehnt. Kein Hostzugriff und keine Abschaltung von Freigaben.
-- Beispiele wie `/youtube-content`, `/github` und `/pdf` sind dynamische Skill-Namen. Auch lokale Kurzbefehle wie `/deploy` und `/inbox` existieren nur bei expliziter Registrierung. Plattformbefehle für Slack, LINE und QQBot sind für Telegram und Signal nicht vorgesehen.
+- Beispiele wie `/youtube-content` und `/pdf` sind dynamische Skill-Namen. Auch lokale Kurzbefehle wie `/deploy` und `/inbox` existieren nur bei expliziter Registrierung. Plattformbefehle für Slack, LINE und QQBot sind für Telegram und Signal nicht vorgesehen.
 - Optionale Integrationen reservieren `/acp`, `/codex`, `/codex-runtime`, `/moa`, `/kanban`, `/browser`, `/pet`, `/hatch` und `/generate-pet`. Ohne explizit freigegebenen Adapter keine Ausführung.
 - Produktspezifische Assistenten und Kontoaktionen `/openclaw`, `/hermes`, `/billing`, `/subscription`, `/topup` und `/upgrade` sind nicht Teil des Kerns. `/autoprune` ist wegen der Aufbewahrungsregeln deaktiviert. Alle melden die fehlende Unterstützung ausdrücklich.
 

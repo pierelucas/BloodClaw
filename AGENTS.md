@@ -15,6 +15,8 @@ Für Dreaming ist die letzte dokumentierte OpenClaw-Spezifikation (`v2026.12.15`
 
 ## Muss-Anforderungen
 
+- **MCP-Manager und GitHub:** TUI und aktivierte Web-UI verwalten dieselben Serverprofile, Bundles, Agentenzuweisungen und GitHub-Verbindungen über das Gateway. Integrationen sind opt-in. Erst prüfen, dann gezielt freigeben. Änderungen am Tool-Schema erfordern erneute Prüfung. GitHub-Zugriffe über native API und MCP unterliegen derselben Repository- und Aktionspolicy. Keine direkte Änderung des Standardbranches, keine Umgehung von Schutzregeln. Zugangsdaten ausschließlich über den Secret-Manager.
+
 - **Webzugriff:** `web_search` (Tavily, Parallel, Brave, Context.dev, DeepSeek) und `web_fetch` sind getrennte, standardmäßig gesperrte Tools. Primärprofil und optionales Fallback sind konfigurierbar. Wahl im Chat bleibt sitzungsgebunden, Default entfernt beide Overrides. Webdaten bleiben untrusted. Der eigene Secret-Manager ist Pflicht, die Bitwarden-CLI-Anbindung optional und standardmäßig aus.
 
 - **SSH-Geräte und Secret-Manager:** Das Gateway verwaltet dauerhaft verifizierte Geräteprofile und optional dauerhafte SSH-Verbindungen. Ein verbundenes Gerät erteilt keine Ausführungsrechte. Nur explizit gebundene Ziele und isolierte Remote-Worker sind zulässig. Keine automatische Auftragswiederholung nach Verbindungsverlust. Zugangsdaten ausschließlich über zweckgebundene Secret-Referenzen im Gateway beziehen. Widerruf wirkt auch auf offene Verbindungen und ausstehende Aktionen (ARCHITECTURE.md §§3.9–3.10).

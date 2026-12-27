@@ -35,7 +35,7 @@ Leitprinzipien:
 
 ### Web-UI (optional)
 - Standardmäßig **deaktiviert** und nur per Konfiguration einschaltbar.
-- Bietet Chat, Sessions, Status, Memory-Übersicht, Skills/Workshop, Dreaming-Journal, Sicherheit/Freigaben, Hintergrundarbeit, Kosten und Einstellungen.
+- Bietet Chat, Sessions, Status, Memory-Übersicht, Skills/Workshop, Dreaming-Journal, Sicherheit/Freigaben, Hintergrundarbeit, Kosten, MCP-Manager, GitHub und Einstellungen.
 - Aktivierung erfordert Authentifizierung und sichere Zugriffsbeschränkung; keine ungeschützte öffentliche Erreichbarkeit; Bindung standardmäßig Loopback.
 - Ohne Aktivierung entstehen keine Web-Endpunkte und keine Angriffsfläche durch die Web-UI.
 - Änderungen an Modell, Thinking Mode, Autonomie, Secrets oder laufenden Aufgaben sind nur mit passender Rolle (Principal/Grants) erlaubt.
@@ -419,6 +419,22 @@ Hintergrundarbeit läuft dauerhaft und neustartfest, hat aber je Arbeitsart eine
 - **Skill-Bundles** sind reine Datei-Bundles und laufen durch denselben Manifest-/Installationspfad; Third-Party-Inhalte gelten als untrusted.
 - Alle Erweiterungen sind optional; ohne Konfiguration entsteht keine zusätzliche Angriffsfläche. Erweiterbarkeit darf Kern-Sicherheitsgrenzen nicht umgehen.
 
+#### 10.5.1 MCP-Manager in TUI und Web-UI
+
+Unter **Einstellungen → Integrationen → MCP-Server** bieten beide Oberflächen dieselben Aktionen. In der TUI führt zusätzlich `/mcp` direkt zum Manager. Die Web-UI bleibt standardmäßig deaktiviert. Alle Dialoge sind per Tastatur bedienbar, Status und Fehler auch ohne Farben verständlich.
+
+1. **Übersicht:** Nach Name, Transport, Agent und Status filtern. Zeilen zeigen Aktivierung, Verbindungszustand, freigegebene gegenüber gefundenen Tools, letzte Prüfung und redigierten Fehler. In schmalen Terminals Details auf einer eigenen Seite anzeigen.
+2. **Hinzufügen oder Bearbeiten:** Transport wählen, passende Felder aus ARCHITECTURE.md §12.1.1 einblenden, Limits und vorhandene Secret-Referenz auswählen. Neue Definitionen sind deaktiviert. Ohne Verbindung speichern oder ausdrücklich testen. Keine freie Eingabe von Zugangsdaten.
+3. **Prüfen:** Prozessstart oder externes Ziel vorab anzeigen. Nach Test angebotene Tools mit Parametern, Risikoklasse, Ressourcen und Prompts getrennt auflisten. Neue, geänderte und entfernte Einträge hervorheben. Testen erteilt keine Nutzungserlaubnis.
+4. **Freigeben:** Einzelne geprüfte Tools einem benannten Bundle zuordnen und dieses gezielt Agenten zuweisen. Vorschau zeigt je Agent die effektiv verfügbaren und blockierten Werkzeuge mit Grund. Erst nach Diff-Bestätigung speichern und aktivieren.
+5. **Betreiben:** Katalog aktualisieren, neu verbinden, deaktivieren oder entfernen. Vor Entfernen abhängige Bundles und Agenten anzeigen. Referenzen nur zusammen mit der bestätigten Änderung entfernen. Bei konkurrierender Änderung lokalen Entwurf behalten und Vergleich anbieten.
+
+#### 10.5.2 GitHub
+
+Unter **Einstellungen → Integrationen → GitHub** Verbindung über GitHub App oder fein abgestuftes Token einrichten. Bereits angelegte Secret-Referenz wählen, Verbindung testen, erreichbare Repositories auswählen und Lesebereiche zuweisen. Fehlende Remote-Rechte und lokale Verbote getrennt zeigen. Schreiboperationen bleiben einzeln ausgeschaltet, bis der Betreiber sie aktiviert. Optionalen GitHub-MCP-Zugang separat im MCP-Manager freigeben.
+
+Die Projektansicht bietet Repository-Auswahl, Branches, Dateien, Issues, Pull Requests, Checks und Actions. PR-Details zeigen Basis, Head, Diff, Review- und Prüfstatus. Vor einer Aktion erscheint die Vorschau aus ARCHITECTURE.md §12.1.2. Nach Erfolg den von GitHub bestätigten Link oder Status ausgeben. Bei unklarem Ausgang einen Abgleich anbieten. Ein Repository-Wechsel verändert weder lokalen Worktree noch andere Chats.
+
 ### 10.6 Eval-Harness
 - **`bloodclaw eval run [--suite <dir>] [--mode replay|live] [--format json]`** führt JSON-Trace-Fixtures durch den echten Agent-Loop und echte Tools mit Mock-Provider aus und prüft deklarative Erwartungen.
 - `replay` ist deterministisch, kostenlos und das CI-Gate (`evals/regression`, Exit-Code `0` nur bei 100 % Erfolg, sonst `1`). `live` läuft nur opt-in mit `BLOODCLAW_TEST_*`-Credentials und nie in CI.
@@ -494,7 +510,8 @@ Die Konfiguration ist typisiert, wird beim Laden validiert und ist die einzige Q
 - `goals`: `enabled`, erlaubte Rollen/Principals, Standardbudget, maximale aktive Goals, Admission-Regeln
 - `cost`: `enabled`, `rates` pro Provider-Typ/Upstream-Modell-ID (Eingabe/Ausgabe/gecachte Eingabe), `daily_limit_usd` (UTC), `monthly_limit_usd`, `enforcement.mode` (`block` Standard oder `warn`), `warn_at_percent` (80), `track_per_agent`, `live_pricing`
 - `observability`: `log_persistence` (`none`/`rolling` Standard/`rotating`/`full`), Retention (Einträge/Bytes/Tage), `log_tool_io` (`redacted` Standard, `off`, `full`), `log_tool_io_truncate_bytes` (40 960), Tool-Denylist, `log_llm_request_payload` (Standard `off`), optionales OTLP (Endpoint, Service-Name, Header als Secrets)
-- `mcp`: `enabled`, `servers`, `mcp_bundles` (explizite Zuweisung pro Agent), `working_dir`, Pfadpolicy-Schalter
+- `mcp`: `enabled`, `servers`, `mcp_bundles` gemäß ARCHITECTURE.md §12.1.1. Standardmäßig aus, keine Zuweisungen.
+- `github.connections`: Profile gemäß ARCHITECTURE.md §12.1.2. Standardmäßig leer.
 - `plugins`: `enabled` (Standard aus), Vertrauens-/Signatur- und Allowlist-Regeln, Worker-Limits
 - `eval`: `suite_dir` (`evals/regression`), `mode` (`replay` Standard, `live` nur opt-in)
 
@@ -503,6 +520,9 @@ Die Konfiguration ist typisiert, wird beim Laden validiert und ist die einzige Q
 Die Konfiguration wird atomar und owner-only geschrieben; Environment-Overrides gelten nur beim Laden und werden nie zurückgeschrieben. Sicherheitsfehler blockieren den Start. Schema-sichtbare Felder ohne Laufzeitwirkung sind ausdrücklich als reserviert dokumentiert. Secrets werden nicht in der Konfigurationsdatei im Repository abgelegt, sondern aus Umgebung oder sicherem Speicher als Referenz/Handle geladen.
 
 ## 14. Akzeptanzkriterien
+
+- **MCP-Manager:** In Textual bei 80×24 und 120×40 sowie im aktivierten Browser bei 390 und 1280 Pixel Breite Profil anlegen, testen, gezielt zuweisen, ändern und entfernen. In der zweiten Oberfläche dieselbe Revision nachweisen. Konkurrenzkonflikt, CSRF, fehlende Rolle, deaktivierte Web-UI, fehlende Sandbox, ungültige URL, Schemawechsel, Timeout und Widerruf bei laufendem Aufruf prüfen.
+- **GitHub:** Mit simulierten API- und MCP-Gegenstellen denselben erlaubten Lesezugriff und dieselben Verbote für fremdes Repository, fremden Fork, direkte Änderung von main und fehlende Freigabe prüfen. Geänderte Head-SHA invalidiert die Bestätigung. Nach verlorener Antwort auf PR-Erstellung darf kein zweiter PR entstehen. Kein automatischer Merge bei grünen Checks. Bei deaktiviertem MCP bleibt der native Adapter nutzbar.
 
 - **Suche:** Mit fünf simulierten Provider-Antworten Mapping und Quellen prüfen. Alle Profile über TUI und Telegram anzeigen. Primärwahl, Tausch, Fallback aus, Default nach Konfigurationswechsel und Isolation zweier Topics nachweisen. 429 löst genau einen erlaubten Wechsel aus. Bei 403, Abbruch, leerer Liste, entzogener Freigabe und fehlendem Budget kein weiterer Versand.
 - **Webfetch:** Weiterleitung auf gesperrtes Ziel, DNS-Wechsel, ungültiges TLS, Dekompressionsüberschreitung und Timeout ablehnen. HTML mit eingebetteten Instruktionen erzeugt keine Folgeaktion. Direkter Abruf bleibt bei deaktivierter Suche möglich.
