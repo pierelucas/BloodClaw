@@ -20,6 +20,19 @@ This catalog describes planned commands as of 2026-12-27. It supplements [DESIGN
 
 `/help` shows frequent actions and topics. Browse available topics with `/commands` or find actions by name, alias or description with `/commands search`. Each result shows one primary command and a short example. Expand the details for options and aliases such as `/side` for `/btw` or `/thinking` for `/think`.
 
+## Local gateway CLI
+
+These are authenticated local-owner routes, not channel commands. Show `claim-legacy` and `message` as available only after their respective AP-2.6 and AP-2.8 packages are implemented and accepted.
+
+| Command | Effect |
+|---|---|
+| `bloodclaw gateway --config <path> init [--data-root <path>]` | Explicitly create the initial config and first local owner. Normal startup never mints an owner. Never overwrite an existing config. |
+| `bloodclaw gateway --config <path> status` | Show schema and pause; expose turn/sequence fields only after AP-2.3A, the read-only contract after AP-2.5, boot/recovery after AP-2.6, and queue counters after AP-2.7. |
+| `bloodclaw gateway --config <path> diagnose` | Show the same package-gated redacted fields without creating a database, lock, migration, or WAL write; report `transition_pending` instead of reading untransitioned rows. |
+| `bloodclaw gateway --config <path> pause`, `resume` | Change canonical gateway pause through the authenticated local owner. Resume never revives aborted work. |
+| `bloodclaw gateway --config <path> claim-legacy` | AP-2.6: while holding exclusive ownership, re-verify the current local UID and claim only sessions whose `owner_principal` is NULL. Print only the number newly claimed; repeat returns zero. |
+| `bloodclaw gateway --config <path> message --fixture <absolute-path> --fixture-root <absolute-path>` | AP-2.8: process one deterministic eval fixture through the real submit/scheduler/runner/persistence path using its ScriptedModel and the local runtime-info tool. Require an explicit per-invocation root; resolve symlinks and allow only a regular JSON file up to 1 MiB inside that root. Use the bootstrapped local owner, one `offline`/`cli` session per fixture, and stable SHA-256 message IDs per turn. Turns are sequential; the first error or duplicate stops without catch-up or repeated side effects. No network or provider switch. Reject invalid roots, path escape, pause, and queue overflow fail closed. |
+
 ## Plugin Suggestions
 
 `/ideas` lists open and deferred ideas. Choose **Build**, **Later** or **Reject**. Use `/plugins` for installed packages and the development mode.

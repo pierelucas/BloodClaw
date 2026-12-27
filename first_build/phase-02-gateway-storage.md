@@ -66,19 +66,23 @@
 | `src/bloodclaw/storage/worker.py` | MODIFY | `SCHEMA_VERSION = 5`; importiert ausschließlich das zentrale Register `MIGRATIONS` aus `storage/migrations.py`; Principal-Kontext und Owner-/Scope-Prüfung in allen Zugriffsmethoden; `seq`/`turn_id`-Vergabe transaktional; Queue-Persistenzmethoden; Boot-/Recovery-Methoden; `open_readonly()` für Diagnose. |
 | `src/bloodclaw/storage/migrations.py` | ADD | Migrationsregister ausgelagert (Versionen 1–5 als Daten, inkl. v5-DDL aus Abschnitt 7); `storage/worker.py` importiert daraus. Planungsentscheidung PE-2-1 (Datei gehört zur Zielstruktur). |
 | `src/bloodclaw/gateway/identity.py` | ADD | `PrincipalRegistry`: Anlegen/Lesen/Widerrufen von Principals gegen die Principals-Tabelle; Owner-Scope-Auflösung; gehört zur Zielstruktur. |
-| `src/bloodclaw/gateway/queue.py` | ADD | `SessionScheduler` (faire Sessionplanung, begrenzte FIFO, Control-Lane), `TurnControlRegistry` (Abort-Events und Pause-Hooks) und `GatewayTurnRunner` (einziger produktiver Turn-Persistenz-Owner); gehört zur Zielstruktur. |
+| `src/bloodclaw/gateway/queue.py` | ADD (AP-2.7) | `SessionScheduler` (faire Sessionplanung, begrenzte FIFO, Control-Lane) und `GatewayTurnRunner` (einziger produktiver Turn-Persistenz-Owner); importiert Pause-Control aus `core/turn.py`; gehört zur Zielstruktur. |
+| `src/bloodclaw/core/turn.py` | MODIFY (AP-2.4, AP-2.7) | `PauseHook`/`TurnControlRegistry` in AP-2.4; geordneter `TurnEvent`-Stream und Tests erst in AP-2.7 zusammen mit seinem GatewayTurnRunner-Konsumenten. |
 | `src/bloodclaw/gateway/bootstrap.py` | MODIFY | Boot-ID-Erzeugung und `gateway_boots`-Pflege; Exklusivität über Betriebssystemsperre; einmalige transaktionale Legacy-Pause-Migration; Recovery-Schritt vor Readiness; `diagnose_readonly()` ohne Lock/Migration. |
 | `src/bloodclaw/config/loader.py` | MODIFY | `paused` als deprecated lesen (nur für die einmalige Migration); `save_config` schreibt `paused` nicht mehr; neuer stabiler Fehler `legacy_pause_conflict`. |
-| `src/bloodclaw/cli.py` | MODIFY | `gateway status`/`diagnose` auf rein lesenden Pfad umstellen; Ausgabe um Boot-/Recovery-/Queue-Sicht erweitert; `pause`/`resume` laufen über den exklusiven Besitzer. |
+| `src/bloodclaw/cli.py` | MODIFY | `gateway status`/`diagnose` auf rein lesenden Pfad umstellen; Ausgabe um Boot-/Recovery-/Queue-Sicht erweitert; `pause`/`resume` über den exklusiven Besitzer; `claim-legacy` in AP-2.6 und fixture-root-begrenztes `message --fixture` in AP-2.8. |
 | `tests/component/test_storage.py` | MODIFY | Migration-5-Tests (Upgrade ab v4 mit Daten, Interrupt, Idempotenz), Principal-/Scope-Tests, seq/turn_id-Tests, Queue-Persistenz. |
 | `tests/component/test_gateway_bootstrap.py` | MODIFY | Konkurrenz- und Crash-Tests, Boot-Historie, Recovery, Legacy-Pause-Migration, Read-only-Diagnose-Nachweise. |
 | `tests/component/test_config.py` | MODIFY | `paused`-Deprecation, `save_config` ohne `paused`, `legacy_pause_conflict`. |
 | `tests/component/test_gateway_identity.py` | ADD | Principal-Anlage, Duplikat, Widerruf, Scope-Mismatch und Mapping zum Policy-Principal. |
 | `tests/component/test_gateway_queue.py` | ADD | Scheduler-Fairness, FIFO-Grenze, Überlauf, Control-Lane, ein aktiver Turn je Session, Pause-Abbruch (echte SQLite). |
-| `tests/integration/test_turn_persistence.py` | ADD | Echter Turn über `GatewayTurnRunner`; User/Assistant/Tool-Paare mit gemeinsamer `turn_id` und monotoner `seq`. |
-| `tests/integration/test_gateway_diagnose_readonly.py` | ADD | Integrations-Nachweis: Diagnose verändert weder Lockfile noch DB/WAL/Schema-Version. |
+| `tests/component/test_turn.py` | MODIFY (AP-2.4, AP-2.7) | Pause-Control mit synthetischem registriertem Turn in AP-2.4; TurnEvent-Reihenfolge erst mit dem Runner in AP-2.7. |
+| `tests/component/test_cli_gateway.py` | ADD (AP-2.2), MODIFY (AP-2.6, AP-2.8) | Explizite Initialisierung; später Claim- und Fixture-Message-CLI-Grenzen. |
+| `tests/integration/test_turn_persistence.py` | ADD (AP-2.3A), MODIFY (AP-2.3B/AP-2.8) | Zuerst Storage/Loop-Integration ohne Runner; später echter Turn über `GatewayTurnRunner` mit User/Assistant/Tool-Paaren, gemeinsamer `turn_id` und monotoner `seq`. |
+| `tests/integration/test_gateway_diagnose_readonly.py` | ADD | Integrations-Nachweis: Diagnose verändert weder Lockfile noch DB/WAL/Schema-Version; Transition-Pending und alle Storage-Zähler eingeschlossen. |
+| `tests/integration/test_gateway_message.py` | ADD (AP-2.8) | Echte Fixture-Message-Prozesse, Neustart/read-only-Zähler, Dedup ohne erneute Ausführung, Fixture-Root- und Scope-Negativfälle. |
 
-| `ARCHITECTURE.md`, `DESIGN.md` | MODIFY | Nur die in den jeweiligen APs benannten Präzisierungen; `BUILD_PLAN.md` und `first_build/README.md` bleiben unverändert. |
+| `ARCHITECTURE.md`, `DESIGN.md`, `COMMANDS.md` | MODIFY | Nur die in den jeweiligen APs benannten Präzisierungen; `BUILD_PLAN.md` und `first_build/README.md` bleiben unverändert. |
 
 ## 6. Datenmodelle und Schnittstellen
 
@@ -136,11 +140,12 @@ class QueueItem:
     enqueued_at: int
 
 class Storage:
-    """Genau ein Worker-Thread besitzt die SQLite-Connection. Die Connection
-    wird im Worker erzeugt, ausschliesslich dort benutzt und dort geschlossen.
-    Oeffentliche Methoden sind kurze run_serial-Aufrufe; kein Lock ueber
-    Modell-, Netzwerk- oder Approval-Aufrufe."""
+    """Bis Phase 9 eine serielle SQLite-Connection mit kurzen Immediate-
+    Unit-of-Work-Transaktionen; kein Lock ueber Modell-, Netzwerk- oder
+    Approval-Aufrufe. run_serial/connection sind erst Phase-9-Router-Ziele
+    und werden in AP-2.3A nicht als vorhandene Methoden ausgegeben."""
     def open(self) -> None: ...            # startet Worker; Connection + Migration dort
+    # Nur Phase-9-Zielvertrag; in AP-2.3A nicht implementieren oder aufrufen.
     def run_serial(self, fn: Callable[[], T]) -> T:
         """Reentrant auf dem Worker direkt, sonst Job an denselben Worker.
         Ergebnis oder Exception wird an den Aufrufer zurueckgegeben."""
@@ -161,8 +166,9 @@ class Storage:
         # Rückgabe: (neu_akzeptiert, seq); seq aus gateway_state-Zähler
         # 'next_message_seq' in DERSELBEN Transaktion wie der INSERT.
     def begin_turn(self, session_id: str, principal: PrincipalRef,
-                   boot_id: str, started_at: int) -> str: ...   # turn_id
-    def finish_turn(self, turn_id: str, state: str,
+                   boot_id: str | None, started_at: int, *,
+                   message_id: str) -> str: ...   # turn_id + exactly one bound user row
+    def finish_turn(self, turn_id: str, principal: PrincipalRef, state: str,
                     ended_at: int, error_code: str | None = None) -> None: ...
     # Nur Persistenzprimitive fuer SessionScheduler; kein zweiter Dispatch-Eingang.
     def insert_queue_item(self, item_session_id: str, message_id: str, lane: str,
@@ -174,9 +180,12 @@ class Storage:
                              error_code: str | None = None) -> None: ...
     def record_turn(self, turn_id: str, session_id: str,
                     messages: tuple[IncomingMessage, ...],
-                    principal: PrincipalRef) -> None:
-        """EIN transaktionaler Schreibpfad fuer alle Nachrichten eines Turns;
-        GatewayTurnRunner ist der einzige produktive Aufrufer."""
+                    principal: PrincipalRef, *, state: str | None = None,
+                    ended_at: int | None = None,
+                    error_code: str | None = None,
+                    queue_id: str | None = None) -> None:
+        """EIN transaktionaler Schreibpfad fuer Messages plus optionalen CAS-
+        Abschluss; queue_id wird erst in AP-2.7 in derselben Transaktion genutzt."""
     def register_boot(self, boot_id: str, pid: int, started_at: int) -> None: ...
     def finish_boot(self, boot_id: str, ended_at: int, clean: bool) -> None: ...
     def last_boot(self) -> dict | None: ...
@@ -228,10 +237,7 @@ class PrincipalRegistry:
 ```
 
 ```python
-# gateway/queue.py (ADD)
-
-class QueueFullError(RuntimeError):
-    """Stabiler Code queue_full; sichtbare Ablehnung ohne Verdrängung."""
+# core/turn.py (MODIFY, AP-2.4)
 
 class PauseHook(Protocol):
     def on_pause(self, epoch: int) -> None: ...
@@ -240,6 +246,27 @@ class TurnControlRegistry:
     def register(self, turn_id: str, abort_event: asyncio.Event) -> None: ...
     def unregister(self, turn_id: str) -> None: ...
     def abort_all(self) -> int: ...  # loop.call_soon_threadsafe(event.set) je aktivem Turn
+
+# core/turn.py (MODIFY, AP-2.7: Produzent und TurnResult-Feld)
+
+@dataclass(frozen=True)
+class TurnEvent:
+    role: str                       # user|assistant|tool
+    content: str | None = None
+    call: ToolCall | None = None    # assistant tool-call event
+    result: ToolResult | None = None # tool result immediately after its call
+
+# TurnResult.events: tuple[TurnEvent, ...] = ()
+# Reihenfolge: initiale User-Message, dann Assistant-Text/Calls und Tool-Results
+# in tatsächlicher Model-Reihenfolge. Bestehende TurnResult-Felder, ModelAdapter-
+# Payload und Phase-1-Eval-Erwartungen bleiben unverändert.
+
+# gateway/queue.py (ADD, AP-2.7)
+
+from bloodclaw.core.turn import TurnControlRegistry
+
+class QueueFullError(RuntimeError):
+    """Stabiler Code queue_full; sichtbare Ablehnung ohne Verdrängung."""
 
 class GatewayTurnRunner:
     """Einziger Owner fuer begin_turn -> run_turn -> record_turn -> finish_turn."""
@@ -275,14 +302,14 @@ class GatewayBootstrap:
         # nachweislich tote Vorgänger-Boots) -> Readiness.
     def diagnose_readonly(self) -> dict[str, object]: ...
         # OHNE Lock, OHNE Migration: Storage.open_readonly(); liefert
-        # schema_version, paused (aus gateway_state), Boot-Historie,
-        # Queue-Tiefen, recovery_pending; bei fehlender DB: Status
-        # "uninitialized" statt Fehlerwurf.
+        # schema_version, Transition-Status, paused, Messages/Turns/Seq-Zähler,
+        # Boot-Historie, Queue-Tiefen, recovery_pending; fehlende DB:
+        # "uninitialized", fehlender/pending Marker: "transition_pending".
     @property
     def boot_id(self) -> str | None: ...
 ```
 
-**Fehlercodes (stabil, englisch):** bestehend `already_running`, `not_started`, `not_open`, `already_open`; neu `unknown_principal`, `scope_denied`, `principal_revoked`, `duplicate_principal`, `invalid_principal`, `invalid_owner_scope`, `ambiguous_principal`, `uninitialized`, `invalid_limit`, `queue_full`, `invalid_session`, `recovery_required`, `read_only`, `legacy_pause_conflict`, `stale_lock_recovered` (Diagnose-Ereignis, kein Fehler).
+**Fehlercodes (stabil, englisch):** bestehend `already_running`, `not_started`, `not_open`, `already_open`; neu `unknown_principal`, `scope_denied`, `principal_revoked`, `duplicate_principal`, `invalid_principal`, `invalid_owner_scope`, `ambiguous_principal`, `uninitialized`, `invalid_limit`, `duplicate_message`, `duplicate_session`, `duplicate_turn`, `invalid_message`, `invalid_session`, `invalid_turn`, `invalid_turn_state`, `turn_active`, `turn_state_conflict`, `sequence_conflict`, `transaction_failed`, `transition_conflict`, `invalid_query`, `invalid_fixture`, `gateway_paused`, `boot_lost`, `outcome_unknown`, `queue_full`, `recovery_required`, `read_only`, `legacy_pause_conflict`, `stale_lock_recovered` (Diagnose-Ereignis, kein Fehler). Neue Codes werden erst mit ihrem implementierenden Paket verwendet und in `ARCHITECTURE.md`/`DESIGN.md` synchronisiert. `migration_pending`, `transition_pending` und `corrupt` sind Diagnose-Status, keine Exceptions; `boot_lost` und `outcome_unknown` sind stabile persistierte Recovery-Outcomes.
 
 **Validierungsregeln:** `session_type ∈ {primary, side, fork}`; `provenance ∈ {owner, agent, untrusted, system}`; `role ∈ {user, assistant, tool, system}`; `lane ∈ {normal, control}`; `max_depth_per_session` 1–1024 (Default 32, Konfiguration `gateway.queue.max_depth` — Planungsentscheidung PE-2-2 mit Doku-Abgleich in `DESIGN.md` §13); `owner_scope` wird ausschließlich über `PrincipalRegistry.make_owner_scope(owner, agent)` erzeugt und vor dem INSERT mit `validate_owner_scope` geprüft; Doppelpunkt-Verkettungen sind unzulässig (`invalid_owner_scope`).
 
@@ -471,34 +498,51 @@ ON CONFLICT(key) DO NOTHING;
 - Trusted-interne Ausnahmen sind explizit: `open`/`close`, `schema_version`, `is_paused` und die Identity-Row-Primitiven sind Lifecycle-/Authentifizierungssubstrat, keine allgemeinen Daten-APIs. `stats` sowie alle fachlichen Datenzugriffe verlangen einen Principal; `set_paused` verlangt zusätzlich Rolle `owner` oder `admin`.
 - Bis AP-2.3 bleiben `ensure_session -> None`, `accept_message -> bool`, die Join-Schlüssel aus dem Bestands-Vierling sowie `session_id=NULL`/`seq=NULL` bei neuen Zeilen unverändert. Keine vorzeitige UUID-/Seq-Vergabe, kein `SessionRecord`-Rückgabepfad und keine Queue-/Turn-Methoden.
 
-### AP-2.3 · Session-/Turn-/Message-Metadaten produktiv verdrahten
+### Verbindliche Neuansetzung der Abhängigkeiten (Owner-Entscheid)
 
-- **Voraussetzungen/Dateien:** AP-2.2 und Phase 1 (AP-1.3: `TurnResult.session_id`). Dateien: `src/bloodclaw/storage/worker.py`, `src/bloodclaw/core/turn.py` (nur lesende Nutzung der `session_id`, keine Verhaltensänderung), `src/bloodclaw/gateway/bootstrap.py`, `tests/component/test_storage.py`, `tests/integration/test_turn_persistence.py` (neu).
-- **Klassen/Methoden:** `SessionRecord`, `Storage.ensure_session` (vergibt `session_id` als `sess-<uuid4>` bei Neuanlage, Backfill-Bestand bleibt), `Storage.accept_message` (vergibt `seq` aus `next_message_seq` in derselben Transaktion; setzt `session_id`, `role`, `provenance`, `turn_id`), `Storage.begin_turn/finish_turn`.
-- **Doku im selben Paket:** PE-2-5 `messages.seq` und den eindeutigen `GatewayTurnRunner`/`record_turn`-Pfad in `ARCHITECTURE.md` §7.8/§13.
-- **Implementierungsreihenfolge:**
-  1. Bei Bestandszeilen ohne Eigentümer keine automatische Zuordnung. Der explizite `claim_legacy_sessions`-Flow ist in diesem Paket vor produktiver Freigabe zu spezifizieren und zu testen: aufrufender lokaler Owner, exklusiver Lock, ausschließlich `owner_principal=NULL`-Zeilen sowie Vorher/Nachher-Scope- und Fremdzugriffstests. Bis dahin bleiben diese Bestandszeilen unsichtbar. `ensure_session` auf `SessionRecord`-Rückgabe umstellen; `session_type`/`parent_session_id`/`provenance` validieren (Abschnitt 6).
-  2. `accept_message` innerhalb der Transaktion von `submit` aufrufen. Principal, Bindung und Scope prüfen. Duplikat vor Zählervergabe erkennen und nur bei gleicher Session als solches beantworten. Bei abweichendem Scope ohne Datenrückgabe ablehnen. Neue Nachrichten bekommen die nächste Sequenznummer. Fehler rollen auch den Zähler zurück. Kein internes Commit.
-  3. `begin_turn` legt eine `turns`-Zeile an (`state='open'`, `boot_id`); `finish_turn` setzt terminalen Zustand per Compare-and-Set nur aus `open`.
-  4. `GatewayTurnRunner` bindet bei `begin_turn` die bereits akzeptierte Nutzerzeile an den Turn. Vor dem ersten externen Versuch dauerhaft `dispatch_started=1` am beanspruchten Queue-Item setzen. Nach `run_turn` ergänzt `record_turn` nur neue Assistant- und Toolzeilen. In derselben Transaktion `finish_turn` und `complete` per CAS ausführen. Kein zweiter Nutzer-Insert. Bei fehlgeschlagenem CAS alles zurückrollen. Tests prüfen genau eine Nutzerzeile und keinen halbfertigen Abschluss.
-- **Produktive Verdrahtung (Eingang→Senke):** `SessionScheduler.next_action` → `GatewayTurnRunner.run` → `begin_turn` → `run_turn` → `Storage.record_turn(turn_id, session_id, messages, principal)` → `finish_turn` → `turns`/`messages` in `gateway.sqlite`. Whole Turns bleiben zusammen: Tool-Call und Tool-Result teilen `turn_id` und fortlaufende `seq`; `record_turn` schreibt alle Zeilen in einer Transaktion.
-- **Fehlercodes/Sicherheitsgrenzen:** `invalid_session` (unbekannte `session_id`), `scope_denied`; `seq` niemals außerhalb der Insert-Transaktion vergeben (keine Lücken durch parallele Vergabe); `finish_turn`-CAS verhindert Doppelabschlüsse.
-- **Tests (exakte Pfade):** `tests/component/test_storage.py` NEU `test_seq_monotonic_per_insert`, `test_accept_message_returns_seq_and_dedup`, `test_begin_finish_turn_cas` (zweiter `finish_turn` wirkungslos), `test_tool_pair_shares_turn_id`; `tests/integration/test_turn_persistence.py` NEU: echtes `GatewayTurnRunner.run` (ScriptedModel mit einem Tool-Call) → `begin_turn` → `run_turn` → `Storage.record_turn` → DB enthält User/Assistant/Tool-Zeilen mit gemeinsamer `turn_id` und monotoner `seq`; `TurnResult.session_id` stimmt mit der Session überein.
-- **Negativtests:** `record_turn` mit unbekannter `session_id` → `invalid_session` und null geschriebener Zeilen; manipulierte `TurnResult.session_id` (fremde Session) → `scope_denied`.
-- **Akzeptanzkriterien (messbar):** (a) Integrations-Test grün gegen echte SQLite. (b) `messages.seq` ist über alle Inserts monoton (Test mit 100 Inserts). (c) Kein Schreibpfad ohne `turn_id` für Turn-Nachrichten.
-- **Fortschrittscheckliste:**
+Die statischen AP-2.3-Reviews haben eine zirkuläre Abhängigkeitskette und eine nicht vorhandene CLI-Message-Grenze nachgewiesen. Der Owner hat **Re-sequence dependencies** gewählt. Die aktive Ausführungsreihenfolge ist daher **AP-2.1 → AP-2.2 → AP-2.3A → AP-2.4 → AP-2.5 → AP-2.6 → AP-2.7 → AP-2.3B/AP-2.8**. AP-2.3A liefert nur echte Storage-Fähigkeiten; das produktive AP-2.3-DoD bleibt bis zum gemeinsamen vertikalen Nachweis in AP-2.3B/AP-2.8 ausdrücklich offen. Keine Queue-, Boot- oder CLI-Stubs werden vor ihren Ownern eingebaut.
+
+### AP-2.3A · Storage-Metadaten und atomare Transition
+
+- **Dateien:** `src/bloodclaw/storage/worker.py`, `tests/component/test_storage.py`, `tests/integration/test_turn_persistence.py` (Storage/Loop-Integration mit manuell aus `TurnResult` assemblierten Messages, noch ohne Queue-Runner und ohne Core-Änderung).
+- **Doku im selben Paket:** `ARCHITECTURE.md` §4/§14.1 und `DESIGN.md` §13 dokumentieren Transition-Marker, `session_id`-Cutover, Seq-/Dedup-Semantik einschließlich des verbleibenden Global-PK-Existenzsignals und `scope_denied` bei Cross-Scope, `invalid_query`, `turn_active` sowie die paketweise freigeschalteten Stats-Zähler. `transition_pending` wird mit AP-2.5 synchronisiert; bis zur Abnahme wird keine Verfügbarkeit dieser Felder behauptet.
+- **Transition:** Beim `Storage.open()` läuft vor jeder neuen `session_id`-Join-Nutzung genau eine `BEGIN-IMMEDIATE`-Transition für AP-2.2-Bestände. Sie vergibt fehlende Session-IDs über den injizierten ID-Factory, übernimmt Message-`session_id` über den Bestands-Vierling, vergibt fehlende `seq` in `rowid`-Reihenfolge und setzt `next_message_seq` auf mindestens `max(seq)+1`. Echte Orphans bleiben NULL; Owner und Provenienz werden nicht verändert. Kein Schema-Version-Bump und keine vorweggenommene Migration 6. Der kanonische Marker `gateway_state['session_metadata_transition']` fehlt bei Altbeständen oder steht auf `pending`; erst nach erfolgreicher Transition wird er in derselben Transaktion auf `complete` gesetzt. Unbekannte Werte melden `transition_conflict`. Ein Fehler rollt Transition und Marker gemeinsam zurück und schließt die Verbindung; AP-2.5 meldet fehlende/`pending`-Marker read-only als `transition_pending` und verwendet die neuen Joins nicht.
+- **Sessions:** `ensure_session` gibt `SessionRecord` zurück, vergibt `sess-<uuid4>` nur bei Neuanlage und validiert `session_type`, `parent_session_id` und `provenance`. Bestands-IDs bleiben stabil; NULL-Owner-Zeilen werden nie zurückgegeben oder automatisch beansprucht. Der Orphan-Adoptionsschutz bleibt Vierling-basiert. `authorize_scope` verliert die vorläufige Leer-ID-Sonderregel und prüft ID, Vierling und Owner gegen die Transition-Zeile.
+- **Messages:** `IncomingMessage` erhält `role`, `provenance` und `turn_id`. `accept_message` gibt `(accepted, seq)` zurück und nutzt einen atomaren `UPDATE … RETURNING`-Zähler in derselben Immediate-Transaktion wie den Insert. Gleiche Session: `(False, existing_seq)` ohne Zählerverbrauch. Andere Session im gleichen Scope: `duplicate_message` ohne Seq-/Inhaltsrückgabe und ohne Insert. Bei abweichendem Scope bleibt das in AP-2.2 akzeptierte `scope_denied` unverändert; auch hier gibt es keine Seq-/Inhaltsrückgabe und keinen Insert. Das Existenzsignal eines globalen Primärschlüssels ist damit nicht beseitigt und bleibt ausdrücklich als Restrisiko dokumentiert. Echte/dangling Orphans bleiben `invalid_session`.
+- **Join-Cutover:** Message-Reads, FTS-Orphan-Prüfung und Stats wechseln erst nach erfolgreicher Transition vollständig auf `session_id`. NULL-Owner bleibt unsichtbar/`scope_denied`; revoked Owner bleibt unsichtbar. Fehlerhafte FTS-`MATCH`-Queries werden als `invalid_query` statt als roher SQLite-Text gemeldet. `stats` ergänzt `turns`, `next_message_seq` und `max_message_seq` für die vorhandene Produktions-Statusgrenze.
+- **Turns:** `begin_turn` erhält `principal` und eine verbindliche User-`message_id`, bindet genau diese vorhandene User-Message transaktional und vergibt `turns.seq` pro Session unter Immediate-Lock; ein zweiter offener Turn wird mit `turn_active` abgelehnt. `boot_id` bleibt bis AP-2.6 NULL. `finish_turn` erhält zusätzlich `principal`, autorisiert den Scope und verwendet CAS nur aus `open`; unbekannte IDs, terminale Konflikte und ungültige Zustände haben stabile Fehler. `record_turn` schreibt Assistant-/Tool-Zeilen und optionalen terminalen Abschluss in **einer** Transaktion; AP-2.7 erweitert denselben Completion-Pfad um Queue-CAS, statt unabhängige Commits zu komponieren. Bis AP-2.3B/AP-2.7 gibt es keinen produktiven Turn-Aufruf; der benannte Konsument ist `GatewayTurnRunner` in `gateway/queue.py`, und die Integrationstests in AP-2.3A sind ausdrücklich noch kein Produktionsnachweis.
+- **Claim-Primitive:** `Storage.claim_legacy_sessions` erfordert eine aktive Owner-Rolle, aktualisiert ausschließlich `owner_principal IS NULL`, lässt IDs/Provenienz/Orphans unverändert und ist idempotent. Die lokale UID- und Lock-Prüfung sowie die CLI-Verdrahtung gehören erst zu AP-2.6; bis dahin gibt es keinen produktiven Claim-Aufruf.
+- **Tests:** vorhandene AP-2.2-Fälle migrieren auf die neuen Rückgabetypen; neu sind AP-2.2-NULL-Bestands-Transition, No-Reclassification, stabile IDs/Metadaten, 100 monotone Seqs, Dedup ohne Zählerverbrauch, Cross-Session/Cross-Scope-Dedup, Counter-Rollback und Korruption, zwei echte Connections, dangling Orphans, FTS-Query-Fehler, Claim-NULL-only/Idempotenz/Rollen, Turn-CAS/Scope/User-Binding und atomarer Record-Rollback. Zufall und Zeit werden injiziert.
+- **Fortschritt:** Diese Checkliste belegt nur AP-2.3A. Sie darf nicht als produktives AP-2.3-DoD interpretiert werden.
 
 | Feld | Eintrag |
 |---|---|
 | Revision | [ ] |
 | Befehl | [ ] `uv run --locked pytest -q tests/component/test_storage.py tests/integration/test_turn_persistence.py` |
 | Beobachtetes Ergebnis | [ ] |
-| User-Boundary-Nachweis | [ ] Gateway-Prozess verarbeitet eine CLI-Nachricht, Neustart, `gateway diagnose` zeigt die persistierten Turn-/Message-Zahlen (Prozessprotokoll) |
+| Boundary | [ ] Vorhandener `gateway status`-Prozess vor/nach Neustart zeigt die neuen Storage-Zähler; die wörtlichen CLI-Message- und Claim-Grenzen bleiben AP-2.8 bzw. AP-2.6 vorbehalten |
+
+### AP-2.3B/AP-2.8 · Gemeinsames Produktivpaket (Vertrag, Ausführung nach AP-2.7)
+
+- **Voraussetzungen/Dateien:** Vertragsanteil von AP-2.8 nach AP-2.3A–AP-2.7; keine separate Ausführung und keine eigene Checkliste. Dateien: `src/bloodclaw/storage/worker.py`, `src/bloodclaw/gateway/queue.py` (Scheduler und GatewayTurnRunner), `src/bloodclaw/gateway/bootstrap.py`, `src/bloodclaw/cli.py`, `tests/component/test_storage.py`, `tests/component/test_gateway_queue.py`, `tests/integration/test_turn_persistence.py`.
+- **Klassen/Methoden:** Nur das Delta zu AP-2.3A: `SessionScheduler.submit/next_action/complete`, `GatewayTurnRunner` und die `queue_id`-Erweiterung des einen `record_turn`-Completion-Pfads. Session-/Message-/Turn-Primitive aus AP-2.3A werden unverändert weiterverwendet und hier nicht erneut implementiert.
+- **Doku im selben Paket:** PE-2-5 `messages.seq` und den eindeutigen `GatewayTurnRunner`/`record_turn`-Pfad in `ARCHITECTURE.md` §7.8/§13.
+- **Implementierungsreihenfolge:**
+  1. Auf AP-2.3A und dem bereits in AP-2.6 verdrahteten `claim_legacy_sessions` aufsetzen: keine automatische Zuordnung, keine Änderung der dort geprüften Bestands-IDs/Metadaten und keine Claims außerhalb lokaler Owner + gehaltenem flock + ausschließlich `owner_principal=NULL`. Vor dem expliziten Claim bleiben Bestandszeilen unsichtbar; Vorher/Nachher-Scope- und Fremdzugriffstests aus AP-2.6 bleiben verbindlich.
+  2. `accept_message` innerhalb der Transaktion von `submit` aufrufen. Principal, Bindung und Scope prüfen. Duplikat vor Zählervergabe erkennen und nur bei gleicher Session als solches beantworten. Bei abweichendem Scope ohne Datenrückgabe ablehnen. Neue Nachrichten bekommen die nächste Sequenznummer. Fehler rollen auch den Zähler zurück. Kein internes Commit.
+  3. `begin_turn` legt eine `turns`-Zeile an (`state='open'`, `boot_id`); `finish_turn` setzt terminalen Zustand per Compare-and-Set nur aus `open`.
+  4. `GatewayTurnRunner` verwendet die in `begin_turn` bereits gebundene Nutzerzeile; `next_action` setzt vor dem ersten externen Versuch dauerhaft `dispatch_started=1` am beanspruchten Queue-Item. Nach `run_turn` ergänzt `record_turn` nur neue Assistant- und Toolzeilen und führt mit terminalem `state`/`ended_at` und `queue_id` den Turn- und Queue-CAS in **derselben Immediate-Transaktion** aus. Kein zweiter Nutzer-Insert und keine unabhängigen Completion-Commits. Bei fehlgeschlagenem CAS rollen Messages/Zähler/Turn-/Queue-Abschluss gemeinsam zurück; der offene Turn bleibt für AP-2.6-Recovery sichtbar und wird nie automatisch wiederholt.
+- **Produktive Verdrahtung (Eingang→Senke):** `SessionScheduler.next_action` → `GatewayTurnRunner.run` → `begin_turn` → `run_turn` → `Storage.record_turn(..., state, ended_at, queue_id)` → `turns`/`messages`/`queue_items` in `gateway.sqlite` in einem Commit. Whole Turns bleiben zusammen: Tool-Call und Tool-Result teilen `turn_id` und fortlaufende `seq`; `finish_turn` bleibt nur der separate Primitive für Abbrüche ohne neue Messages.
+- **Fehlercodes/Sicherheitsgrenzen:** `invalid_session` (unbekannte `session_id`), `scope_denied`; `seq` niemals außerhalb der Insert-Transaktion vergeben (keine Lücken durch parallele Vergabe); `finish_turn`-CAS verhindert Doppelabschlüsse.
+- **Tests (exakte Pfade):** Die in AP-2.3A erstellten `test_seq_monotonic_per_insert`, `test_accept_message_returns_seq_and_dedup`, `test_begin_finish_turn_cas` und `test_tool_pair_shares_turn_id` bleiben dort owned und werden nicht doppelt angelegt. `tests/integration/test_turn_persistence.py` wird von der Storage/Loop-Integration um genau einen echten `GatewayTurnRunner.run` (ScriptedModel mit einem Tool-Call) über `begin_turn` → `run_turn` → atomares `record_turn` mit Queue-CAS erweitert; DB enthält genau eine User- sowie Assistant-/Tool-Zeilen mit gemeinsamer `turn_id` und monotoner `seq`, und `TurnResult.session_id` stimmt mit der Session überein. Queue-Fälle bleiben in `tests/component/test_gateway_queue.py` aus AP-2.7.
+- **Negativtests:** `record_turn` mit unbekannter `session_id` → `invalid_session` und null geschriebener Zeilen; manipulierte `TurnResult.session_id` (fremde Session) → `scope_denied`.
+- **Akzeptanzkriterien (messbar):** (a) Integrations-Test grün gegen echte SQLite. (b) `messages.seq` ist über alle Inserts monoton (Test mit 100 Inserts). (c) Kein Schreibpfad ohne `turn_id` für Turn-Nachrichten.
+- **Fortschrittscheckliste:** ausschließlich die gemeinsame AP-2.3B/AP-2.8-Checkliste weiter unten; der Boundary-Nachweis nennt explizit `gateway message --fixture` und die read-only Neustart-Zähler.
 
 ### AP-2.4 · Kanonische Pause und einmalige Legacy-Migration
 
-- **Voraussetzungen/Dateien:** AP-2.1. Dateien: `src/bloodclaw/config/loader.py`, `src/bloodclaw/gateway/bootstrap.py`, `src/bloodclaw/storage/worker.py`, `tests/component/test_config.py`, `tests/component/test_gateway_bootstrap.py`.
-- **Klassen/Methoden:** `load_config` (liest `paused` weiter, markiert es im `GatewayConfig` als `paused_legacy: bool | None` — Planungsentscheidung PE-2-3); `save_config` schreibt kein `paused` mehr; `GatewayBootstrap._migrate_legacy_pause(config)` (transaktional); `GatewayBootstrap.pause()` mit `pause_epoch` und `PauseHook.on_pause(epoch)`; `TurnControlRegistry.abort_all()`.
+- **Voraussetzungen/Dateien:** AP-2.3A. Dateien: `src/bloodclaw/config/loader.py`, `src/bloodclaw/gateway/bootstrap.py`, `src/bloodclaw/core/turn.py` (PauseHook/TurnControlRegistry), `src/bloodclaw/storage/worker.py`, `tests/component/test_config.py`, `tests/component/test_gateway_bootstrap.py`.
+- **Klassen/Methoden:** `load_config` (liest `paused` weiter, markiert es im `GatewayConfig` als `paused_legacy: bool | None` — Planungsentscheidung PE-2-3); `save_config` schreibt kein `paused` mehr; `GatewayBootstrap._migrate_legacy_pause(config)` (transaktional); `GatewayBootstrap.pause()` mit `pause_epoch` und `PauseHook.on_pause(epoch)`; `TurnControlRegistry.abort_all()`. `PauseHook` und `TurnControlRegistry` werden in AP-2.4 in der vorhandenen `src/bloodclaw/core/turn.py` ergänzt; `gateway/queue.py` aus AP-2.7 importiert diese Owner, nicht umgekehrt.
 - **Doku im selben Paket:** PE-2-3 Pause-Legacy plus Abbruch/`pause_epoch`/Approval-Entwertung in `ARCHITECTURE.md` §14.1.4 und `DESIGN.md` §13.
 - **Implementierungsreihenfolge:**
   1. `GatewayConfig.paused` → `paused_legacy: bool | None = None` umbenennen; `load_config` befüllt es nur, wenn der Schlüssel vorhanden ist; unbekannte Schlüssel bleiben blockierend.
@@ -508,7 +552,7 @@ ON CONFLICT(key) DO NOTHING;
   5. `is_paused()`/`pause()`/`resume()` lesen/schreiben ausschließlich `gateway_state`. `pause()` erhöht in derselben Transaktion `gateway_state['pause_epoch']`, sperrt neue Dispatches/Zeitgeber, ruft danach die registrierten `PauseHook`s auf: `TurnControlRegistry.abort_all()` bricht jeden laufenden Aufruf über sein Abort-Event ab; ab Phase 3 expirelt `ApprovalService` alle pending Requests dieser Epoch und entwertet damit ausstehende Bestätigungen. `resume()` setzt nur `paused='0'`; es hebt weder Epoch noch abgebrochene Turns/Freigaben wieder auf.
 - **Produktive Verdrahtung (Eingang→Senke):** Alt-Config mit `paused = true` → `load_config` → `bootstrap.start()` → `_migrate_legacy_pause` → `gateway_state['paused']='1'`, Marker `'1'`, Config ohne Schlüssel → Readiness `PAUSED`; nach Neustart bleibt die Pause allein aus `gateway_state` aktiv. `bloodclaw gateway pause` → Transaktion `paused` + neue `pause_epoch` → Pause-Hooks → aktive Turns abgebrochen und ausstehende Bestätigungen entwertet; `bloodclaw gateway resume` hebt nur die neue Arbeitssperre auf.
 - **Fehlercodes/Sicherheitsgrenzen:** `legacy_pause_conflict`; die Migration erfolgt genau einmal (Marker in derselben Transaktion wie die Übernahme); danach existiert keine zweite Live-Quelle.
-- **Tests (exakte Pfade):** `tests/component/test_config.py` NEU `test_save_config_omits_paused`, `test_load_legacy_paused_flag`; `tests/component/test_gateway_bootstrap.py` NEU `test_legacy_pause_migrated_once` (Config mit `paused=true` → Start → `gateway_state` paused, Marker 1, Config-Datei ohne Schlüssel; zweiter Start mit unveränderter alter Config-Kopie → `legacy_pause_conflict`), `test_pause_survives_restart`, `test_resume_after_migration`, `test_pause_aborts_active_turn_and_calls_hooks`, `test_resume_does_not_revive_aborted_turn`; `tests/component/test_gateway_queue.py` NEU `test_pause_epoch_invalidates_pending_work`. Phase 3 ergänzt denselben Nachweis mit echten pending Approvals.
+- **Tests (exakte Pfade):** `tests/component/test_config.py` NEU `test_save_config_omits_paused`, `test_load_legacy_paused_flag`; `tests/component/test_gateway_bootstrap.py` NEU `test_legacy_pause_migrated_once` (Config mit `paused=true` → Start → `gateway_state` paused, Marker 1, Config-Datei ohne Schlüssel; zweiter Start mit unveränderter alter Config-Kopie → `legacy_pause_conflict`), `test_pause_survives_restart`, `test_resume_after_migration`, `test_pause_calls_registered_hooks`, `test_resume_does_not_revive_aborted_turn` (ebenfalls mit synthetischem Event-Zustand); `tests/component/test_turn.py` NEU `test_control_registry_aborts_only_registered_events` mit synthetischen Events und ohne Queue-/Runner-Voraussetzung. `test_pause_epoch_invalidates_pending_work` und der echte Running-Turn-Abbruch sind erst in AP-2.7 zugeordnet. Phase 3 ergänzt denselben Nachweis mit echten pending Approvals.
 - **Negativtests:** Marker `'1'` plus Config-Schlüssel → Start blockiert; transaktionaler Abbruch zwischen Übernahme und Marker (injizierter Fehler) → beim nächsten Start wird erneut migriert, keine Halbübernahme.
 - **Akzeptanzkriterien (messbar):** (a) Nach Migration enthält die Config-Datei kein `paused` mehr (`grep`). (b) Pause überlebt zwei Neustarts allein über `gateway_state`. (c) Konfliktfall blockiert mit stabilem Code.
 - **Fortschrittscheckliste:**
@@ -522,18 +566,18 @@ ON CONFLICT(key) DO NOTHING;
 
 ### AP-2.5 · Rein lesende Diagnose ohne Lock-/Migrationseiteneffekt
 
-- **Voraussetzungen/Dateien:** AP-2.1 (Schema 5). Dateien: `src/bloodclaw/storage/worker.py`, `src/bloodclaw/gateway/bootstrap.py`, `src/bloodclaw/cli.py`, `tests/integration/test_gateway_diagnose_readonly.py` (neu), `tests/component/test_gateway_bootstrap.py`.
+- **Voraussetzungen/Dateien:** AP-2.3A einschließlich Transition-Marker und Storage-Zähler. Dateien: `src/bloodclaw/storage/worker.py`, `src/bloodclaw/gateway/bootstrap.py`, `src/bloodclaw/cli.py`, `tests/integration/test_gateway_diagnose_readonly.py` (neu), `tests/component/test_gateway_bootstrap.py`.
 - **Klassen/Methoden:** `Storage.open_readonly()` (sqlite3-Verbindung zur konsistenten Diagnosekopie mit URI `file:<pfad>?mode=ro`, `uri=True`; kein `_migrate`, kein WAL-Schreibzugriff; `PRAGMA query_only=ON`); `GatewayBootstrap.diagnose_readonly()`; `cli.py::_cmd_gateway_status`/`_cmd_gateway_diagnose` umstellen.
 - **Doku im selben Paket:** Read-only-Diagnose in `ARCHITECTURE.md` §14.1.5 und `DESIGN.md` §14.
 - **Implementierungsreihenfolge:**
-  1. `open_readonly` implementieren: fehlende DB-Datei → `StorageError("uninitialized")` wird in der Diagnose als Status `"uninitialized"` abgebildet (kein Anlegen der Datei!); geöffnete DB mit `schema_version < 5` → Status `"migration_pending"` mit Ist-Version, **ohne** zu migrieren.
-  2. `diagnose_readonly()` aggregiert: `schema_version`, `paused` (aus `gateway_state`), letzte Boots aus `gateway_boots`, `recovery_pending`, Queue-Tiefen je Session/Lane, Lockfile-Befund (Existenz + PID-Liveness, rein lesend).
+  1. `open_readonly` implementieren: fehlende DB-Datei → Status `uninitialized` ohne Dateianlage; `schema_version < 5` → `migration_pending` ohne Migration. Fehlt der Marker `gateway_state['session_metadata_transition']` oder steht er auf `pending`, lautet der Status `transition_pending`; nur `complete` erlaubt die neuen `session_id`-Joins, unbekannte Marker-Werte ergeben `corrupt`. Die Pfadzuordnung ist absichtlich: schreibender Open meldet `transition_conflict`, read-only Diagnose den Status `corrupt`. Niemals schreibt der Read-only-Pfad den Marker oder irgendwelche Metadaten nach.
+  2. `diagnose_readonly()` aggregiert über dieselbe RO-Connection: `schema_version`, Transition-Status, `paused`, `messages`, `turns`, `next_message_seq`, `max_message_seq`, Session-Zahl, letzte Boots aus `gateway_boots`, `recovery_pending`, Queue-Tiefen je Session/Lane und Lockfile-Befund (Existenz + PID-Liveness, rein lesend). Felder erscheinen erst mit ihrem eigenen Paket und werden nicht als bereits vorhandene Leistung ausgegeben.
   3. `status` und `diagnose` nutzen bei laufendem Dienst eine authentifizierte lokale Abfrage. Offline gilt der [Snapshot-Vertrag](tooling.md#diagnose). Pause und Resume über den lebenden Besitzer ausführen, nie eine zweite Generation starten. Offline nur unter bestätigtem exklusivem Besitz schreiben.
 - **Produktive Verdrahtung (Eingang→Senke):** `bloodclaw gateway diagnose` (Prozess) → `diagnose_readonly()` → Besitzerabfrage oder Diagnosekopie → JSON-Ausgabe; nachgewiesen: kein `gateway.lock` entstanden, `schema_version` unverändert, WAL-Datei unverändert (Bytvergleich/Mtime vor/nach).
 - **Fehlercodes/Sicherheitsgrenzen:** `read_only` bei Schreibversuch über die Read-only-Verbindung; `uninitialized`/`migration_pending` als Diagnose-Status, keine stillen Reparaturen; Diagnose gibt keine geheimen Inhalte aus (nur Zähler/Status).
-- **Tests (exakte Pfade):** `tests/integration/test_gateway_diagnose_readonly.py` NEU `test_diagnose_creates_no_lock` (Lockfile existiert vor/nach nicht), `test_diagnose_does_not_migrate` (v4-Kopie bleibt v4), `test_diagnose_does_not_write_wal` (WAL-Byts/Mtime unverändert), `test_diagnose_uninitialized_without_creating_db` (Datei existiert danach nicht), `test_diagnose_while_other_generation_running` (Diagnose funktioniert trotz gehaltenem Lock der laufenden Generation und blockiert diese nicht); `tests/component/test_gateway_bootstrap.py` NEU `test_diagnose_readonly_before_start`.
+- **Tests (exakte Pfade):** `tests/integration/test_gateway_diagnose_readonly.py` NEU `test_diagnose_creates_no_lock` (Lockfile existiert vor/nach nicht), `test_diagnose_does_not_migrate` (v4-Kopie bleibt v4), `test_diagnose_does_not_write_wal` (WAL-Byts/Mtime unverändert), `test_diagnose_uninitialized_without_creating_db` (Datei existiert danach nicht), `test_diagnose_transition_pending_without_writes` (fehlender/`pending`-Marker, keine neuen Joins und keine Marker-/WAL-Änderung), `test_diagnose_counters_match_storage` (Messages/Turns/Seq/Queue), `test_diagnose_while_other_generation_running` (Diagnose funktioniert trotz gehaltenem Lock der laufenden Generation und blockiert diese nicht); `tests/component/test_gateway_bootstrap.py` NEU `test_diagnose_readonly_before_start`.
 - **Negativtests:** Schreibversuch über `open_readonly`-Verbindung → `read_only`/sqlite-Fehler; Diagnose bei korrupter DB → Status `"corrupt"` statt Exception-Traceback im CLI.
-- **Akzeptanzkriterien (messbar):** (a) Alle fünf Integrations-Nachweise grün. (b) `bloodclaw gateway diagnose` während eine zweite Generation läuft: Exit 0 und die laufende Generation bleibt bereit (kein `already_running`-Effekt).
+- **Akzeptanzkriterien (messbar):** (a) Alle sieben Integrations-Nachweise grün. (b) `bloodclaw gateway diagnose` während eine zweite Generation läuft: Exit 0 und die laufende Generation bleibt bereit (kein `already_running`-Effekt).
 - **Fortschrittscheckliste:**
 
 | Feld | Eintrag |
@@ -545,7 +589,7 @@ ON CONFLICT(key) DO NOTHING;
 
 ### AP-2.6 · Exklusiver Besitz und sichere Wiederaufnahme
 
-- **Voraussetzungen/Dateien:** AP-2.1, AP-2.5. Dateien: `src/bloodclaw/gateway/bootstrap.py`, `src/bloodclaw/storage/worker.py`, `tests/component/test_gateway_bootstrap.py`.
+- **Voraussetzungen/Dateien:** AP-2.3A (Claim-Primitive und Turn-Zeilen) und AP-2.5. Dateien: `src/bloodclaw/gateway/bootstrap.py`, `src/bloodclaw/storage/worker.py`, `src/bloodclaw/cli.py` (`claim-legacy`), `tests/component/test_gateway_bootstrap.py`.
 - **Klassen/Methoden:** `GatewayBootstrap._try_acquire_lock()`, `Storage.register_boot/finish_boot/last_boot/recover_incomplete`. Ein stabiler Sperrpfad pro Installation liegt außerhalb austauschbarer Generationen.
 - **Doku im selben Paket:** PE-2-4 Lockformat, Boot-ID und Sperrregel in `ARCHITECTURE.md` §14.1.
 - **Implementierungsreihenfolge:**
@@ -554,9 +598,10 @@ ON CONFLICT(key) DO NOTHING;
   3. Nach erfolgreichem Lock: eigenen Boot in `gateway_boots` registrieren (`clean_shutdown=0`).
   4. Nur sicher beendete Boots übernehmen. Bei `running` ohne Dispatch-Marker erneut einreihen. Bei gesetztem Marker `failed` mit `outcome_unknown` melden, niemals automatisch wiederholen. Offene Turns des toten Boots mit `boot_lost` abschließen. Unklare Besitzer unverändert lassen und betroffene Arbeit sperren. `recovery_pending` bis zur Klärung sichtbar halten.
   5. `stop()`: `finish_boot(boot_id, clean=True)` vor Lock-Freigabe.
+  6. `GatewayBootstrap.claim_legacy_sessions()` und `bloodclaw gateway claim-legacy` erst nach erfolgreichem Start unter dem gehaltenen flock: aktuelle OS-UID erneut über `PrincipalRegistry.resolve_local_owner` prüfen, Principal-ID/Rolle/Channel mit dem gestarteten lokalen Owner vergleichen und erst dann das Storage-Claim-Primitive aufrufen. Fremde/widerrufene/nicht-owner Bindungen und fehlende Exklusivität → `scope_denied`/`already_running`, kein UPDATE. Ausgabe ist nur die Zahl tatsächlich neu beanspruchter NULL-Owner-Sessions; Wiederholung ergibt 0.
 - **Produktive Verdrahtung:** Sperre → Migration → Boot registrieren → Recovery → Bereitschaft. Alte Metadaten allein beweisen weder Tod noch Besitz.
 - **Fehlercodes/Sicherheitsgrenzen:** Bei unklarer Gateway-Exklusivität keine Bereitschaft. Datenbankverbindungen vor dem Freigeben der Sperre schließen.
-- **Tests:** In `tests/component/test_gateway_bootstrap.py` zwei echte Prozesse gleichzeitig starten. Genau einer erhält die Sperre. Beschädigte PID-Metadaten dürfen ihn nicht verdrängen. Nach SIGKILL vor und nach Dispatch genau einen sicheren Wiederanlauf bzw. null automatische Wiederholungen nachweisen. Zusätzlich Boot-Historie und sauberen Stop prüfen.
+- **Tests:** In `tests/component/test_gateway_bootstrap.py` zwei echte Prozesse gleichzeitig starten. Genau einer erhält die Sperre. Beschädigte PID-Metadaten dürfen ihn nicht verdrängen. Nach SIGKILL vor und nach Dispatch genau einen sicheren Wiederanlauf bzw. null automatische Wiederholungen nachweisen. Zusätzlich Boot-Historie und sauberen Stop prüfen. Claim-Tests: NULL-only und Idempotenz, fremde UID/revoked/non-owner denied, zweiter Generation ohne Lock keinen Claim, Orphans und bereits zugeordnete Zeilen unverändert, Vorher/Nachher-Sichtbarkeit und reale `claim-legacy`-CLI-Prozesse.
 - **Akzeptanzkriterien (messbar):** (a) Crash-Neustart ohne manuelles Löschen erfolgreich. (b) Lebender Besitzer wird zu keinem Zeitpunkt verdrängt. (c) `gateway_boots` reflektiert jeden Start/Stop.
 - **Fortschrittscheckliste:**
 
@@ -569,8 +614,8 @@ ON CONFLICT(key) DO NOTHING;
 
 ### AP-2.7 · Begrenzte FIFO-Queues und faire Sessionplanung
 
-- **Voraussetzungen/Dateien:** AP-2.2, AP-2.3, AP-2.6. Dateien: `src/bloodclaw/gateway/queue.py` (neu), `src/bloodclaw/storage/worker.py` (Queue-Methoden), `tests/component/test_gateway_queue.py` (neu).
-- **Klassen/Methoden:** `SessionScheduler` und `QueueItem` (Abschnitt 6); Storage-Persistenzprimitive `insert_queue_item/next_queue_item/set_queue_item_state/pending_count`; öffentliche Dispatch-Eingänge ausschließlich `SessionScheduler.submit/next_action/complete`.
+- **Voraussetzungen/Dateien:** AP-2.3A, AP-2.4 und AP-2.6. Dateien: `src/bloodclaw/gateway/queue.py` (neu), `src/bloodclaw/core/turn.py` (geordneter TurnEvent-Stream für den Runner), `src/bloodclaw/storage/worker.py` (Queue-Methoden), `tests/component/test_gateway_queue.py` (neu), `tests/component/test_turn.py` (TurnEvent-Reihenfolge).
+- **Klassen/Methoden:** `SessionScheduler`, `QueueItem` und `GatewayTurnRunner` gemeinsam in `gateway/queue.py` (neu); `TurnEvent` in `core/turn.py` mit Produzent `run_turn` und Konsument `GatewayTurnRunner` im selben Paket einschließlich Reihenfolge-Tests. Storage-Persistenzprimitive `insert_queue_item/next_queue_item/set_queue_item_state/pending_count`; öffentliche Dispatch-Eingänge ausschließlich `SessionScheduler.submit/next_action/complete`. `submit` und die Turn-/Queue-Completion werden als genau eine Storage-Immediate-Transaktion über typisierte Storage-Unit-of-Work-Methoden ausgeführt, nicht als lose komponierte Einzelcommits.
 - **Doku im selben Paket:** PE-2-2 `gateway.queue.max_depth` und Control-Lane in `ARCHITECTURE.md` §4 und `DESIGN.md` §13.
 - **Implementierungsreihenfolge:**
   1. `SessionScheduler.submit` beauftragt genau eine Storage-Transaktion. Principal und Session prüfen, `accept_message` ausführen, bei Duplikat ohne neues Queue-Item enden. Bei gefüllter Lane `queue_full` mit vollständigem Rollback, sonst `insert_queue_item`. Die zulässige Lane bestimmt der Dispatcher, niemals der Sender.
@@ -579,7 +624,7 @@ ON CONFLICT(key) DO NOTHING;
   4. Crash nach Message-Insert, vor Queue-Insert injizieren. Nach Neustart ist die Nachricht erneut annehmbar. Crash nach Commit liefert genau ein Queue-Item. Gleichen Nachweis bei Überlauf und erneuter Zustellung führen.
 - **Produktive Verdrahtung:** Gateway → `submit` → atomare Annahme → `next_action` → Runner → `complete`. Empfang erst nach Commit quittieren.
 - **Fehlercodes/Sicherheitsgrenzen:** `queue_full` (sichtbar, ohne Verdrängung); `scope_denied`; CAS auf `queued`→`running` verhindert Doppelverarbeitung nach Neustart; keine Locks über Modellaufrufe (Scheduler hält nur kurze DB-Transaktionen, AGENTS.md Regel 9).
-- **Tests (exakte Pfade):** `tests/component/test_gateway_queue.py` NEU `test_fifo_order_per_session`, `test_queue_full_visible_rejection` (Tiefe bis `max_depth`, nächster Submit → `queue_full`, Bestand unverändert), `test_round_robin_fairness` (zwei Sessions mit je 3 Items → abwechselnde Abarbeitung, keine Session verhungert), `test_control_lane_preempts` (Control-Item wird vor älteren Normal-Items gezogen), `test_one_active_turn_per_session` (Session mit `running`-Item liefert kein zweites), `test_duplicate_message_exactly_one_queue_item` (Dedup vor Enqueue), `test_cas_prevents_double_claim` (zwei Scheduler greifen auf dasselbe Item → genau einer erfolgreich).
+- **Tests (exakte Pfade):** `tests/component/test_gateway_queue.py` NEU `test_fifo_order_per_session`, `test_queue_full_visible_rejection` (Tiefe bis `max_depth`, nächster Submit → `queue_full`, Bestand unverändert), `test_round_robin_fairness` (zwei Sessions mit je 3 Items → abwechselnde Abarbeitung, keine Session verhungert), `test_control_lane_preempts` (Control-Item wird vor älteren Normal-Items gezogen), `test_one_active_turn_per_session` (Session mit `running`-Item liefert kein zweites), `test_duplicate_message_exactly_one_queue_item` (Dedup vor Enqueue), `test_cas_prevents_double_claim` (zwei Scheduler greifen auf dasselbe Item → genau einer erfolgreich), `test_pause_epoch_invalidates_pending_work`, `test_pause_aborts_running_turn`.
 - **Negativtests:** Überlauf verdrängt keine bestätigte Nachricht (Bestand vorher/nachher identisch); `next_action` auf leerer Queue liefert `None` ohne Fehler; verwaistes `running`-Item aus totem Boot wird erst nach AP-2.6-Recovery wieder `queued`.
 - **Akzeptanzkriterien (messbar):** (a) Alle Queue-Tests grün gegen echte SQLite. (b) Fairness-Test belegt abwechselnde Bedienung über ≥ 6 Items. (c) Doppelte Nachricht erzeugt genau einen Turn (BUILD_PLAN-Abnahme) — durch `test_duplicate_message_exactly_one_queue_item` und den End-to-End-Lauf in Abschnitt 9.
 - **Fortschrittscheckliste:**
@@ -591,12 +636,12 @@ ON CONFLICT(key) DO NOTHING;
 | Beobachtetes Ergebnis | [ ] |
 | User-Boundary-Nachweis | [ ] Zwei parallele Sessions über den echten Gateway-Pfad mit voller Queue und Doppelevent: Reihenfolge, Einmaligkeit, sichtbare Überlast (Prozessprotokoll gemäß DESIGN.md §14 „Queue") |
 
-### AP-2.8 · CLI-Verdrahtung, Dokumentationsabgleich und Phasenabschluss
+### AP-2.8 · CLI-Verdrahtung, Dokumentationsabgleich und gemeinsamer AP-2.3B-Abschluss
 
 **Zusätzliche Abnahme** — Vor dem Abschluss den Workspace über die gemeinsame Einrichtungsroutine initialisieren und den nach Neustart fortgesetzten Dialog prüfen. [Vertrag W](coverage.md#w--workspace-und-identität).
 
-- **Voraussetzungen/Dateien:** AP-2.1–AP-2.7. Dateien: `src/bloodclaw/cli.py`, `ARCHITECTURE.md`, `DESIGN.md`; `BUILD_PLAN.md` und `first_build/README.md` bleiben unverändert.
-- **Klassen/Methoden:** `_cmd_gateway_status`/`_cmd_gateway_diagnose` geben die erweiterte Read-only-Sicht aus (Boot-Historie, Recovery, Queue-Tiefen); `pause`/`resume` unverändert über vollen Bootstrap.
+- **Voraussetzungen/Dateien:** AP-2.3A–AP-2.7; AP-2.3B ist Vertragsbestandteil dieses gemeinsamen Pakets, keine separate Voraussetzung. Dateien: `src/bloodclaw/cli.py`, `tests/integration/test_gateway_message.py` (neu), `ARCHITECTURE.md`, `DESIGN.md`, `COMMANDS.md`; `BUILD_PLAN.md` und `first_build/README.md` bleiben unverändert.
+- **Klassen/Methoden:** `_cmd_gateway_status`/`_cmd_gateway_diagnose` geben die erweiterte Read-only-Sicht aus (Boot-Historie, Recovery, Queue-Tiefen); `pause`/`resume` unverändert über vollen Bootstrap. Neu ist `_cmd_gateway_message` für `bloodclaw gateway --config <path> message --fixture <absolute-path> --fixture-root <absolute-path>`: genau ein explizit autorisierter Root pro Aufruf; symlink-aufgelöste reguläre `*.json`-Datei innerhalb dieses Roots, maximal 1 MiB, anschließend vorhandene `load_fixture`-Validierung. Treibender Principal ist ausschließlich der gebootete lokale Owner. SessionKey ist `("offline", "cli", fixture.name, "")` für alle Turns; Message-ID ist `msg-` + der vollständige kleingeschriebene Hex-SHA-256 über die UTF-8-Bytes von `fixture.name + "\0" + str(zero_based_turn_index)`. Turns laufen sequenziell mit je eigenem vorhandenem `ScriptedModel` über `SessionScheduler.submit` → `next_action` → `GatewayTurnRunner` → atomare Turn-/Queue-Completion. Erster Fehler oder erstes Duplikat stoppt den Lauf ohne automatische Nachholung; PAUSED vor Submit/Model → `gateway_paused`, Queue-Überlauf → sichtbarer `queue_full` mit vollständigem Rollback. Kein Netzwerk, Provider-Wechsel oder neuer Dummy-Model-Adapter.
 - **Doku im selben Paket:** Nur abschließender Link-/Konsistenzcheck; die semantischen Änderungen wurden bereits in AP-2.1–AP-2.7 synchronisiert.
 - **Abschließende Konsistenzprüfung:** Die semantischen Doku-Änderungen wurden bereits in den jeweiligen Implementierungspaketen synchronisiert; dieser Schritt prüft sie nur noch vollständig.
   1. CLI-Ausgabe erweitern und im PR mit Prozessprotokoll belegen.
@@ -608,7 +653,7 @@ ON CONFLICT(key) DO NOTHING;
   7. Fortschritt ausschließlich in dieser Checkliste und im PR-Nachweis führen; `BUILD_PLAN.md` bleibt unverändert.
 - **Produktive Verdrahtung:** Doku im selben PR wie Code (AGENTS.md Regeln 8/17).
 - **Fehlercodes/Sicherheitsgrenzen:** keine Abschwächung bestehender Sicherheitsanforderungen.
-- **Tests (exakte Pfade):** `git diff --check`; `python3 .github/scripts/check.py "$(git branch --show-current)"`; vollständiger Abschlusslauf gemäß Abschnitt 10.
+- **Tests (exakte Pfade):** `git diff --check`; `python3 .github/scripts/check.py "$(git branch --show-current)"`; vollständiger Abschlusslauf gemäß Abschnitt 10; neu `tests/integration/test_gateway_message.py` mit echten CLI-Prozessen: Fixture-Message persistiert User/Assistant/Tool und Queue-Abschluss, Neustart + read-only `diagnose` zeigt identische Zähler, erneutes Fixture erzeugt weder Model-Aufruf noch Message/Turn/Queue-Zuwachs, relative/fehlende/ungültige Fixture-Pfade, Root-Escape und Symlinks, PAUSED, Queue-Überlauf, Multi-Turn-Stopp und fremder Scope fail closed.
 - **Negativtests:** Check-Skript beanstandet tote Links.
 - **Akzeptanzkriterien (messbar):** (a) PE-2-1–PE-2-5 synchron. (b) Abschlusslauf grün inkl. aller neuen Suiten. (c) PR enthält alle Boundary-Nachweise.
 - **Fortschrittscheckliste:**
@@ -618,7 +663,7 @@ ON CONFLICT(key) DO NOTHING;
 | Revision | [ ] |
 | Befehl | [ ] `git diff --check && python3 .github/scripts/check.py "$(git branch --show-current)"` |
 | Beobachtetes Ergebnis | [ ] |
-| User-Boundary-Nachweis | [ ] „Nicht anwendbar" für reine Dokuanteile begründet; Verhaltensnachweise aus AP-2.1–AP-2.7 referenzieren |
+| User-Boundary-Nachweis | [ ] Echter `bloodclaw gateway --config <temp> message --fixture <abs> --fixture-root <root>`-Prozess persistiert eine synthetische CLI-Nachricht über die reale Queue/Runner-Kette; neuer Prozess + read-only `diagnose` nach Neustart bestätigt Turn-/Message-/Queue-Zähler; Duplikat beweist keine erneute Ausführung. Reine Dokuanteile referenzieren zusätzlich die Nachweise aus AP-2.1–AP-2.7 |
 
 ## 9. End-to-End-Abläufe
 
@@ -631,7 +676,7 @@ ON CONFLICT(key) DO NOTHING;
 
 ## 10. High-Throughput-Teststrategie
 
-- **Gebündelte Änderungen:** AP-2.1–AP-2.3 berühren `storage/worker.py` gemeinsam; Änderungen bündeln und in einem Durchgang umsetzen, erst danach die Paketests. Migrationsregister-Änderungen (`storage/migrations.py`, `storage/worker.py`) werden vor den abhängigen Paketen (Queue, Bootstrap) gemergt (`first_build/README.md` §3).
+- **Gebündelte Änderungen:** AP-2.1–AP-2.3A berühren `storage/worker.py` gemeinsam; Änderungen bündeln und in einem Durchgang umsetzen, erst danach die Paketests. Migrationsregister-Änderungen (`storage/migrations.py`, `storage/worker.py`) werden vor den abhängigen Paketen (Queue, Bootstrap) gemergt (`first_build/README.md` §3).
 - **Gezielte Paketprüfungen:** genau die Befehle aus den Fortschrittschecklisten; SQLite-Tests immer gegen echte Dateien in `tempfile.TemporaryDirectory`, niemals Mocks (AGENTS.md Regel 12).
 - **Abschlusslauf pro PR:** `uv sync --locked`, Ruff check/format auf `. .github/scripts`, Typprüfer, `.venv/bin/pytest -m "not live" --ignore=tests/live` (gesamt), `.venv/bin/bloodclaw eval run --suite tests/fixtures/traces`, plus die Integrations-Suite `tests/integration/test_gateway_diagnose_readonly.py` und `test_turn_persistence.py`; CI-Ergebnisse abwarten, keine Doppel-Läufe.
 - **Echte SQLite-Nutzung:** Pflicht für alle Schema-/SQL-/FTS5-/Migrations-/Transaktionstests; Upgrade-Tests bauen v4-Bestände mit echten Inserts auf.
@@ -654,14 +699,14 @@ ON CONFLICT(key) DO NOTHING;
 
 **Pakete:**
 
-- [ ] AP-2.1 Migration 5 gegen echte SQLite inkl. Upgrade/Interrupt/idempotenz grün.
+- [x] AP-2.1 Migration 5 gegen echte SQLite inkl. Upgrade/Interrupt/Idempotenz grün; Code `af7f346`, Evidence `d489067` und 14/14 CI in der AP-2.1-Checkliste.
 - [x] AP-2.2 Principals und Owner/Scope vor jedem Zugriff erzwungen und negativ getestet; Code `8171223`, lokale/CLI-/Review-Nachweise und 14/14 CI oben in dieser Checkliste.
-- [ ] AP-2.3 Session-/Turn-/Message-Metadaten produktiv verdrahtet (Integrationstest `test_turn_persistence.py` grün).
+- [ ] AP-2.3A Storage-Metadaten, atomare AP-2.2-Transition, Seq/Dedup und Turn-Primitive gegen echte SQLite grün.
 - [ ] AP-2.4 Pause kanonisch in `gateway_state`; Legacy-Migration genau einmal transaktional; Konflikt fail closed.
 - [ ] AP-2.5 Read-only-Diagnose ohne Lock-/Migration-/WAL-Effekt nachgewiesen.
-- [ ] AP-2.6 Exklusiver Besitz, sichere Wiederaufnahme und unbekannte Ergebnisse geprüft.
-- [ ] AP-2.7 Begrenzte FIFO-Queues, faire Planung, Control-Lane, Dedup vor Enqueue.
-- [ ] AP-2.8 CLI-Ausbau und Doku-Abgleich PE-2-1–PE-2-5 synchron.
+- [ ] AP-2.6 Exklusiver Besitz, sichere Wiederaufnahme, unbekannte Ergebnisse und expliziter Legacy-Claim geprüft.
+- [ ] AP-2.7 Begrenzte FIFO-Queues, faire Planung, Control-Lane, Dedup vor Enqueue und GatewayTurnRunner.
+- [ ] AP-2.3B/AP-2.8 Gemeinsames Produktivpaket: productive Turn-/Queue-Verdrahtung, offline Fixture-Message-Grenze, Neustart/Dedup-Nachweis und Doku-Abgleich PE-2-1–PE-2-5 synchron.
 
 **Migrationen:** Migration 5 an einer Kopie mit anschließendem Neustart geprobt (Protokoll im PR); kein produktiver Umschlag ohne Probe.
 
