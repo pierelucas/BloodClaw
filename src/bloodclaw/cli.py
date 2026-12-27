@@ -8,11 +8,18 @@ import json
 import sys
 from pathlib import Path
 
+from bloodclaw.config.loader import (
+    GatewayConfig,
+    StorageConfig,
+    save_config,
+)
 from bloodclaw.core.turn import ToolHandler
 from bloodclaw.eval.replay import FixtureError, run_suite
+from bloodclaw.gateway.bootstrap import GatewayBootstrap, Readiness
 from bloodclaw.tools.runtime_info import RuntimeInfoHandler
 
 DEFAULT_SUITE = Path("tests/fixtures/traces")
+DEFAULT_CONFIG = Path("~/.bloodclaw/config.toml").expanduser()
 
 
 class _Registry:
@@ -34,6 +41,9 @@ def _default_registry() -> _Registry:
     """Only the local runtime info handler. All other capabilities stay locked."""
     handler = RuntimeInfoHandler()
     return _Registry({handler.name: handler})
+
+
+# --- eval ---
 
 
 def _cmd_eval_run(args: argparse.Namespace) -> int:
@@ -74,10 +84,96 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
     return 0 if all_passed else 1
 
 
+# --- gateway ---
+
+
+def _resolve_config_path(args: argparse.Namespace) -> Path:
+    if args.config:
+        return Path(args.config).expanduser()
+    return DEFAULT_CONFIG
+
+
+def _cmd_gateway_init(args: argparse.Namespace) -> int:
+    """Create a minimal configuration with a data root. Never overwrites."""
+    config_path = _resolve_config_path(args)
+    if config_path.exists():
+        print("config_exists", file=sys.stderr)
+        return 1
+    data_root = (
+        Path(args.data_root).expanduser()
+        if args.data_root
+        else (config_path.parent / "data")
+    )
+    config = GatewayConfig(storage=StorageConfig(data_root=data_root))
+    try:
+        save_config(config_path, config)
+    except OSError as exc:
+        print(f"write_failed:{exc}", file=sys.stderr)
+        return 1
+    print(f"created:{config_path}")
+    return 0
+
+
+def _cmd_gateway_status(args: argparse.Namespace) -> int:
+    """Read-only status. Starts bootstrap to check ownership and readiness."""
+    config_path = _resolve_config_path(args)
+    bootstrap = GatewayBootstrap(config_path)
+    result = bootstrap.start()
+    if result.readiness == Readiness.FAILED:
+        print(f"status:failed:{result.error}", file=sys.stderr)
+        return 1
+    assert result.storage is not None
+    diag = bootstrap.diagnose()
+    print(json.dumps(diag, indent=2, default=str))
+    bootstrap.stop()
+    return 0
+
+
+def _cmd_gateway_pause(args: argparse.Namespace) -> int:
+    config_path = _resolve_config_path(args)
+    bootstrap = GatewayBootstrap(config_path)
+    result = bootstrap.start()
+    if result.readiness == Readiness.FAILED:
+        print(f"pause_failed:{result.error}", file=sys.stderr)
+        return 1
+    bootstrap.pause()
+    print("paused")
+    bootstrap.stop()
+    return 0
+
+
+def _cmd_gateway_resume(args: argparse.Namespace) -> int:
+    config_path = _resolve_config_path(args)
+    bootstrap = GatewayBootstrap(config_path)
+    result = bootstrap.start()
+    if result.readiness == Readiness.FAILED:
+        print(f"resume_failed:{result.error}", file=sys.stderr)
+        return 1
+    bootstrap.resume()
+    print("resumed")
+    bootstrap.stop()
+    return 0
+
+
+def _cmd_gateway_diagnose(args: argparse.Namespace) -> int:
+    """Read-only diagnostics. No model call, no mutation."""
+    config_path = _resolve_config_path(args)
+    bootstrap = GatewayBootstrap(config_path)
+    result = bootstrap.start()
+    if result.readiness == Readiness.FAILED:
+        print(json.dumps({"readiness": "failed", "error": result.error}))
+        return 1
+    diag = bootstrap.diagnose()
+    print(json.dumps(diag, indent=2, default=str))
+    bootstrap.stop()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="bloodclaw")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    # eval
     eval_parser = subparsers.add_parser("eval", help="Evaluation harness")
     eval_sub = eval_parser.add_subparsers(dest="eval_command", required=True)
     run_parser = eval_sub.add_parser("run", help="Replay trace fixtures")
@@ -93,6 +189,31 @@ def main(argv: list[str] | None = None) -> int:
         help="Output format (default: text)",
     )
     run_parser.set_defaults(func=_cmd_eval_run)
+
+    # gateway
+    gw_parser = subparsers.add_parser("gateway", help="Gateway control")
+    gw_parser.add_argument(
+        "--config",
+        default=None,
+        help=f"Config file path (default: {DEFAULT_CONFIG})",
+    )
+    gw_sub = gw_parser.add_subparsers(dest="gateway_command", required=True)
+
+    init_parser = gw_sub.add_parser("init", help="Create initial configuration")
+    init_parser.add_argument("--data-root", default=None, help="Data root directory")
+    init_parser.set_defaults(func=_cmd_gateway_init)
+
+    status_parser = gw_sub.add_parser("status", help="Show gateway status")
+    status_parser.set_defaults(func=_cmd_gateway_status)
+
+    pause_parser = gw_sub.add_parser("pause", help="Pause all dispatches")
+    pause_parser.set_defaults(func=_cmd_gateway_pause)
+
+    resume_parser = gw_sub.add_parser("resume", help="Resume dispatches")
+    resume_parser.set_defaults(func=_cmd_gateway_resume)
+
+    diag_parser = gw_sub.add_parser("diagnose", help="Read-only diagnostics")
+    diag_parser.set_defaults(func=_cmd_gateway_diagnose)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

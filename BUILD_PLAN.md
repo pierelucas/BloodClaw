@@ -1,13 +1,13 @@
 # BloodClaw implementieren
 
-Planungsbasis ist [main bei ab816c7](https://github.com/pierelucas/BloodClaw/commit/ab816c7fef92db594a88f5e0dc4610cf66b42273). Etappe 1 ist abgeschlossen, Etappen 2–16 sind offen. Der erste Liefergegenstand ist ein offline reproduzierbarer Agentenlauf. Der erste nutzbare lokale Chat folgt in Etappe 5. Für den Dauerbetrieb müssen zusätzlich Wiederanlauf, Isolation und Wiederherstellung in beiden Betriebsarten nachgewiesen sein.
+Planungsbasis ist [main bei ab816c7](https://github.com/pierelucas/BloodClaw/commit/ab816c7fef92db594a88f5e0dc4610cf66b42273). Etappen 1–2 sind abgeschlossen, Etappen 3–16 sind offen. Der erste Liefergegenstand ist ein offline reproduzierbarer Agentenlauf. Der erste nutzbare lokale Chat folgt in Etappe 5. Für den Dauerbetrieb müssen zusätzlich Wiederanlauf, Isolation und Wiederherstellung in beiden Betriebsarten nachgewiesen sein.
 
 ## Umsetzungsstand
 
 | Etappe | Titel | Status | Nachweis |
 |---|---|---|---|
 | 1 | Offline-Agent-Loop | **Abgeschlossen** | PR #15, Branch `build/offline-agent-loop`: `pyproject.toml` + `uv.lock`, `src/bloodclaw/core/turn.py`, `src/bloodclaw/eval/replay.py`, `src/bloodclaw/cli.py`, `src/bloodclaw/tools/runtime_info.py`, 3 Fixtures in `tests/fixtures/traces`, 31 Komponententests, Wheel-Installation außerhalb des Repos verifiziert |
-| 2 | Gateway und persistenter Zustand | Offen | — |
+| 2 | Gateway und persistenter Zustand | **Abgeschlossen** | PR #16, Branch `feat/gateway-storage`: `src/bloodclaw/config/loader.py` (typisierte Config, Env-Overrides nur lesend, atomare Schreibzugriffe), `src/bloodclaw/storage/worker.py` (serialler SQLite-Worker, FTS5 mit Triggern, 4 versionierte Migrationen, Session-Trennung, Deduplizierung, persistierte Pause), `src/bloodclaw/gateway/bootstrap.py` (Startreihenfolge, exklusive Besitznahme via Lockfile, Bereitschaft), CLI-Befehle `gateway init/status/pause/resume/diagnose`, 38 Komponententests |
 | 3 | Freigaben und Worker-Isolation | Offen | — |
 | 4 | Secrets, Kosten und erster Modelladapter | Offen | — |
 | 5 | Lokaler Chat, Modelle und Bedienung | Offen | — |
@@ -28,6 +28,12 @@ Planungsbasis ist [main bei ab816c7](https://github.com/pierelucas/BloodClaw/com
 - Die Bestandsdateien in `integrations/` und `tests/component/test_plugin_development.py` verletzen die strengeren Ruff-Regeln (E501, I001, UP035). Sie sind über `per-file-ignores` in `pyproject.toml` ausgenommen, um keine unverwandte Bereinigung mit Funktionsänderungen zu mischen (AGENTS.md Regel 7).
 - Der Security-Workflow wurde um `test_cli_eval.py:S603` ergänzt, da der CLI-Grenztest den Einstiegspunkt bewusst als Subprozess aufruft (User-Boundary-Proof).
 - mypy prüft im Strict-Modus nur `src/bloodclaw`; Bestandscode und Tests sind über `exclude` ausgenommen.
+
+### Neue Erkenntnisse aus Etappe 2
+
+- TOML-Sektionen: Top-Level-Schlüssel müssen vor der ersten `[sektion]` stehen, sonst werden sie als Teil der Sektion interpretiert. `save_config` schreibt `paused` daher vor `[storage]`.
+- Die `schema_version`-Tabelle wird außerhalb der Migrationsliste verwaltet, damit eine unterbrochene Migration keine doppelten Buchungszeilen erzeugt.
+- FTS5 mit `content='messages'` (external content) benötigt AFTER INSERT/DELETE/UPDATE-Trigger zur Synchronisation; ohne Trigger bleibt der Index leer.
 
 ## Auftrag für den ausführenden Agenten
 
@@ -80,7 +86,9 @@ Die [Testing-Action](.github/workflows/testing.yml) aktiviert beim ersten `pypro
 
 **Abnahme** — Im gezielten Determinismustest dieselbe kleine Fixture zweimal ohne Netz und Betreiberprofil durch den Loop schicken. Das vollständige Replay läuft im PR-Abschluss. Erwartet werden dieselben fachlichen Ergebnisse, keine externen Aufrufe und ein Fehlercode bei beschädigter Fixture.
 
-## 2 · Gateway und persistenter Zustand
+## 2 · Gateway und persistenter Zustand — **ABGESCHLOSSEN**
+
+> Status: Erledigt. Nachweis siehe [Umsetzungsstand](#umsetzungsstand). Die folgenden Schritte dokumentieren den ursprünglich geplanten Umfang.
 
 - In `gateway/bootstrap.py` und `config/` eine Startreihenfolge für Konfiguration, Datenwurzel, exklusiven Besitz, Migrationen, Recovery und Bereitschaft implementieren. Env-Overrides nie zurückschreiben. Unbekannte Sicherheitswerte blockieren den Start.
 - In `storage/` einen seriellen SQLite-Worker mit FTS5, versionierten Migrationen und kurzen Transaktionen einführen. Eigentümer und Agent vor jedem Zugriff bestimmen. Sessions nach Konto, Kanal, Gespräch und Thema trennen. Deduplizierung vor Dispatch, begrenzte Warteschlange pro Session und faire Bedienung zwischen Sessions.
