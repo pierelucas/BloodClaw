@@ -4,6 +4,8 @@ Planungsbasis ist [main bei ab816c7](https://github.com/pierelucas/BloodClaw/com
 
 ## Auftrag für den ausführenden Agenten
 
+Der [High-Throughput Mode](AGENTS.md#high-throughput-mode) ist verbindlich. Die Abnahmekriterien einer Etappe beschreiben die am Ende erforderlichen Nachweise. Führe die gesamte Liste weder nach jeder Datei noch nach jedem Teil-PR aus.
+
 1. Lies [AGENTS.md](AGENTS.md), die betroffenen Abschnitte von [ARCHITECTURE.md](ARCHITECTURE.md) und [DESIGN.md](DESIGN.md) sowie die angrenzenden Tests. Bei Widersprüchen gilt diese Reihenfolge. [COMMANDS.md](COMMANDS.md) bestimmt die geplante Bedienung. Die folgenden Modulpfade sind Vorschläge.
 2. Vergleiche den aktuellen Branch mit der Planungsbasis. Prüfe für jede bereits begonnene Etappe den genannten Nachweis. Übernimm vorhandene Implementierungen und schließe nur belegte Lücken.
 3. Beginne mit der ersten offenen Etappe, deren Voraussetzungen erfüllt sind. Halte dich an [CONTRIBUTING.md](CONTRIBUTING.md). Verwende pro Aufgabe einen Branch und bei paralleler Arbeit getrennte Worktrees. Keine direkten Pushes nach `main`. Merge und Veröffentlichung erfordern einen eigenen Auftrag.
@@ -47,7 +49,7 @@ Die [Testing-Action](.github/workflows/testing.yml) aktiviert beim ersten `pypro
 4. In `cli.py` den Prozessaufruf `bloodclaw eval run` anbinden. Positivfall mit Tool und Folgeantwort, gesperrtes Tool mit null Ausführungen und Abbruch vor dem zweiten Aufruf anlegen. Jeden Pflichtfall zusätzlich gegen einen leeren Lauf prüfen. Einen erwarteten Wert in einer temporären Kopie verändern und einen Fehlerstatus nachweisen.
 5. Wheel in frischer Umgebung installieren. Außerhalb des Repos mit expliziter Testsuite prüfen, dass der Einstiegspunkt ohne Checkout-Importe funktioniert. In CI die vorhandenen Bedingungen beibehalten. Kein leerer Erfolgsmodus bei fehlenden Fixtures.
 
-**Abnahme** — Den Abschlusslauf am Ende dieses Plans ausführen. Replay zweimal ohne Netz und Betreiberprofil starten. Erwartet werden dieselben fachlichen Ergebnisse, keine externen Aufrufe und ein Fehlercode bei beschädigter Fixture.
+**Abnahme** — Im gezielten Determinismustest dieselbe kleine Fixture zweimal ohne Netz und Betreiberprofil durch den Loop schicken. Das vollständige Replay läuft im PR-Abschluss. Erwartet werden dieselben fachlichen Ergebnisse, keine externen Aufrufe und ein Fehlercode bei beschädigter Fixture.
 
 ## 2 · Gateway und persistenter Zustand
 
@@ -161,15 +163,19 @@ Wiederholten Bedarf gegen vorhandene Tools und Skills prüfen. Ist ein Skill aus
 
 ## Prüfungen und Rückweg je PR
 
-Vor dem ersten Paket die bestehende Basis prüfen. Während der Umsetzung nur gezielte Tests ausführen.
+Wähle die passende Zeile. Die Beispiele sind Alternativen. Verwende die tatsächlichen Pfade des Arbeitspakets.
 
-```bash
-python3 .github/scripts/check.py "$(git branch --show-current)"
-python3 .github/scripts/test_checks.py
-python3 -B -m unittest discover -s tests/component
-```
+| Zeitpunkt | Lokale Prüfung | Umfang |
+|---|---|---|
+| Nur Dokumentation | `git diff --check` und `python3 .github/scripts/check.py "$(git branch --show-current)"` | Bei gestagten Dateien zusätzlich `git diff --cached --check`. Links in nicht erfassten Dateien wie diesem Plan separat prüfen. |
+| Bestehender Adapter vor Etappe 1 | `python3 -B -m unittest discover -s tests/component -p 'test_plugin_development.py'` | Beispiel für das Vorschlagsbuch. Nur die betroffene Testdatei auswählen. |
+| Implementierung ab Etappe 1 | `uv run --locked ruff check src/bloodclaw/core/turn.py` | Nur bei Bedarf. Für Typfragen stattdessen den konfigurierten Typprüfer mit dem betroffenen Pfad verwenden. Ruff in Etappe 1 als Entwicklungsabhängigkeit sperren. |
+| Fertiges Arbeitspaket | `uv run --locked pytest -q -m "not live" tests/component/test_plugin_development.py` | Passende Tests und erforderliche Grenznachweise auswählen. Bei Fehlern maximal zwei erfolglose Reparaturversuche pro Ursache gemäß Regel 15. |
+| Paketierung oder Installation | `uv build` und Installation des Wheels in einer frischen Umgebung | In Etappe 1 und bei betroffenen Paketgrenzen. Die Testing-Action prüft die Installation außerhalb des Checkouts nicht. |
 
-Ab Etappe 1 zusätzlich zum Abschluss im Projektstamm ausführen. Die Typprüfung folgt der Auswahl der Testing-Action.
+**PR-Abschluss** — Vorhandene Ergebnisse für den fertigen Stand auswerten. [Lint](.github/workflows/lint.yml) übernimmt projektweite Ruff-Prüfungen. [Testing](.github/workflows/testing.yml) führt ab Etappe 1 mit Lockfile die Typprüfung, Offline-Tests und das vollständige Replay aus. Vorher belegt ein grüner Testing-Job nur die Repository-Prüfungen. Die gesonderten SDK- und Secret-Workflows bleiben aktiv. Übersprungene Prüfungen ausdrücklich kennzeichnen.
+
+**Lokaler Ersatz ab Etappe 1** — Nur wenn die entsprechende CI-Prüfung für den Auftrag fehlt, die fehlenden Teile einmal am Ende ausführen. Bei fehlgeschlagener CI zuerst den konkreten Fehler untersuchen. Ein lokaler Erfolg hebt keinen fehlgeschlagenen Pflichtcheck auf.
 
 ```bash
 uv sync --locked
@@ -178,10 +184,8 @@ uv run --locked ruff format --check . .github/scripts
 if test -x .venv/bin/pyright; then .venv/bin/pyright; else .venv/bin/mypy .; fi
 .venv/bin/pytest -m "not live" --ignore=tests/live
 .venv/bin/bloodclaw eval run
-uv build
-git diff --check
 ```
 
-Ruff dafür bereits in Etappe 1 als Entwicklungsabhängigkeit sperren. Unit-Tests für isolierte Regeln, Komponententests für echte Stores, Integrationstests für mehrere Dienste und Systemtests für sichtbares Verhalten einsetzen. Externe Dienste simulieren. Live-Tests nur nach explizitem Auftrag mit separaten Testkonten. Bei UI-Änderungen die Aktion und das sichtbare Ergebnis dokumentieren.
+Externe Dienste simulieren. Live-Tests nur nach explizitem Auftrag mit separaten Testkonten. Bei UI-Änderungen die Aktion und das sichtbare Ergebnis dokumentieren.
 
 **Rückweg** — Vor Schemaänderungen Sicherung und Wiederanlauf an einer Kopie nachweisen. Ohne Datenänderung den betroffenen PR per Revert zurücknehmen. Bei inkompatiblem Schema Schreibzugriffe stoppen, aktuellen Bestand samt WAL sichern und die letzte kompatible Version mit verifizierter Sicherung isoliert starten. Neuere Änderungen und Löschungen vor Umschaltung abgleichen. Keine automatische Rückmigration oder erneute Ausführung unklarer Aufträge.
