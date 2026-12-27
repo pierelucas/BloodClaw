@@ -14,7 +14,9 @@ from enum import IntEnum
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 4
+from bloodclaw.storage.migrations import MIGRATIONS, MigrationError, apply_migrations
+
+SCHEMA_VERSION = 5
 
 
 class StorageError(RuntimeError):
@@ -46,60 +48,6 @@ class IncomingMessage:
     content: str
 
 
-_MIGRATIONS: list[str] = [
-    # Version 1: gateway state key-value store
-    """
-    CREATE TABLE IF NOT EXISTS gateway_state (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-    );
-    """,
-    # Version 2: session separation
-    """
-    CREATE TABLE IF NOT EXISTS sessions (
-        account TEXT NOT NULL,
-        channel TEXT NOT NULL,
-        conversation TEXT NOT NULL,
-        topic TEXT NOT NULL DEFAULT '',
-        created_at INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (account, channel, conversation, topic)
-    );
-    """,
-    # Version 3: message store with deduplication
-    """
-    CREATE TABLE IF NOT EXISTS messages (
-        message_id TEXT PRIMARY KEY,
-        account TEXT NOT NULL,
-        channel TEXT NOT NULL,
-        conversation TEXT NOT NULL,
-        topic TEXT NOT NULL DEFAULT '',
-        sender TEXT NOT NULL,
-        content TEXT NOT NULL,
-        created_at INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE INDEX IF NOT EXISTS idx_messages_session
-        ON messages (account, channel, conversation, topic);
-    """,
-    # Version 4: FTS5 full-text search with sync triggers
-    """
-    CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts
-        USING fts5(content, content='messages', content_rowid='rowid');
-    CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-        INSERT INTO messages_fts(rowid, content) VALUES (new.rowid, new.content);
-    END;
-    CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
-        INSERT INTO messages_fts(messages_fts, rowid, content)
-            VALUES ('delete', old.rowid, old.content);
-    END;
-    CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN
-        INSERT INTO messages_fts(messages_fts, rowid, content)
-            VALUES ('delete', old.rowid, old.content);
-        INSERT INTO messages_fts(rowid, content) VALUES (new.rowid, new.content);
-    END;
-    """,
-]
-
-
 class Storage:
     """Serial SQLite storage. One connection, short transactions."""
 
@@ -117,11 +65,18 @@ class Storage:
         """Open the database and run pending migrations."""
         if self._conn is not None:
             raise StorageError("already_open")
+        if SCHEMA_VERSION != len(MIGRATIONS):
+            raise StorageError("schema_register_mismatch")
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(self._db_path))
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA foreign_keys=ON")
-        self._migrate()
+        try:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA foreign_keys=ON")
+            self._migrate()
+        except BaseException:
+            self._conn.close()
+            self._conn = None
+            raise
 
     def close(self) -> None:
         if self._conn is not None:
@@ -133,25 +88,11 @@ class Storage:
         return self._conn is not None
 
     def _migrate(self) -> None:
-        """Apply versioned migrations. Interrupted migrations resume safely."""
-        conn = self._require_conn()
-        # schema_version is managed outside the migration list so that an
-        # interrupted migration never duplicates its bookkeeping row.
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)"
-        )
-        row = conn.execute("SELECT version FROM schema_version").fetchone()
-        if row is None:
-            conn.execute("INSERT INTO schema_version (version) VALUES (0)")
-            conn.commit()
-            current = 0
-        else:
-            current = int(row[0])
-        for version in range(current + 1, len(_MIGRATIONS) + 1):
-            script = _MIGRATIONS[version - 1]
-            with conn:
-                conn.executescript(script)
-                conn.execute("UPDATE schema_version SET version = ?", (version,))
+        """Apply the canonical register and preserve its stable error code."""
+        try:
+            apply_migrations(self._require_conn(), MIGRATIONS)
+        except MigrationError as exc:
+            raise StorageError(str(exc)) from exc
 
     def schema_version(self) -> int:
         conn = self._require_conn()
@@ -235,11 +176,15 @@ class Storage:
         conn = self._require_conn()
         row = conn.execute(
             "SELECT message_id, account, channel, conversation, topic, sender, "
-            "content FROM messages WHERE message_id = ?",
+            "content, session_id, seq FROM messages WHERE message_id = ?",
             (message_id,),
         ).fetchone()
         if row is None:
             return None
+        # The v5 backfill assigns seq to every legacy row. A backfilled row
+        # without a session_id is orphaned and must not be returned as valid.
+        if row[7] is None and row[8] is not None:
+            raise StorageError("invalid_session")
         return IncomingMessage(
             message_id=row[0],
             session=SessionKey(

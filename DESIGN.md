@@ -609,6 +609,7 @@ The configuration is typed, validated at load and is the only source of truth. I
 - Agent bindings, queue limits, optional browsers, extraction limits and file checkpoints according to ARCHITECTURE.md §4. Profiles may only constrict tool, network and budget rules.
 - Heartbeats as existing cron definitions, event sources as existing SOP triggers. No second scheduling. External triggers and browsers by default.
 
+- `storage`: `data_root` and `database_name`. The canonical schema register is `src/bloodclaw/storage/migrations.py`; authorized gateway startup applies each pending version and its version bookkeeping atomically with `BEGIN IMMEDIATE`/`COMMIT`. Failures roll back the affected version and surface `migration_failed:<n>`. Status/Doctor read-only paths never migrate, and applied versions are never rewritten or automatically downgraded.
 - `gateway`: Binding (default loopback), authentication, roles/grants, permitted methods
 - `providers` / `models`: Profiles, catalogue, aliases, roles, auxiliary tasks and local runtimes according to ARCHITECTURE.md §5.2–5.4 with an ordered fallback chain; roles `primary`, `fallback`, `utility`, `embedding`, `decision`, `uncensored`, `stt`, `tts`; optional declared `model_routes` (e.g. `light`)
 - `thinking`: Standard mode, allowed modes (`off`, `low`, `moderate`, `high`, `max`, `ultra`), defaults per agent/model
