@@ -1,0 +1,28 @@
+name: Plugin SDK
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  plugin-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests/component -p test_plugin_sdk.py -v
+      - name: Validate bundled example
+        run: python3 -B -m bloodclaw_plugin_sdk check examples/plugins/word-count
+      - name: Test repository example only
+        working-directory: examples/plugins/word-count
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: python3 -B -m unittest discover -s tests -v
+      - name: Create and validate a draft outside the repository
+        working-directory: ${{ runner.temp }}
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          python3 -B -m bloodclaw_plugin_sdk create text-stat
+          python3 -B -m bloodclaw_plugin_sdk check text-stat
+          if python3 -B -m bloodclaw_plugin_sdk create text-stat; then exit 1; fi

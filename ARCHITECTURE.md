@@ -818,6 +818,36 @@ Nach Aktivierung zunächst nur Lesen der explizit freigegebenen Bereiche. Schrei
 - Plugin-Fehler, Signaturfehler oder nicht deklarierte Capabilities führen zum Ablehnen des Plugins/Aufrufs (fail closed). Plugins erben keine Agent-Berechtigungen; jeder Aufruf wird gegen das Risk-Profil des handelnden Agenten/Kanals geprüft.
 - Skill-Bundles sind keine Plugins: Sie transportieren nur Markdown/Support-Dateien, werden aber über denselben Manifest-/Signatur-/Installpfad geprüft und als untrusted behandelt, bis sie freigegeben sind.
 
+#### 12.2.1 Plugin-SDK und eingebettete Skills
+
+Ein direktes Unterverzeichnis von `~/.bloodclaw/plugins/` ist die Quelle eines Pluginpakets. Installation durch Kopieren eines vollständigen Ordners bei aktiviertem Plugin-Manager. Die Erkennung erzeugt zunächst nur einen Kandidaten. Der Gateway-Prozess importiert weder Plugin noch Tests. Die zur Prüfung eingefrorenen Generationen, Worker-Umgebungen und Entwürfe liegen außerhalb des überwachten Verzeichnisses.
+
+| Pfad relativ zum Plugin | Aufgabe |
+|---|---|
+| `plugin.toml` | Identität, Version, SDK-Vertrag, Einstiegspunkt, Werkzeugbeschreibungen, Ein- und Ausgabetypen und beantragte Rechte |
+| `main.py` | Handler über das native Python-SDK registrieren. Keine dynamische Änderung des freigegebenen Vertrags. |
+| `skills/<slug>/SKILL.md` | Verpflichtende Bedienanleitung. Verzeichnis, Frontmatter und Pluginname stimmen überein. Jeder Werkzeugname erscheint qualifiziert als `<slug>__<tool>`. |
+| `tests/test_plugin.py` | Positive Beispiele, ungültige Argumente und Fehlerfälle. Auch Tests gelten als fremder Code. |
+
+Das [Beispiel](examples/plugins/word-count/plugin.toml) enthält einen [Handler](examples/plugins/word-count/main.py) und den [zugehörigen Skill](examples/plugins/word-count/skills/word-count/SKILL.md). Die [SDK-Vorschau](bloodclaw_plugin_sdk/__init__.py) unterstützt ausschließlich lokale Werkzeuge mit einem Textargument und einer vorzeichenbehafteten 64-Bit-Ganzzahl als Ergebnis. `python3 -B -m bloodclaw_plugin_sdk create <slug>` legt im aktuellen privaten Arbeitsverzeichnis ein neues Muster an. `check <Ordner>` prüft die vier Dateien strukturell und liefert einen Inhaltsdigest. Exakte Grenzen und Ausführung siehe [SDK-Anleitung](bloodclaw_plugin_sdk/README.md).
+
+**Geplante Erweiterungen:** Weitere validierte Schemas und Adapter für Provider, Kanäle, Memory, Suche, Sprache, Automatisierung, Dateiformate und deklarative UI-Elemente. Abhängigkeiten ausschließlich aus geprüftem `pyproject.toml` mit `uv.lock` je unveränderlicher Generation in isolierter Umgebung installieren. Keine spontanen Paketinstallationen. Eigene HTTP-Zugriffe nur über kontrollierte Gateway-Operationen mit Zielbindung. Keine Secrets im Plugin. Unbekannte SDK-Versionen, Rechte oder Fähigkeiten ablehnen. Die Vorschau akzeptiert solche Erweiterungen noch nicht.
+
+#### 12.2.2 Aktivierung und Hot-Reload
+
+1. **Erkennen.** Der Manager fasst Dateiereignisse zusammen und gleicht beim Start sowie periodisch den Bestand ab. Bei globaler Deaktivierung kein Worker-Start. Nur vollständige, unveränderlich eingelesene Kandidaten weiterreichen. Bei Änderungen während des Einlesens verwerfen und neu prüfen.
+2. **Prüfen.** Signatur bzw. explizites lokales Vertrauen, Dateigrenzen, Version, API, Schemas, Tool- und Befehlsnamen, Skill-Beispiele, Abhängigkeiten und Berechtigungsdiff prüfen. Konflikte mit Kernbefehlen, MCP-Tools oder sichtbaren Skill-Namen blockieren die Aktivierung. Keine Verdrängung per Suchreihenfolge. Statische Prüfung ist kein Sicherheitsnachweis.
+3. **Testen.** Nur mit autorisierter Testumgebung in einem kurzlebigen Sandbox-Worker ohne Produktionszugänge, ohne Netzwerk und mit CPU-, Speicher-, Laufzeit- und Ausgabegrenzen testen. Vom Host kontrollierte Negativtests ergänzen die Plugin-Tests. Der tatsächliche Worker-Vertrag muss dem Manifest entsprechen. Fehlende Isolation oder Testergebnisse verhindern Aktivierung.
+4. **Freigeben.** Das Gateway bindet die Betreiberentscheidung an Besitzer, Agenten, Basisgeneration, Paketdigest, Rechte, Abhängigkeiten und Testnachweis. Ein geändertes Byte einschließlich Skill erfordert erneute Prüfung. Keine Freigabe durch den Ersteller-Agenten, eine Session-Dauerfreigabe oder das Plugin. Nur identische bereits freigegebene Pakete dürfen bei weiterhin gültigen Rechten automatisch wieder gestartet werden.
+5. **Umschalten.** Neuen Worker isoliert starten und Bereitschaft prüfen. Das Pluginregister in SQLite besitzt genau einen aktiven Generationsverweis je Profil und Plugin. Nach erneuter Autorisierungs- und Revisionsprüfung per Compare-and-Set wechseln. Tool-Registry, Befehle und Skill-Index stammen aus derselben Generation. Keine separate Skill-Kopie im Workspace. Laufende Aufrufe dürfen ihre alte Generation nur bei fortbestehender Berechtigung bis zur Frist beenden. Danach Worker stoppen. Kein Neustart des Gateways.
+6. **Fehler und Rücknahme.** Bei defektem Kandidaten die noch zulässige Vorgängerversion erhalten und Diagnose anzeigen. Bei Widerruf, Entfernung oder Deaktivierung sofort neue Aufrufe, Befehle und Skill-Zugriff sperren, laufende Arbeit abbrechen und späte Ergebnisse verwerfen. Vor jedem Dispatch aktuelle Generation prüfen. Veraltete Skill-Verweise neu laden. Rollback revalidiert den vollständigen alten Stand gegen die heutige Policy. Keine automatische Rücknahme externer Effekte oder inkompatibler Datenmigrationen.
+
+#### 12.2.3 Lernpfad
+
+Der [Autorenskill](skills/plugin-author/SKILL.md) ist eine Anleitung zum Entwickeln. Der eingebettete Begleit-Skill erklärt ausschließlich die Nutzung. Für ihn gelten Progressive Disclosure und die effektive Plugin- und Skill-Allowlist. Der Curator darf ihn nicht einzeln ändern, löschen oder archivieren. Eine Korrektur erzeugt eine neue Paketrevision.
+
+Ein direkter Auftrag oder wiederkehrende, verifizierbare Fähigkeitslücken können einen Vorschlag erzeugen. Vorher vorhandene Skills, Tools, MCP und Konfiguration prüfen. Aus verweigerter Berechtigung, fehlendem Secret, Budgetlimit oder Dienstausfall darf kein Ersatz-Plugin entstehen. Idle Dreaming erfasst höchstens einen deduplizierten Kandidaten innerhalb seiner Mikroarbeit. Night Dreaming darf Kandidaten bewerten und einen begrenzten Entwicklungsjob vormerken. Nur ein explizit erlaubter Entwicklungsjob oder direkter Auftrag schreibt Code und Tests in den privaten Entwurfsbereich. Es gelten die vorhandenen Lernjob-Leases, Kostenlimits, Abbruchregeln, Herkunftsfilter und Forget-Invalidierung. Keine rekursive Evidenz aus generiertem Code oder Testläufen. Test und Aktivierung bleiben getrennte Entscheidungen.
+
 ### 12.3 Eval-Harness und Qualitätssicherung
 
 - **Zweck:** `bloodclaw eval run` führt Agent-Evaluationsfälle (JSON-Trace-Fixtures) durch den **echten Agent-Loop** und **echte Tools** mit Mock-Provider und prüft deklarative Erwartungen. Damit werden Tool-Dispatch, Multi-Turn-Reihenfolge, Antwortformate und Verweigerungen gegen Regressionen abgesichert.

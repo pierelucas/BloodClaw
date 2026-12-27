@@ -91,6 +91,20 @@ Beispiel mit bereits eingerichteten Aliasen. `/model role decision router-local`
 | `/channels`, `/platforms`, `/platform`, `/gateway` | Adapterstatus anzeigen, mit Betriebsrecht einzelne Adapter pausieren oder fortsetzen |
 | `/approvals pending`, `/approve <id> once/session`, `/deny <id>` | Gebundene Entscheidung. Ohne ID nur bei genau einem passenden offenen Vorgang. Always gilt höchstens für die Session und nie bei always_ask. |
 
+## Plugins
+
+Geplante Gateway-Befehle. `/plugin` ist Alias für `/plugins`. Verwaltung erfordert eine berechtigte Betreiberoberfläche. Im privaten Chat dürfen berechtigte Nutzer die sichtbaren Plugins abfragen und Entwürfe anfordern.
+
+| Befehl | Wirkung |
+|---|---|
+| `/plugins`, `/plugins list`, `/plugins inspect <Name>` | Manager bzw. gefilterte Paketdetails samt Nutzungsskill anzeigen |
+| `/plugins create <Aufgabe>`, `/plugins drafts` | Entwurf mit Begleit-Skill anfordern bzw. Vorschläge prüfen |
+| `/plugins install <Name>`, `/plugins update <Name>`, `/plugins reload <Name>` | Lokalen Ordner einlesen, Kandidaten vergleichen oder erneut prüfen. Keine implizite Aktivierung. |
+| `/plugins audit <Name>`, `/plugins test <Name>` | Prüfbericht bzw. gesondert autorisierten Sandbox-Test anfordern |
+| `/plugins enable <Name>`, `/plugins disable <Name>` | Freigabedialog für konkrete Revision öffnen oder Plugin einschließlich Skill sperren |
+| `/plugins rollback <Name> <Revision>`, `/plugins remove <Name>` | Frühere Generation zur Prüfung vorlegen bzw. deaktivieren und archivieren |
+| `/skill <Name> [Aufgabe]` | Zugehörige Anleitung über den normalen Skill-Pfad laden. Keine zusätzlichen Rechte. |
+
 ## MCP und GitHub
 
 Die Manager öffnen sich in TUI und aktivierter Web-UI. In autorisierten privaten Kanalchats zeigt der nackte Befehl eine gefilterte Übersicht. Profile, Rechte und Bindungen nur in den Verwaltungsoberflächen ändern. Secret-Werte sind keine Argumente.
@@ -149,7 +163,7 @@ Die Manager öffnen sich in TUI und aktivierter Web-UI. In autorisierten private
 | `/checkpoints`, `/rollback <Handle>` | Gesicherte Projektänderungen anzeigen oder Rücknahme mit Konfliktprüfung vorbereiten. Keine Rücknahme externer Aktionen. |
 | `/browser status`, `/browser open <URL>`, `/browser stop` | Optionalen isolierten Browser prüfen, erlaubte Seite öffnen oder Profil schließen. Nur mit freigegebenem Adapter. |
 | `/tools`, `/toolsets`, `/allowlist`, `/pair` | Effektive Werkzeuge bzw. Zugriffsliste und Gerätepaarung prüfen. Änderungen nur über autorisierte Verwaltung. |
-| `/config`, `/plugin`, `/plugins`, `/reload` | Redigierte Konfiguration und Komponenten prüfen. Änderungen mit validiertem Diff. Kein Secret-Import aus Chattext. |
+| `/config`, `/reload` | Redigierte Konfiguration und Komponenten prüfen. Änderungen mit validiertem Diff. Kein Secret-Import aus Chattext. |
 | `/login`, `/connectors`, `/restart`, `/update` | Lokale Betreiberoberfläche für Anmeldung, Konten, kontrollierten Neustart oder Updateprüfung |
 | `/debug`, `/diagnostics`, `/egress`, `/dashboard` | Lokale Diagnose, Netzwerkstatus und Übersicht. Kein automatischer Upload. |
 | `/backup`, `/snapshot`, `/snap`, `/import` | Lokale Sicherung oder geprüften Import vorbereiten. Vollständiges Restore nur per Betreiber-CLI. |

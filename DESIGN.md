@@ -529,6 +529,17 @@ Unter **Einstellungen → Integrationen → GitHub** Verbindung über GitHub App
 
 Die Projektansicht bietet Repository-Auswahl, Branches, Dateien, Issues, Pull Requests, Checks und Actions. PR-Details zeigen Basis, Head, Diff, Review- und Prüfstatus. Vor einer Aktion erscheint die Vorschau aus ARCHITECTURE.md §12.1.2. Nach Erfolg den von GitHub bestätigten Link oder Status ausgeben. Bei unklarem Ausgang einen Abgleich anbieten. Ein Repository-Wechsel verändert weder lokalen Worktree noch andere Chats.
 
+#### 10.5.3 Plugin-Manager und Begleit-Skills
+
+In TUI und aktivierter Web-UI unter **Einstellungen → Integrationen → Plugins** werden lokale Ordner, Agentenentwürfe und aktive Revisionen unterschieden. Pro Paket sind Herkunft, Agentenzuordnung, Version, Werkzeuge, Begleit-Skill, benötigte Rechte, Teststatus und letzte Änderung sichtbar. Aktiv und zur Prüfung vorgelegt können gleichzeitig unterschiedliche Revisionen sein.
+
+- **Erstellen:** Der Betreiber beschreibt die fehlende Fähigkeit. Der Agent prüft zuerst, ob eine bessere Anleitung für ein vorhandenes Werkzeug reicht. Andernfalls erstellt er im Entwurfsbereich Code, Manifest, Tests und Nutzungsskill. Fehlende SDK-Fähigkeiten meldet er ausdrücklich.
+- **Prüfen:** Die Ansicht zeigt die Änderungen an Code und Anleitung nebeneinander, Beispielaufruf und erwartete Antwort, zusätzliche Datenziele und Rechte sowie echte Testresultate. Fehlende Ergebnisse sind als ungeprüft gekennzeichnet. Änderungen anfordern, ablehnen oder für ausgewählte Agenten freigeben.
+- **Benutzen:** Beispiel `/skill word-count eins zwei drei`. Der Skill erklärt die Zählregel und den Aufruf von `word-count__count_words`. Der Agent meldet erst nach erfolgreichem Tool-Aufruf die Zahl. Ein deaktiviertes Plugin taucht weder im Skill-Picker noch im Tool-Angebot auf.
+- **Aktualisieren:** Dateiänderungen erzeugen eine neue prüfbare Revision. Die bisherige zulässige Version bleibt bis zum bestätigten Wechsel aktiv. Hot-Reload und Rollback wechseln Plugin und Anleitung gemeinsam. Entfernen zeigt abhängige Jobs und archiviert über die Verwaltung, ohne Nutzerdaten automatisch zu löschen.
+
+**Stand:** Entwurfsgenerator, statische Prüfung und ein ausführbares SDK-Beispiel sind vorhanden. Diese Managerabläufe einschließlich Dreaming, Sandbox-Worker, Freigaben und Hot-Reload beschreiben die geplante Laufzeit.
+
 ### 10.6 Eval-Harness
 - **`bloodclaw eval run [--suite <dir>] [--mode replay|live] [--format json]`** führt JSON-Trace-Fixtures durch den echten Agent-Loop und echte Tools mit Mock-Provider aus und prüft deklarative Erwartungen.
 - `replay` ist deterministisch, kostenlos und das CI-Gate (`tests/fixtures/traces`, Exit-Code `0` nur bei 100 % Erfolg, sonst `1`). `live` läuft nur opt-in mit `BLOODCLAW_TEST_*`-Credentials und nie in CI.
@@ -632,6 +643,13 @@ Die Konfiguration wird atomar und owner-only geschrieben; Environment-Overrides 
 | Projektdateien | Nach Agentenänderung eine Nutzeränderung ergänzen. Rollback verweigert Überschreiben und hält Staging unverändert. Erfolgsfall mit unveränderter Nachrevision prüfen. |
 | Medien und Browser | Gescanntes PDF, übergroßes Archiv und externe Tabellenreferenz testen. In isoliertem Browser Weiterleitung auf nicht erlaubtes Ziel, geändertes Formular und Stopp während Upload prüfen. Kein unfreigegebener Versand. |
 | Datensicherung | Mit realer SQLite-WAL sichern, danach Quelle vergessen und Grant widerrufen. Restore darf beides nicht reaktivieren. Manipuliertes Archiv, fehlender Löschstand und fehlgeschlagene Migration lassen den bisherigen Bestand unverändert. |
+
+### Plugin-Abnahme
+
+- CLI in leerem Verzeichnis starten, neues Paket prüfen und erneute Anlage ohne Überschreiben ablehnen. Veralteter Tool-Verweis, fehlende Anleitung, Link, unzulässige Rechte und unbekannter Handler scheitern, ohne Plugin-Code zu importieren.
+- Mit realer Worker-Isolation und SQLite prüfen, dass ein fehlerhaftes Update die aktive Version erhält. Bei gültigem Update parallel laufenden Aufruf und neuen Turn beobachten. Kein gemischter Stand von Tool und Anleitung, kein Gateway-Neustart. Rollback und Widerruf während eines Aufrufs prüfen.
+- In TUI und Web-UI Entwurf vergleichen, Änderungen ablehnen und erneute Freigabe nach geänderter Anleitung verlangen. Nach Entfernung sind alte Auswahlkarten wirkungslos.
+- Lerntrace mit wiederholtem Bedarf erzeugt höchstens einen Kandidaten. Ein abgelehnter Tool-Aufruf erzeugt keinen. Nutzerunterbrechung und Forget verhindern Veröffentlichung. Kein Lernjob darf eigene Tests als Betreiberfreigabe verwenden.
 
 ### Weitere Akzeptanzkriterien
 
