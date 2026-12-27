@@ -15,6 +15,8 @@ Für Dreaming ist die letzte dokumentierte OpenClaw-Spezifikation (`v2026.12.15`
 
 ## Muss-Anforderungen
 
+- **SSH-Geräte und Secret-Manager:** Das Gateway verwaltet dauerhaft verifizierte Geräteprofile und optional dauerhafte SSH-Verbindungen. Ein verbundenes Gerät erteilt keine Ausführungsrechte. Nur explizit gebundene Ziele und isolierte Remote-Worker sind zulässig. Keine automatische Auftragswiederholung nach Verbindungsverlust. Zugangsdaten ausschließlich über zweckgebundene Secret-Referenzen im Gateway beziehen. Widerruf wirkt auch auf offene Verbindungen und ausstehende Aktionen (ARCHITECTURE.md §§3.9–3.10).
+
 - **Workspace und Befehle:** Pro Agent und Eigentümer einen privaten Arbeitsbereich nach ARCHITECTURE.md §14 führen. Manuelle Skill-Erstellung und Bearbeitung sind Pflicht. Telegram nutzt das Kurzmenü und die Dialoge aus DESIGN.md §3. Der [Befehlskatalog](COMMANDS.md) konkretisiert DESIGN.md §12. Alle Oberflächen und Aliase verwenden denselben Dispatcher. Kein Befehl darf Herkunft, Freigaben, Isolation oder Budget umgehen.
 
 - **Deployment:** Nativ oder in Kiri. In beiden Varianten bleiben Gateway und Tool-Worker getrennt. Details in ARCHITECTURE.md, Abschnitt 14.

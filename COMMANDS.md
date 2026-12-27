@@ -70,6 +70,18 @@ Bei Telegram wird aus einem Bindestrich im registrierten Namen ein Unterstrich. 
 | `/platforms`, `/platform`, `/gateway` | Adapterstatus anzeigen, mit Betriebsrecht einzelne Adapter pausieren oder fortsetzen |
 | `/approvals pending`, `/approve <id> once/session`, `/deny <id>` | Gebundene Entscheidung. Ohne ID nur bei genau einem passenden offenen Vorgang. Always gilt höchstens für die Session und nie bei always_ask. |
 
+## Geräte und Zugangsdaten
+
+| Aufruf | Wirkung und Grenze |
+|---|---|
+| `/devices`, `/devices list`, `/devices status [Alias]` | Im autorisierten privaten Chat freigegebene SSH-Ziele, Modi und Status ansehen. Keine Verbindungsdaten im Chat. |
+| `/devices use <Alias> <Aufgabe>` | Ziel einmalig an diese Anfrage binden. Keine automatische Freigabe und kein Wechsel der Session. |
+| `/devices add`, `/devices verify <Alias>`, `/devices connect <Alias> [persistent]`, `/devices disconnect <Alias>`, `/devices remove <Alias>` | Nur lokale Betreiber-TUI. Ohne Zusatz öffnet Connect eine Verbindung bei Bedarf. Disconnect deaktiviert auch Reconnect. |
+| `/secrets`, `/secrets list`, `/secrets status <Handle>`, `/secrets audit` | Nur lokale Betreiber-TUI. Metadaten, fehlende Bindungen und offene Widerrufe prüfen. |
+| `/secrets add`, `/secrets test <Handle>`, `/secrets rotate <Handle>`, `/secrets revoke <Handle>`, `/secrets remove <Handle>` | Geschützten lokalen Dialog öffnen. Keine Werte als Argumente, keine Ausgabe gespeicherter Werte. |
+
+`/pair` bleibt für Kanal- und Gerätepairing am Gateway zuständig. `/devices` verwaltet ausgehende SSH-Ziele. Das kurze Telegram-Menü bleibt unverändert. `/commands` zeigt berechtigten Nutzern die Geräteauswahl.
+
 ## Betrieb und lokale Oberfläche
 
 | Aufruf oder Alias | Wirkung und Grenze |

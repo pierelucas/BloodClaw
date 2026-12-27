@@ -152,6 +152,21 @@ Jeder Agent nutzt ein benanntes Risk-Profil:
 - **Tool-Receipts:** Erfolgreiche Tool-Aufrufe können mit einem HMAC-SHA256-Receipt (flüchtiger In-Memory-Key) an das Ergebnis angehängt werden, damit fabrizierte Tool-Behauptungen auffallen. Receipts entstehen nur bei Erfolg, sind kein Audit-Log, keine Freigabe und kein persistenter Beweis; sie ersetzen keine Verifikation.
 - **Device-/Pairing-Guard:** Kanal-Pairing und optionales Device-Pairing schützen vor gestohlenen Zugangsdaten.
 
+### 6.5 Geräte per SSH
+
+Unter **Einstellungen → Geräte → SSH-Gerät hinzufügen** wählt der Betreiber Alias, Ziel, Konto und vorhandene Schlüsselreferenz. Die Oberfläche führt durch Hostschlüsselvergleich und Verbindungstest. Sie zeigt getrennt, ob der Host verifiziert, die Anmeldung möglich und der isolierte Worker einsatzbereit ist. Ein normales SSH-Ziel ohne Worker bleibt für Tools gesperrt.
+
+- **Bei Bedarf** speichert das Gerät über Neustarts hinweg. **Dauerhaft verbunden** hält zusätzlich den Transport aktiv und verbindet nach Netzausfällen erneut. **Trennen** deaktiviert auch den automatischen Wiederanlauf. **Entfernen** zeigt abhängige Jobs und fragt vor dem Löschen nach. Betroffene Jobs bleiben blockiert, bis sie ausdrücklich neu zugeordnet werden.
+- Die Geräteansicht zeigt Alias, Modus, Verbindungszustand, letzte erfolgreiche Prüfung, nächsten Versuch und redigierten Sperrgrund. Geräteverwaltung und Hostschlüsselwechsel bleiben lokal.
+- **Einmalige Auswahl:** Im privaten Chat öffnet `/devices` eine gefilterte Liste. In der TUI wird der Alias als bearbeitbarer Zielhinweis eingefügt. Telegram zeigt nach Auswahl eine Vorschau mit Ziel, Aufgabe, Senden und Abbrechen. Ohne Buttons funktioniert `/devices use <alias> <Aufgabe>`. Abbruch, Ablauf oder Sessionwechsel verwerfen die Auswahl. Eine geänderte Auswahl muss erneut validiert werden. Keine Übernahme in die nächste Nachricht.
+- Beispiel mit dem Alias `labor` und der Aufgabe „Zeige den freien Speicherplatz“. Die Freigabekarte benennt Ziel, Operation, Arbeitsverzeichnis und Risiko. Das Ergebnis nennt das tatsächlich verwendete Gerät. Bei Nichterreichbarkeit gibt es eine Fehlermeldung. Der lokale Workspace und die Chat-Voreinstellungen bleiben unverändert.
+
+### 6.6 Secret-Manager
+
+**Einstellungen → Secrets** in der lokalen TUI zeigt ausschließlich berechtigte Handles, Typ, Speicher, Verbraucher, Gültigkeit, letzte Prüfung und Rotationsbedarf. Aktionen sind Anlegen, Referenz verbinden, Testen, Rotieren, Sperren und Entfernen. Eingabe ausschließlich im geschützten lokalen Dialog ohne Echo, History oder Klartextvorschau bzw. direkt beim externen Anbieter. Kein Anzeigen oder Kopieren gespeicherter Werte.
+
+Vor Rotation oder Sperre betroffene Geräte, Kanäle und Provider anzeigen. Nach Sperre lokale Wirkung und Bestätigung des externen Widerrufs getrennt ausweisen. Bei gesperrtem Speicher gezielt zur Entsperrung am Betreibergerät führen. Chat, Telegram und Signal fordern niemals zur Eingabe von Zugangsdaten auf. Fehlgeleitete Eingaben vor Session-Speicherung und Modellaufruf abfangen und zur Rotation auffordern.
+
 ## 7. Automatisches Memory-Management
 
 ### 7.1 Tiers und Ablage
@@ -452,6 +467,8 @@ Die Konfiguration ist typisiert, wird beim Laden validiert und ist die einzige Q
 - `thinking`: Standardmodus, erlaubte Modi (`off`, `low`, `moderate`, `high`, `max`, `ultra`), Defaults pro Agent/Modell
 - `channels`: `telegram`, `signal` mit Pairing/Allowlist, Zugriffsrechten, Approval-Timeout und optionalem Per-Channel-`excluded_tools`
 - `risk_profiles`: Autonomiestufe (`readonly`/`supervised`/`full`), `auto_approve`, `always_ask`, `excluded_tools`, `allowed_tools`, `deny_all_tools`, `approval_preview_chars` (80), `approval_route` (`approver_channel`, `approver_recipient`, `on_no_approver`, `timeout_secs` 120), `workspace_only` (true), `allowed_roots`, `forbidden_paths`, Shell-Policy (`allowed_commands`, `forbidden_commands`, Validator), `env_passthrough`, Sandbox (`sandbox_enabled`, `sandbox_backend = "auto"`), Netzwerk-Allowlist, OTP-Gating; Agenten verweisen per `risk_profile` darauf
+- `devices.ssh` und `secrets` gemäß ARCHITECTURE.md §§3.9–3.10. Standardmäßig keine Remote-Ziele oder Secret-Freigaben. Die Felder beschreiben die geplante Laufzeit.
+
 - `security`: optionale OTP-Regeln (`gated_actions`), `leak_detection` (`enabled`, `sensitivity` 0.0–1.0, `high_entropy_tokens`), Prompt-Injection-Guard; Secrets nur als Referenz/Handle
 - `ui`: Terminal-UI aktiv; Web-UI mit `enabled: false` als Standard
 - `memory`: Core-Budgets, Herkunftsregeln, Suche, `write_approval`, `memory_flush` vor Compaction, Session Search, Benachrichtigungen, optionales `knowledge` (Relationship Memory, `enabled: false`)
@@ -476,6 +493,10 @@ Die Konfiguration ist typisiert, wird beim Laden validiert und ist die einzige Q
 Die Konfiguration wird atomar und owner-only geschrieben; Environment-Overrides gelten nur beim Laden und werden nie zurückgeschrieben. Sicherheitsfehler blockieren den Start. Schema-sichtbare Felder ohne Laufzeitwirkung sind ausdrücklich als reserviert dokumentiert. Secrets werden nicht in der Konfigurationsdatei im Repository abgelegt, sondern aus Umgebung oder sicherem Speicher als Referenz/Handle geladen.
 
 ## 14. Akzeptanzkriterien
+
+- **Geräte:** In TUI und Telegram mit isoliertem SSH-Testserver und synthetischen Konten Auswahl, Abbruch, Zielanzeige und Folgeanfrage ohne Ziel prüfen. Bei Neustart nur persistente Verbindungen öffnen. Mit injizierter Uhr Backoff, manuelles Trennen und Verbindungsverlust nach Dispatch prüfen. Keine doppelte Mutation und kein lokaler Ersatzlauf.
+- **Vertrauensgrenze:** Abweichender Hostschlüssel, nicht erlaubte Zieladresse, fehlender Worker, Pfadausbruch, falscher Absender und veraltete Freigabe müssen vor der betroffenen Aktion scheitern. Bei Hostwechsel keine Client-Authentifizierung.
+- **Secrets:** Nativ und in Kiri mit synthetischem Prüfwert fehlende Pflichtreferenz, falschen Verbraucher, defekten Mount, gesperrten Speicher, fehlgeschlagene Rotation sowie Widerruf während Reconnect testen. Nach Wiederherstellung keine erneute Freigabe. Prüfwert darf weder in Worker-Umgebung, Chat, Transkript, Prompt, Memory, Export, Fehlertext noch Telemetrie vorkommen.
 
 - **Workspace:** Frische und bestehende Installation, unterbrochene Einrichtung und Neustart prüfen. Ein privates Testmerkmal darf nach Wechsel in Gruppe, Topic oder Unteragent weder im Prompt noch in Suche, Export oder Antwort auftauchen.
 - **Skills:** Über TUI und Telegram anlegen, Entwurf wieder öffnen, veröffentlichen, aufrufen, ändern und zurückrollen. Zweiter Editor mit alter Revision, Symlink, ungültiges Frontmatter, gesperrter Skill und abgelaufene Freigabe dürfen die aktive Version nicht verändern.
