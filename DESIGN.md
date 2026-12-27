@@ -69,10 +69,10 @@ Beide Kanäle nutzen denselben Agentenkern. Ein Gespräch kann in der TUI begonn
 | Rolle | UX-Aufgabe |
 |---|---|
 | **Primary** | Standardantworten und Aufgaben. |
-| **Fallback** | Übernimmt transparent bei Ausfall oder Limit von Primary. |
+| **Fallback** | Zeigt die geordnete Ersatzliste für Primary und den tatsächlich verwendeten Kandidaten. |
 | **Utility** | Hilfsaufgaben wie Zusammenfassen, Umformatieren sowie Review-/Curator-Hilfsläufe. |
 | **Embedding** | Semantische Suche in Memory und Skills. |
-| **Decision** | Klassifikation, Routing und Regelprüfung. |
+| **Decision** | Klassifikation und Routingempfehlung ohne Freigaberecht. |
 | **Uncensored** | Nur nach `/uc` oder `/uncensored` in der Session aktiv. |
 | **STT** | Sprache zu Text. |
 | **TTS** | Text zu Sprache. |
@@ -90,6 +90,32 @@ Beide Kanäle nutzen denselben Agentenkern. Ein Gespräch kann in der TUI begonn
 - Abgebrochene Aufrufe werden nie wiederholt; nach sichtbarer Ausgabe oder ausgeführten Tool Calls wird kein Request erneut gesendet. Fehler werden nach Klasse behandelt (Auth, Rate-Limit, Timeout, Kontextüberlauf, Provider-/Policy-Fehler).
 - Kontextbudget und Trimmen richten sich nach dem tatsächlich gewählten Provider/Modell; passt ein Request trotz Trimmen nicht ins Kontextfenster, scheitert er vor dem Dispatch mit klarer Meldung.
 - Benannte Zusatzrouten (z. B. `light`) sind explizit deklariert; ein Modellwechsel dorthin braucht die Freigabe des Agentenprofils. Subagenten können optional auf einer deklarierten Route laufen, bleiben aber in Identität, Policy und Memory-Allowlist des Elternlaufs.
+
+### 4.1 Modellverwaltung
+
+In TUI und aktivierter Web-UI unter **Einstellungen → Modelle**. Die CLI bietet `bloodclaw models list`, `status`, `scan` und `test` mit denselben Berechtigungen. Der Katalog aus ARCHITECTURE.md §5 ist die gemeinsame Quelle.
+
+1. **Anbieter hinzufügen.** Vorlage oder eigenen Endpoint wählen, Region, Tarif, Protokoll und Authentifizierung festlegen. Eine bestehende Secret-Referenz auswählen oder lokal anlegen. Weitere Profile desselben Dienstes sind möglich. Eine verbundene GitHub-App oder eine vorhandene CLI-Anmeldung aktiviert kein Modell.
+2. **Modelle finden.** Profile, Modell-IDs und Aliase durchsuchen. Nach Rolle, lokal/API, Kontext, Preis, Tools, Vision, Thinking, Streaming und Verfügbarkeit filtern. Konfigurierte, noch nicht geprüfte und gesperrte Modelle mit Ursache unterscheiden. Manuelle IDs erlauben. Letzte Aktualisierung und Kosten eines optionalen Testaufrufs anzeigen.
+3. **Als Rolle verwenden.** Für jedes Modell alle kompatiblen Rollen und Hilfsaufgaben anzeigen. Erstes Modell und geordnete Ersatzliste festlegen. Vor dem Speichern Herkunft der Wahl, Datenziel, erwartete Kosten und inkompatible Funktionen anzeigen. Änderungen auf Session, Agent oder globalen Standard begrenzen. Separater Reset pro Ebene mit Vorschau der danach wirksamen Route.
+4. **Lokale Modelle.** Modellordner importieren oder Download bestätigen. Größe, Lizenz, Prüfergebnis, Laufzeit, CPU/GPU, Speicherbedarf und Zustand anzeigen. Laden, testen, entladen und nach Prüfung abhängiger Rollen entfernen. Pro Rolle rein lokalen Betrieb ohne Netzwerk erzwingen können.
+5. **Status.** Gewähltes und tatsächlich verwendetes Modell, Anbieterprofil, Laufzeit, Datenziel, Grund und Dauer des letzten Fallbacks, Kontingent soweit bekannt und Kosten anzeigen. Kontoidentitäten und Schlüssel bleiben verborgen. Bei Wechsel zum externen Dienst die betroffenen Datenarten benennen.
+
+**Im Chat** führt die Auswahl von der Rolle über Anbieter zu paginierten Modellen. Telegram bietet Zurück, Weiter, Status und Default. Ohne Buttons funktioniert derselbe Ablauf per Text. Modellnamen und Aliase bleiben bei Katalogänderungen eindeutig. Eine alte Auswahlkarte darf keine geänderte Zuordnung aktivieren. Neue Sessions übernehmen den Agentenstandard. Ein Wechsel des Chatmodells lässt Spezialrollen und Websuche unverändert.
+
+### 4.2 Unabhängige lokale und entfernte Modelle
+
+Beispiel für einen Laptop mit externem Chatmodell und lokal verarbeiteten Hilfsaufgaben. Die Kombination ist frei wählbar und kein Installationsstandard.
+
+| Aufgabe | Beispielwahl | Optionale Alternative |
+|---|---|---|
+| Primary | OpenCode Go mit einem freigegebenen Chatmodell | DeepSeek API als expliziter Fallback |
+| Decision | Quantisierter ONNX-Klassifikator auf CPU | API-Modell mit festem Ausgabeschema |
+| Embedding | Lokaler mehrsprachiger ONNX-Encoder | DeepInfra mit eigenem kompatiblen Index |
+| STT | Lokales Whisper-Modell | Explizit erlaubte Transkriptions-API |
+| TTS | Lokale deutsche Piper-Stimme | Freigegebene Stimme über ElevenLabs |
+
+Die Eingabe einer Sprachnachricht kann lokal transkribiert werden, während der Text anschließend an ein externes Chatmodell geht. Die Oberfläche zeigt beide Datenwege getrennt. Für vollständig lokalen Betrieb müssen auch Chat, Hilfsaufgaben und Fallbacks lokal gebunden sein. Bei ausgeschalteter TTS bleibt die Textantwort erhalten.
 
 ## 5. Thinking Modes
 
@@ -202,7 +228,7 @@ Bei der ersten privaten Einrichtung fragt der Assistent nach Name, Ton, Emoji un
 - **Core-Budgets (Startwerte, konfigurierbar):** `MEMORY.md` 2.200 Zeichen, `USER.md` 1.375 Zeichen. Läuft ein Schreibzugriff über das Budget, meldet das Werkzeug einen Fehler; der Agent muss selbst verdichten oder entfernen. Es werden nie still Einträge verworfen.
 
 ### 7.3 Abruf
-- **Immer aktiv, ohne Modellaufruf:** Sessionstart lädt den Core; Suche kombiniert semantische (`Embedding`) und Keyword-/Volltextsuche; Ranking nutzt Relevanz, Alter (Halbwertszeit 30 Tage) und Wichtigkeit (1–10).
+- **Abruf:** Sessionstart lädt den Core ohne Modellaufruf. Die Volltextsuche funktioniert ohne Modell. Bei aktiver semantischer Suche wird der Query-Vektor über die konfigurierte Embedding-Route erzeugt. Das Ranking nutzt Relevanz, Alter (Halbwertszeit 30 Tage) und Wichtigkeit (1–10).
 - **Trigger:** Core-Einträge können Trigger-Begriffe tragen; passende Einträge werden als versteckter Kontext eingeblendet, maximal drei pro Turn.
 - **Aktives Nachschlagen:** Verweist die Nachricht auf Vergangenes und liefert die Standardsuche keinen starken Treffer, läuft eine tiefere Suche vor der Antwort (konfigurierbar `auto`/`always`/`off`).
 - **Projektbezug:** Erinnerungen werden mit dem aktuellen Git-Projekt getaggt und bei der Suche bevorzugt; projektübergreifend gelten `USER.md` und Standing Intents.
@@ -487,7 +513,7 @@ Der [vollständige Befehlskatalog](COMMANDS.md) ergänzt die folgenden BloodClaw
 Die Konfiguration ist typisiert, wird beim Laden validiert und ist die einzige Quelle der Wahrheit. Sie umfasst mindestens:
 
 - `gateway`: Bindung (Standard Loopback), Authentifizierung, Rollen/Grants, erlaubte Methoden
-- `providers` / `models`: Provider-Profile mit Typ, Endpoint, Credentials-Referenz, Modell, deklarierten Capabilities, Kontextfenster/Limits und geordneter Fallback-Kette; Rollen `primary`, `fallback`, `utility`, `embedding`, `decision`, `uncensored`, `stt`, `tts`; optionale deklarierte `model_routes` (z. B. `light`)
+- `providers` / `models`: Profile, Katalog, Aliase, Rollen, Hilfsaufgaben und lokale Laufzeiten nach ARCHITECTURE.md §5.2–5.4 mit geordneter Fallback-Kette; Rollen `primary`, `fallback`, `utility`, `embedding`, `decision`, `uncensored`, `stt`, `tts`; optionale deklarierte `model_routes` (z. B. `light`)
 - `thinking`: Standardmodus, erlaubte Modi (`off`, `low`, `moderate`, `high`, `max`, `ultra`), Defaults pro Agent/Modell
 - `channels`: `telegram`, `signal` mit Pairing/Allowlist, Zugriffsrechten, Approval-Timeout und optionalem Per-Channel-`excluded_tools`
 - `risk_profiles`: Autonomiestufe (`readonly`/`supervised`/`full`), `auto_approve`, `always_ask`, `excluded_tools`, `allowed_tools`, `deny_all_tools`, `approval_preview_chars` (80), `approval_route` (`approver_channel`, `approver_recipient`, `on_no_approver`, `timeout_secs` 120), `workspace_only` (true), `allowed_roots`, `forbidden_paths`, Shell-Policy (`allowed_commands`, `forbidden_commands`, Validator), `env_passthrough`, Sandbox (`sandbox_enabled`, `sandbox_backend = "auto"`), Netzwerk-Allowlist, OTP-Gating; Agenten verweisen per `risk_profile` darauf
@@ -520,6 +546,11 @@ Die Konfiguration ist typisiert, wird beim Laden validiert und ist die einzige Q
 Die Konfiguration wird atomar und owner-only geschrieben; Environment-Overrides gelten nur beim Laden und werden nie zurückgeschrieben. Sicherheitsfehler blockieren den Start. Schema-sichtbare Felder ohne Laufzeitwirkung sind ausdrücklich als reserviert dokumentiert. Secrets werden nicht in der Konfigurationsdatei im Repository abgelegt, sondern aus Umgebung oder sicherem Speicher als Referenz/Handle geladen.
 
 ## 14. Akzeptanzkriterien
+
+- **Modellauswahl:** TUI, Web-UI und Telegram mit zwei Profilen desselben Anbieters prüfen. Alias, Modell-ID mit weiteren Schrägstrichen, Runtime-Wechsel, Rollenfilter, veraltete Auswahlkarte, fehlende Rechte für globalen Wechsel und Reset nach geänderter Vorgabe abdecken. Herkunft der wirksamen Wahl kontrollieren.
+- **Routing:** Mit simulierten APIs Auth-Profilwechsel, 429 mit Cooldown, strikte Einzelwahl, Kosten je Versuch und geordnete Fallbacks prüfen. Bei Cancel, Teilausgabe oder ausgeführtem Tool keine zweite Anfrage. Fehlende Vision- oder Tool-Fähigkeit muss vor Versand auffallen.
+- **Lokale Modelle:** Für Decision, Embedding, STT und TTS je einen CPU-Lauf mit kleinem lokalem Testartefakt und einen simulierten API-Lauf prüfen. Bei gesperrtem Netzwerk einschließlich DNS keine externe Anfrage im lokalen Modus. Ungültige Prüfsumme, fehlende Laufzeit, Speichergrenze, Timeout, Abbruch und deaktivierte externe Weitergabe abdecken. Decision darf keine verweigerte Aktion freigeben.
+- **Index und Audio:** Mit echter SQLite-Datenbank zwei gleich große inkompatible Vektorräume, unterbrochene Neuindizierung und Forget während des Aufbaus prüfen. Bei Telegram und Signal Transkription, Textantwort, hörbare Ausgabe, Abbruch und Bereinigung temporärer Medien nachweisen. Nur finales STT darf einen Turn auslösen.
 
 - **MCP-Manager:** In Textual bei 80×24 und 120×40 sowie im aktivierten Browser bei 390 und 1280 Pixel Breite Profil anlegen, testen, gezielt zuweisen, ändern und entfernen. In der zweiten Oberfläche dieselbe Revision nachweisen. Konkurrenzkonflikt, CSRF, fehlende Rolle, deaktivierte Web-UI, fehlende Sandbox, ungültige URL, Schemawechsel, Timeout und Widerruf bei laufendem Aufruf prüfen.
 - **GitHub:** Mit simulierten API- und MCP-Gegenstellen denselben erlaubten Lesezugriff und dieselben Verbote für fremdes Repository, fremden Fork, direkte Änderung von main und fehlende Freigabe prüfen. Geänderte Head-SHA invalidiert die Bestätigung. Nach verlorener Antwort auf PR-Erstellung darf kein zweiter PR entstehen. Kein automatischer Merge bei grünen Checks. Bei deaktiviertem MCP bleibt der native Adapter nutzbar.

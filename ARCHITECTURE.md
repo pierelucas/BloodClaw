@@ -247,24 +247,91 @@ Zwei getrennte Tool-Handler nutzen die reguläre Dispatch-, Freigabe- und Abbruc
 | Rolle | Zweck |
 |---|---|
 | **Primary** | Standardmodell für normale Aufgaben und Antworten. |
-| **Fallback** | Ausweichmodell bei Ausfall, Timeout, Limit oder Qualitätsfehler des Primary-Modells. |
+| **Fallback** | Geordnete Ersatzliste für Primary bei zulässigen Fehlern gemäß §5.3. |
 | **Utility** | Routineaufgaben wie Zusammenfassen, Umformatieren, Extrahieren, Hintergrundtext sowie Curator-/Review-Hilfsläufe. |
 | **Embedding** | Vektorisierung für semantische Memory-Suche, Skill-Suche und Deduplizierung. |
-| **Decision** | Klassifikation, Routing, Richtlinienprüfung und Auswahl von Modus, Werkzeugen oder Eskalationsstufen. |
+| **Decision** | Klassifikation und Vorschläge für Routing, Modus, Werkzeuge oder Eskalation. Die Policy entscheidet ausschließlich im Code. |
 | **Uncensored** | Optionale Modellrolle für explizit freigeschaltete Sessions; standardmäßig aus, Aktivierung per `/uc` oder `/uncensored`. |
 | **STT** | Speech-to-Text für Sprachnachrichten und Audioeingaben. |
 | **TTS** | Text-to-Speech für Sprachantworten. |
 
-Der Model Router kapselt Provider-Details. Jede Rolle ist unabhängig konfigurierbar; nicht belegte Rollen fallen auf eine dokumentierte Standardroute zurück. Fallbacks werden im Status sichtbar gemacht.
+Der Model Router kapselt Provider-Details. Jede Rolle ist unabhängig konfigurierbar. Bei fehlender Belegung gilt die explizite Ausfallregel aus §5.4. Fallbacks werden im Status sichtbar gemacht.
 
 ### 5.1 Provider-Routing und Capabilities
 
-- **Provider-Profile:** Jeder Provider ist als Profil mit Typ, Endpoint, Credentials-Referenz, Modell, deklarierten **Capabilities** (z. B. Tools/Function-Calling, Vision, Reasoning/Thinking-Stufen, Streaming, Kontextfenster, Embeddings) und Limits (Kontext, Ausgabe, Rate, Timeout) konfiguriert. Unbekannte oder nicht deklarierte Capabilities werden nicht angenommen; ein explizit angeforderter, nicht unterstützter Modus wird abgelehnt.
+- **Provider-Profile:** Jeder Provider ist als Profil mit Typ, Endpoint oder lokaler Laufzeit, optionaler Credentials-Referenz, Modellkatalog, deklarierten **Capabilities** (z. B. Tools/Function-Calling, Vision, Reasoning/Thinking-Stufen, Streaming, Kontextfenster, Embeddings) und Limits (Kontext, Ausgabe, Rate, Timeout) konfiguriert. Unbekannte oder nicht deklarierte Capabilities werden nicht angenommen; ein explizit angeforderter, nicht unterstützter Modus wird abgelehnt.
 - **Rollen und Routen:** Modellrollen zeigen auf Provider-/Modellkandidaten mit geordneter Fallback-Kette. Zusätzliche benannte Routen (z. B. `light` für günstigere Modelle) sind explizit deklariert; ein nicht deklarierter Hinweis wird abgelehnt statt still auf das Elternmodell zurückzufallen. Ein Modellwechsel über eine Route braucht die Freigabe des Elternprofils (Tool-/Modellwechsel-Freigabe) und darf nicht gegen eine `always_ask`-Regel verstoßen.
 - **Fehlerklassifikation:** Fehlgeschlagene Versuche werden unterschieden (z. B. Auth, Rate-Limit, Timeout/Netzwerk, Kontextüberlauf, Providerfehler, Inhalts-/Policy-Fehler). **Abgebrochene Aufrufe werden nie wiederholt.** Nach bereits sichtbarer Ausgabe oder ausgeführten Tool Calls wird kein Request erneut gesendet; ein Retry ist nur vor der ersten beobachtbaren Nebenwirkung zulässig.
 - **Kontextbudget:** Pro Route wird das effektive Kontextbudget aus Modell-/Profil-Kontextfenster und Konfiguration aufgelöst. Die History wird vor dem Aufruf und zwischen Tool-Schleifen auf dieses Budget getrimmt; ein Request, der die Modellkapazität überschreitet, scheitert vor dem Dispatch (Abschnitt 7.8).
 - **Attribution:** Requested Provider/Modell und tatsächlich bedienender Provider/Modell werden getrennt in Ereignissen, Kostenzeilen und Statusanzeige geführt. Ein Fallback ist transparent; ein Provider-Wechsel in einer Subagenten-/Delegationskette bleibt innerhalb der erlaubten Provider-Allowlist des Elternlaufs.
 - **Subagenten-Routen:** Ein Subagent kann optional auf einer deklarierten Route laufen; er behält Identität, Workspace, Policy und Memory-Allowlist des Elternlaufs. Die Route muss existieren und vom Elternprofil freigegeben sein (`model_switch` nicht in `always_ask`, Allowlist beachtet).
+
+### 5.2 Anbieter, Modelle und Laufzeiten
+
+**Planungsstand.** Die folgenden Anbieter sind Integrationsziele. Ein Eintrag im Katalog ist weder ein eingerichteter Zugang noch ein Nachweis der Unterstützung. Das Gateway bietet ein Modell erst nach Prüfung der konkreten Kombination aus Adapter, Zugriff, Modell, Rolle und Policy an.
+
+| Kanonische Quelle | Inhalt |
+|---|---|
+| `providers.<profil>` | Eindeutiger Profilname, Adapter, Betriebsart, erlaubter Endpoint oder lokales Worker-Profil, geordnete Auth-Referenzen, Region, Limits, Preistabelle und Discovery-Regeln |
+| `models.catalog` | Explizite Modellangaben je Profil und Modell-ID, Laufzeitvarianten, Modalitäten, Kontext- und Ausgabelimits, Thinking-Stufen, Tool- und Streaming-Verträge, Kosten und lokale Artefaktreferenz |
+| `models.aliases` | Eindeutiger Kurzname für eine konkrete Modellreferenz. Keine rekursiven Aliase, keine Überschreibung reservierter Befehle. |
+| `models.roles` und Agenten-Overrides | Standardroute je Rolle mit geordneten Alternativen, erlaubten Modellen, Datenzielen und Kostenrahmen. Die Rolle Fallback bezeichnet die Ersatzliste von Primary, keine zweite Kopie. |
+| `models.tasks` | Verfeinerung für einzelne Hilfsaufgaben innerhalb der erlaubten Rolle. Nur Abweichungen speichern. |
+| Session-Store | Explizite Auswahl je berechtigter Session und Rolle. Keine Kopie von Credentials, Katalog oder Live-Policy. |
+
+Die Modellreferenz `profil/modell-id` wird nur am ersten Schrägstrich getrennt. IDs wie `router/hersteller/modell` bleiben vollständig erhalten. Mehrere Profile desselben Dienstes dürfen unterschiedliche Konten, Tarife und Endpoints verwenden. API-Key, unterstütztes OAuth, Cloud-Dienstidentität und ausdrücklich erlaubter schlüsselloser lokaler Betrieb sind getrennte Authentifizierungsarten. Secret-Manager und optionale Bitwarden-Bindung gemäß §3.10 verwenden. Keine automatische Übernahme von Browser-, CLI- oder Abonnementzugängen. Anmeldeverfahren nur bei offiziell für diese Anwendung erlaubter Nutzung. Bei unterschiedlichen Abrechnungswegen den gewählten Weg vor der Auswahl anzeigen.
+
+#### Anbieterziele und Protokolle
+
+| Gruppe | Vorzusehende Profile |
+|---|---|
+| Direkte Modell-APIs | OpenAI, Anthropic, Google Gemini, xAI, Mistral, DeepSeek, Cohere, Perplexity, Meta, Liquid AI |
+| Regionale und Coding-Angebote | Z.AI/GLM, Moonshot/Kimi und Kimi Coding, MiniMax, Alibaba Cloud/DashScope/Qwen mit Coding- und Token-Plan, Tencent TokenHub und TokenPlan, Xiaomi MiMo, StepFun, BytePlus, Volcengine, Qianfan, LongCat. Internationale und chinesische Endpoints getrennt halten. |
+| Entwicklerzugänge | OpenCode Go und Zen, CommandCode, Kilo Code, Nous Portal, GitHub Copilot, OpenAI Codex, Google AI und weitere offiziell unterstützte Login-Varianten. GitHub-Repository-Zugriff erteilt keinen Modellzugriff. |
+| Inferenzdienste | DeepInfra, Groq, Cerebras, Fireworks, Together, Hugging Face Inference, NVIDIA NIM, NovitaAI, GMI Cloud, Nebius, Chutes, Featherless, Arcee, Baseten, Venice, Ollama Cloud, Synthetic, Abliteration, Actual Computer |
+| Cloud und Routing | AWS Bedrock einschließlich Mantle, Azure OpenAI und Foundry, Google Vertex AI, OpenRouter, Vercel AI Gateway, Cloudflare AI Gateway, Requesty, Ramp Router, ClawRouter, LiteLLM, Bifrost |
+| Eigene Endpoints | Ollama, LM Studio, llama.cpp Server, vLLM, SGLang, LocalAI, MLX/OMLX, selbst gehostetes NIM und benutzerdefinierte kompatible Endpoints |
+
+Gemeinsame Adapter für OpenAI Chat Completions, Responses, Anthropic Messages, Gemini und Ollama sowie eigene Adapter für abweichende Cloud-Signaturen und Modalitäten. Kompatible Endpoints mit expliziter Basis-URL, erlaubten Parametern, Modellliste und Capability-Profil einrichten. Ein HTTP-Erfolg allein beweist weder Tool-Support noch korrekte strukturierte Antworten. Kein beliebiger Code, keine frei interpolierten Auth-Header und keine beliebigen URLs aus Modelltext. Weitere Anbieter über geprüfte Adapter ergänzen, ohne einen neuen Kernzweig pro Marke einzubauen.
+
+**Discovery.** Nur konfigurierte Ziele abfragen, nie das LAN durchsuchen. Statische Vorgaben, explizite Modell-IDs für Dienste ohne Listen-API und optional abgefragte Metadaten zusammenführen. Konfiguration begrenzt die Auswahl, erkannte Einschränkungen verengen sie weiter. Frische, Ursprung und letzte erfolgreiche Aktualisierung anzeigen. Bei Fehler letzten Katalog als veraltet markieren. Keine erneute Freigabe widerrufener Modelle durch Cache. Entfernte IDs und unbekannte Capabilities nicht still ersetzen. Getrennte Prüfungen für Metadaten und kostenpflichtige Inferenz. Letztere nur nach bewusster Bestätigung mit synthetischen Eingaben.
+
+### 5.3 Auflösung und Failover
+
+1. Autorisierte Einmalauswahl für den Auftrag, dann Sitzungswahl der Rolle, aufgabenspezifische Zuordnung, Agentenstandard und globalen Rollenstandard prüfen. Eine explizit unzulässige Wahl scheitert. `default` entfernt nur den Override im gewählten Geltungsbereich. Keine stillen Defaults aus der Reihenfolge des Katalogs.
+2. Hilfsaufgaben unterstützen `auto` (Rollenstandard), `main` (kompatibles Primary-Modell innerhalb derselben Datenfreigabe) oder eine feste Referenz. Beispiele sind Titel, Kompression, Bildanalyse, Review, Curator, Idle- und Night-Dreaming, MCP-Routing und gesprochene Dialogantworten. Bildanalyse erfordert Vision. Der Dialogtext für Sprache ist von STT und TTS getrennt. Keine automatische Freigabe durch ein Approval-Modell.
+3. Vor jedem Versuch Eingabeart, Toolbedarf, Schema, Kontext, Thinking, Limits, Zielregion, Agenten- und Kanalrechte, Budget und erlaubte Datenweitergabe prüfen. Der an der Quelle erlaubte Datenumfang darf nur kleiner werden. Keine Weitergabe lokaler Inhalte an fremde Dienste aufgrund von `auto`, Kontoanmeldung oder Fallback. Uncensored bleibt ausschließlich über die bestehende Sitzungsaktivierung erreichbar.
+4. Bei automatisch gewählten Routen erst ausdrücklich zugelassene gleichwertige Auth-Profile desselben Dienstes, dann geordnete, kompatible Ersatzmodelle versuchen. Jeder konkrete Kandidat höchstens einmal pro Anfrage, mit Gesamtdeadline und begrenzter Versuchsanzahl. Keine Rotation zum Umgehen von Kontingenten. Temporäre Netzwerkfehler, 429 und 5xx mit Cooldown und Retry-After behandeln. Bei 401/403 die betroffene Bindung sperren und melden. Bei Abbruch, Policy-Ablehnung, nicht genehmigter Datenweitergabe oder bereits sichtbarer Ausgabe bzw. Tool-Wirkung keine Wiederholung. Eine explizite Modellwahl bleibt standardmäßig fest, außer der Nutzer aktiviert die angezeigte Ersatzkette ausdrücklich.
+5. Wechsel ab dem nächsten Turn anwenden. Vor kleinerem Kontextfenster Folgen prüfen und erforderliche Verdichtung mit Memory-Flush bestätigen lassen. Kein automatischer Wechsel mitten in einem Tool-Paar. Kosten und Fehlversuche je tatsächlichem Profil erfassen. Audiosekunden und Zeichen separat ausweisen, lokale Ressourcenzeiten nicht als API-Token schätzen.
+
+### 5.4 Lokale und entfernte Inferenz
+
+Die Betriebsarten `local_worker`, `self_hosted` und `api` sind pro Kandidat unabhängig wählbar. Die Datenregel `local_only` erlaubt ausschließlich den isolierten Worker ohne Netzwerk. Ein eigener HTTP-Server ist ein explizit freizugebendes Ziel, auch auf Loopback. Externe Fallbacks benötigen pro Rolle eine ausdrückliche Freigabe für Datenart und Ziel. Bei Wechsel von lokal zu extern vor der ersten Übertragung Ziel und Datenumfang bestätigen oder eine vorab erteilte, exakt passende Betreiberfreigabe nachweisen. Ohne diese Freigabe im Hintergrund aussetzen.
+
+| Rolle | Lokale Adapterziele | API-Adapterziele | Ausfallverhalten |
+|---|---|---|---|
+| Decision | ONNX Runtime für Klassifikatoren, optional lokales GGUF-Modell über llama.cpp | Klassifikations-API oder Chatmodell mit validierter strukturierter Ausgabe | Bei unklarem Resultat deterministische Standardroute ohne zusätzliche Rechte, bei sicherheitsrelevanter Unsicherheit ablehnen |
+| Embedding | ONNX Runtime, Sentence Transformers mit ONNX-Backend, FastEmbed | OpenAI-kompatible Embeddings, DeepInfra, Cohere, Voyage AI, Jina, Gemini, Mistral oder eigene Inferenz-API | SQLite FTS5 sichtbar weiterverwenden und fehlende Vektoren nachholen |
+| STT | sherpa-onnx, faster-whisper, whisper.cpp | Transkriptions-API, etwa OpenAI, Deepgram, Azure Speech, Google Speech oder eigene API | Keine erfundene Transkription. Texteingabe anbieten. |
+| TTS | sherpa-onnx mit kompatiblen Piper- oder Kokoro-Modellen | Sprachsynthese-API, etwa OpenAI, ElevenLabs, Azure Speech, Google Speech, Fish Audio oder eigene API | Textantwort erhalten und Ausfall anzeigen |
+
+Ohne Primary die Einrichtung öffnen. Ohne Fallback nach dem letzten erlaubten Versuch stoppen. Ohne Utility optionale Arbeit zurückstellen, bei erforderlicher History-Kürzung den sichtbaren Whole-Turn-Pfad nutzen. Ohne Uncensored-Profil Aktivierung ablehnen. Kein allgemeiner Rückfall von Spezialrollen auf Primary.
+
+**Lokaler Modellbetrieb.** Nur benötigte optionale Python-Abhängigkeiten installieren. Inferenz in separaten, ressourcenbegrenzten Workern außerhalb des Event-Loops ausführen. Artefaktmanifest mit Modellrevision, Quelle, Lizenzhinweis, Prüfsummen, Tokenizer, Vor- und Nachverarbeitung, Eingabe- und Ausgabetypen sowie unterstützter Hardware prüfen. Keine Ausführung von Modell-Repository-Code, kein automatisches Nachladen. Bezug nach expliziter Auswahl mit Größenanzeige, Download in Staging, Prüfung und atomarer Aktivierung. Bereits vorhandene Artefakte offline importieren. Für Kiri Modellverzeichnis schreibgeschützt nur an den zuständigen Worker geben.
+
+CPU als Basis, optionale Beschleunigung nur bei kompatibler Laufzeit. Quantisierung, Threads, RAM-/VRAM-Grenzen, maximale Parallelität, Warmhalten und Entladen bei Inaktivität pro Worker festlegen. CPU-Rückfall nur bei erlaubter Konfiguration und ausreichendem Budget. Bei Speicherdruck zuerst inaktive Modelle entladen, Hintergrundinferenz abbrechen und verspätete Ergebnisse verwerfen. Ein fehlender Beschleuniger löst keinen Cloud-Wechsel aus.
+
+**Decision.** Modellvertrag mit erlaubten Klassen, Schwelle und explizitem Enthaltungsfall. Ausgabe auf gültige Klasse, endliche Werte und erwartete Form prüfen. Freitext, geringe Konfidenz oder unbekannte Klassen bewirken keine Tool-Ausführung. Nur erforderlichen redigierten Ausschnitt übergeben. Weder Modell noch Confidence dürfen Zugriff, Verifikation, Herkunft oder OTP entscheiden.
+
+**Embedding.** Pro Scope und Vektorraum einen Fingerabdruck aus Modellrevision, Dimension, Tokenizer, Pooling, Normalisierung, Distanzmaß und Query-/Dokumentpräfixen bilden. Leere, nicht endliche oder falsch dimensionierte Vektoren ablehnen. Fallback nur bei nachgewiesen identischem Vektorraum. Andernfalls neuen Index separat und checkpointed aufbauen, mit Testabfragen validieren und atomar umschalten. Bis dahin bisherigen Index nur bei fortbestehender Berechtigung verwenden, sonst FTS5. Keine Mischvergleiche, auch bei gleicher Dimension. Neue und vergessene Quellen in allen Generationen berücksichtigen. Vor Veröffentlichung Tombstones erneut prüfen und alte Generation nach Ablauf des Rollback-Fensters entfernen.
+
+**Sprache.** Bei STT Format, Dauer, Größe, Sprache, Abtastrate und Kanalzahl prüfen, Audio isoliert dekodieren. Partielle Transkripte sind Vorschauen, erst das finale Transkript wird Nutzereingabe. Keine Freigabe per Transkript. Bei TTS redigierten Antworttext, erlaubte Stimme, Sprache, Tempo und Ausgabeformat prüfen. Für Telegram und Signal über den jeweiligen Medienadapter ausgeben. Abbruch stoppt Synthese und Versand. Kein Providerwechsel nach hörbarer Teilausgabe. Rohaufnahmen und temporäre Audiodateien nach Ende oder Abbruch entfernen.
+
+#### Referenzen für die Umsetzung
+
+- OpenClaw [Modellwahl und Katalog](https://docs.openclaw.ai/concepts/models), [Provider](https://docs.openclaw.ai/concepts/model-providers/official-provider-plugins) und [eigene Endpoints](https://docs.openclaw.ai/concepts/model-providers/custom-providers)
+- Hermes [Anbieter](https://hermesagent.com/docs/integrations/providers), [Haupt- und Hilfsmodelle](https://hermesagent.com/docs/user-guide/configuring-models) und [Laufzeitauflösung](https://hermesagent.com/docs/developer-guide/provider-runtime)
+- [ONNX Runtime](https://onnxruntime.ai/docs/api/python/), [Sentence Transformers](https://www.sbert.net/docs/installation.html) und [sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/)
 
 ## 6. Thinking Modes
 
@@ -330,9 +397,9 @@ Suchergebnisse werden nie automatisch in den Curated Core kopiert. Details gehö
 
 ### 7.4 Abruf (Recall)
 
-**Lane 1 — immer aktiv, ohne Modellaufruf:**
+**Lane 1 — Grundabruf ohne generativen Modellaufruf:**
 - Sessionstart lädt `MEMORY.md` und `USER.md` innerhalb der Budgets.
-- `memory_search` kombiniert semantische Suche (`Embedding`) mit Keyword-/FTS-Suche.
+- `memory_search` nutzt FTS5 und ergänzt bei verfügbarer, erlaubter Embedding-Route die semantische Suche. Die Vektorisierung der Anfrage ist ein eigener Inferenzaufruf gemäß §5.4.
 - Ranking berücksichtigt Relevanz, Alter (Halbwertszeit 30 Tage) und Wichtigkeit (`importance` 1–10).
 - Trigger-Begriffe an Core-Einträgen blenden passende Einträge als versteckten Kontext ein, maximal drei pro Turn; nur Core-Einträge sind triggerfähig, keine täglichen Notizen oder Transkripte.
 - Projekt-Tags (abgeleitet vom Git-Remote) bevorzugen Erinnerungen des aktuellen Projekts; `USER.md` und Intents gelten projektübergreifend.

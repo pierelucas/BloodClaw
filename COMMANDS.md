@@ -32,12 +32,33 @@ Bei Telegram wird aus einem Bindestrich im registrierten Namen ein Unterstrich. 
 | `/queue [list/edit/rm/move/clear]`, `/q`, `/followup <Text>` | Warteschlange anzeigen und ändern. Freitext reiht einen Turn ein. `/queue mode <Modus>` ändert ausdrücklich das Verhalten. |
 | `/busy [queue/steer/interrupt/status]`, `/steer <Text>`, `/tell` | Verhalten bei laufendem Turn setzen oder Hinweis am nächsten sicheren Übergang einfügen |
 | `/btw <Frage>`, `/side` | Isolierte Nebenfrage ohne History-Mutation oder Schreibtools, mit regulärer Kostenbuchung |
-| `/model [list/status/default/Modell]`, `/models [Provider] [Seite]`, `/mod`, `/default` | `/default` entspricht `/model default`. Modellwahl für die Session, optional Provider und Modell gemeinsam. Persistente Änderungen nur über Konfigurationsrechte. |
 | `/think`, `/thinking`, `/t`, `/reasoning`, `/reason` | Stufen gemäß DESIGN §5. Bei Reasoning steuern show/hide/on/off/stream nur verfügbare freigegebene Zusammenfassungen. Für abgeschalteten Aufwand `/think off` verwenden. Keine internen Denkprotokolle. |
 | `/fast [status/on/off/default]`, `/uc`, `/uncensored` | Unterstützte Prioritätsverarbeitung nach Kostenhinweis bzw. ausdrücklich sichtbarer Rollenwechsel |
 | `/verbose`, `/v`, `/focus`, `/trace` | Umfang des redigierten Fortschritts oder der Plugin-Diagnose einstellen |
 | `/usage [tokens/full/off/cost/reset]`, `/cost`, `/insights [Tage]` | Verbrauch, Fußzeile, Kosten und Trends. Reset betrifft nur die Anzeige, niemals Ledger oder Limits. |
 | `/voice [on/off/tts/status]`, `/tts [status/provider/limit/audio]`, `/talkvoice` | Sprachmodus, Vorlesen und verfügbare Stimme auswählen |
+
+## Modelle und Anbieter
+
+| Aufruf oder Alias | Wirkung |
+|---|---|
+| `/model`, `/mod`, `/model status` | Auswahl öffnen bzw. effektive Rolle, Herkunft, Datenziel, Laufzeit und Fallbacks prüfen |
+| `/providers`, `/models`, `/model list` | Konfigurierte Anbieter und zugängliche Modelle mit Status und Filtern anzeigen |
+| `/models <Profil> [Seite]`, `/models search <Text>`, `/models local` | Nach Anbieter, Namen oder lokalem Betrieb filtern |
+| `/model <Profil/Modell-ID>`, `/model <Alias>` | Primary für die Session fest wählen. Optional mit `--runtime <Name>` die erlaubte Variante bestimmen. |
+| `/model default`, `/default` | Primary-Override löschen. Die Modellwahl anderer Rollen und die Websuche bleiben erhalten. |
+| `/model roles`, `/model role <Rolle> [Referenz]` | Alle Zuordnungen ansehen oder eine Rolle gezielt auswählen. Mit `default` deren Override entfernen. |
+| `/model fallbacks <Rolle> [list/set/off/default]` | Ersatzliste ansehen, mit `set <Ref1> <Ref2> …` in Reihenfolge setzen, ausschalten oder wieder erben |
+| `/model task <Aufgabe> [auto/main/Referenz/default]` | Hilfsaufgabe anzeigen oder zuordnen. Default entfernt die Zuordnung auf dieser Ebene. |
+| `/decision [status/model/default]`, `/embedding [status/model/default]` | Rollenstatus, kompatible Modelle oder Rücksetzung. Ein Wechsel des dauerhaften Index erfordert Betreiberrechte und eine bestätigte Migration. |
+| `/stt model <Referenz>`, `/tts model <Referenz>`, `/stt default`, `/tts default` | Spracherkennung und Synthese unabhängig wählen oder zurücksetzen |
+| `/stt status`, `/stt language <Sprache>`, `/tts voices`, `/tts voice <Name>` | Sprachprofil prüfen, Erkennungssprache setzen und kompatible Stimmen wählen |
+
+Rollen sind `primary`, `utility`, `decision`, `embedding`, `stt`, `tts` und `uncensored`. `fallback` öffnet die Ersatzliste von Primary. Die Auswahl eines Uncensored-Modells aktiviert die Rolle nicht. Für die Aktivierung gilt ausschließlich `/uc` bzw. `/uncensored`.
+
+Ohne Flag gilt `-s` bzw. `--session`. `-a` bzw. `--agent` und `-g` bzw. `--global` ändern mit Verwaltungsrecht und bestätigtem Diff ausschließlich die gewählte Ebene. Bestehende engere Overrides bleiben bestehen und werden angezeigt. Telegram-Buttons ändern nur die Session. Keine Sitzungsauswahl darf eine gemeinsame Neuindizierung starten. Ohne kompatiblen Index die Auswahl mit Hinweis auf den erforderlichen Aufbau ablehnen.
+
+Beispiel mit bereits eingerichteten Aliasen. `/model role decision router-local` wählt den lokalen Klassifikator, `/stt model speech-local` die lokale Transkription und `/tts model voice-api` die freigegebene externe Synthese. `/model role decision default` setzt nur Decision zurück.
 
 ## Skills und Gedächtnis
 

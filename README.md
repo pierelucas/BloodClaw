@@ -23,6 +23,10 @@ A trusted gateway owns identity, policy, approvals and budgets. Isolated workers
 
 The planned Textual terminal, Telegram, Signal and optional web interface share that gateway. Background jobs cannot approve their own requests.
 
+## Choose where each task runs
+
+The design lets you pair a hosted chat model with a local ONNX classifier, a multilingual embedding model and offline speech recognition and synthesis. Each role can also use its own API. Local-only routes stay offline if a model fails. The [model catalog and routing specification](ARCHITECTURE.md) covers provider profiles, aliases, task overrides and ordered fallbacks.
+
 ## Integrations
 
 The planned MCP manager in the terminal and optional web interface lets you test local or remote servers, inspect their tools and grant access per agent. A native GitHub connector covers repositories, issues, pull requests and Actions. It works independently of MCP. Both integrations start disabled.

@@ -46,6 +46,8 @@ Für Dreaming ist die letzte dokumentierte OpenClaw-Spezifikation (`v2026.12.15`
 - **UI:** Terminal-UI ist fester Bestandteil; Web-UI ist optional und standardmäßig deaktiviert, per Konfiguration einschaltbar. Beide nutzen dasselbe Gateway.
 - **Channels:** Telegram und Signal; unbekannte Absender benötigen Pairing/Freigabe. Gruppen-/Themen-Vertrauen ist explizit allowlistbasiert; Freigaben werden im auslösenden Chat mit Inline-Buttons (Telegram) oder Token-Antwort (Signal) eingeholt.
 - **Modellrollen:** `Primary`, `Fallback`, `Utility`, `Embedding`, `Decision`, `Uncensored`, `STT`, `TTS`.
+- **Modellauswahl:** Ein gemeinsamer Modellkatalog für TUI, Web-UI, CLI und Kanäle. Decision, Embedding, STT und TTS müssen jeweils unabhängig per lokalem Worker, selbst gehosteter Schnittstelle oder externer API nutzbar sein. Kein impliziter Wechsel von lokal zu extern. Decision gibt Empfehlungen und erteilt keine Rechte. Inkompatible Embedding-Räume niemals mischen. Anbieterziele, Fallbacks und Datenschutz gemäß ARCHITECTURE.md §5.
+
 - **Provider-Routing:** Provider sind als Profile mit Capabilities, Modell, geordneter Fallback-Kette, Limits und Retry-/Cooldown-Regeln konfiguriert. Fehlgeschlagene Versuche werden klassifiziert; abgebrochene Aufrufe werden nie wiederholt, und nach bereits sichtbarer Ausgabe oder ausgeführten Tool Calls wird kein Request erneut gesendet. Angeforderter und tatsächlich bedienender Provider/Modell werden getrennt attribuiert und transparent gemeldet.
 - **Uncensored:** nur per `/uc` oder `/uncensored` einschaltbar; standardmäßig aus; aktiver Zustand muss sichtbar und nachvollziehbar sein.
 - **Thinking Modes:** `Off`, `Low`, `Moderate`, `High`, `Max`, `Ultra`.
