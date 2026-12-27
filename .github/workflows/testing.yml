@@ -40,4 +40,4 @@ jobs:
           .venv/bin/bloodclaw eval run --suite tests/fixtures/traces
       - name: Wheel outside checkout
         if: steps.project.outputs.ready == 'true'
-        run: python3 tests/manual/wheel_smoke.py
+        run: .venv/bin/python tests/manual/wheel_smoke.py
