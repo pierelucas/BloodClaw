@@ -1,0 +1,13 @@
+[plugin]
+name = "word-count"
+version = "0.1.0"
+api_version = 1
+entrypoint = "main.py"
+
+[permissions]
+grants = []
+
+[tools.count_words]
+description = "Zählt durch Leerraum getrennte Wörter."
+input = "text"
+output = "integer"
