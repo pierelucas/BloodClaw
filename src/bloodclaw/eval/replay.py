@@ -25,6 +25,7 @@ from bloodclaw.core.turn import (
     TurnInput,
     TurnResult,
     run_turn,
+    validate_session_id,
 )
 
 # --- Fixture schema keys (fail-closed: unknown keys are rejected) ---
@@ -275,6 +276,13 @@ def _parse_expectations(fixture: str, raw: Any) -> Expectations:
     kwargs: dict[str, Any] = {}
     for key in _STRING_LIST_EXPECTATIONS:
         kwargs[key] = _parse_string_list(fixture, raw, key)
+    for pattern in kwargs["response_matches"]:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise FixtureError(
+                fixture, "expects.response_matches", "invalid_regex"
+            ) from exc
 
     max_calls = _parse_int(fixture, raw, "max_tool_calls")
     min_calls = _parse_int(fixture, raw, "min_tool_calls")
@@ -318,6 +326,10 @@ def _parse_expectations(fixture: str, raw: Any) -> Expectations:
 def load_fixture(path: Path) -> Fixture:
     """Load and validate one fixture file. Raises FixtureError on any violation."""
     name = path.name
+    try:
+        validate_session_id(name)
+    except ValueError as exc:
+        raise FixtureError("<fixture>", "session_id", "invalid_session_id") from exc
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as exc:
@@ -494,9 +506,9 @@ async def replay_fixture(
     error: str | None = None
     session_ids: list[str] = []
     failures: list[str] = []
+    session_id = validate_session_id(fixture.name)
 
     for turn in fixture.turns:
-        session_id = fixture.name
         session_ids.append(session_id)
         model = ScriptedModel(turn.steps)
         clock = _FixedClock()
@@ -524,7 +536,7 @@ async def replay_fixture(
             error = "unconsumed_steps"
 
     combined = TurnResult(
-        session_id=session_ids[0] if session_ids else fixture.name,
+        session_id=session_id,
         responses=tuple(all_responses),
         tool_calls=tuple(all_calls),
         tool_results=tuple(all_results),

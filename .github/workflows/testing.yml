@@ -40,20 +40,4 @@ jobs:
           .venv/bin/bloodclaw eval run --suite tests/fixtures/traces
       - name: Wheel outside checkout
         if: steps.project.outputs.ready == 'true'
-        run: |
-          set -euo pipefail
-          uv build --wheel --out-dir "$RUNNER_TEMP/bloodclaw-dist"
-          uv venv --no-python-downloads --python 3.12 "$RUNNER_TEMP/bc-wheel"
-          uv pip install --no-index --no-deps \
-            --python "$RUNNER_TEMP/bc-wheel/bin/python" \
-            "$RUNNER_TEMP"/bloodclaw-dist/*.whl
-          (
-            cd "$RUNNER_TEMP"
-            env -u PYTHONPATH -u PYTHONHOME -u BLOODCLAW_EVAL_SUITE -u VIRTUAL_ENV \
-              "$RUNNER_TEMP/bc-wheel/bin/bloodclaw" eval run \
-              | tee "$RUNNER_TEMP/bloodclaw-wheel-output.txt"
-            grep -q '3/3 fixtures passed' "$RUNNER_TEMP/bloodclaw-wheel-output.txt"
-          )
-          BLOODCLAW_TEST_INSTALLED_CLI="$RUNNER_TEMP/bc-wheel/bin/bloodclaw" \
-            "$RUNNER_TEMP/bc-wheel/bin/python" -m unittest discover \
-            -s tests/system -p 'test_installed_cli.py'
+        run: python3 tests/manual/wheel_smoke.py

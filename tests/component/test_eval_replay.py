@@ -149,6 +149,25 @@ class FixtureValidationTests(unittest.TestCase):
             load_fixture(path)
         self.assertIn("unreadable", str(ctx.exception))
 
+    def test_invalid_regex_rejected(self) -> None:
+        data = _minimal_fixture()
+        data["expects"] = {"response_matches": ["["]}
+        path = _write(self.tmp, "bad-regex.json", data)
+
+        with self.assertRaises(FixtureError) as ctx:
+            load_fixture(path)
+
+        self.assertEqual(ctx.exception.reason, "invalid_regex")
+
+    def test_invalid_fixture_session_name_rejected(self) -> None:
+        path = _write(self.tmp, "x" * 129 + ".json", _minimal_fixture())
+
+        with self.assertRaises(FixtureError) as ctx:
+            load_fixture(path)
+
+        self.assertEqual(ctx.exception.reason, "invalid_session_id")
+        self.assertIn("<fixture>", str(ctx.exception))
+
 
 class ReplayTests(unittest.IsolatedAsyncioTestCase):
     async def test_all_shipped_fixtures_pass(self) -> None:
@@ -170,6 +189,18 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(outcome.session_ids, (target.name,))
         assert outcome.turn_result is not None
         self.assertEqual(outcome.turn_result.session_id, target.name)
+
+    async def test_replay_normalizes_fixture_session_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write(Path(tmp), "  session.json  ", _minimal_fixture())
+            fixture = load_fixture(path)
+
+            outcome = await replay_fixture(fixture, _Registry())
+
+        self.assertTrue(outcome.passed, outcome.failures)
+        self.assertEqual(outcome.session_ids, ("session.json",))
+        assert outcome.turn_result is not None
+        self.assertEqual(outcome.turn_result.session_id, "session.json")
 
     async def test_replay_rejects_session_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

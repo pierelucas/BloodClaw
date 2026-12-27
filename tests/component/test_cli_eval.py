@@ -114,6 +114,27 @@ class CliEvalTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
 
+    def test_invalid_fixture_name_is_clean_cli_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / ("x" * 129 + ".json")
+            target.write_bytes((FIXTURES / "01_runtime_info.json").read_bytes())
+            result = _run_cli("eval", "run", "--suite", tmp)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("invalid_session_id", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_invalid_regex_is_clean_cli_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = json.loads((FIXTURES / "01_runtime_info.json").read_text())
+            data["expects"] = {"response_matches": ["["]}
+            Path(tmp, "bad-regex.json").write_text(json.dumps(data))
+            result = _run_cli("eval", "run", "--suite", tmp)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("invalid_regex", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
