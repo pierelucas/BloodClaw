@@ -2,7 +2,7 @@
 
 Reads exclusively in-process runtime information (Python version, platform,
 implementation). No file, network, or shell access. All other capabilities
-remain locked until their own etappe wires them through the dispatcher.
+remain locked until the dispatcher explicitly enables them.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ class RuntimeInfoHandler:
     """Returns local runtime information. No I/O beyond process state."""
 
     name = "runtime_info"
-    description = "Liefert lokale Laufzeitinformationen (Python-Version, Plattform)."
+    description = "Return the local Python version and platform."
 
     async def call(self, arguments: dict[str, object]) -> dict[str, str]:
         if arguments:

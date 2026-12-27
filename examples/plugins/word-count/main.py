@@ -1,4 +1,4 @@
-"""Lokales Beispiel ohne externe Ressourcen."""
+"""Local example with no external resources."""
 
 from bloodclaw_plugin_sdk import Toolset
 

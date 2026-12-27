@@ -65,14 +65,14 @@ def _registry() -> _Registry:
 
 class TurnTests(unittest.IsolatedAsyncioTestCase):
     async def test_simple_response_no_tools(self) -> None:
-        model = _ScriptedModel([ModelResponse(text="Hallo", finished=True)])
+        model = _ScriptedModel([ModelResponse(text="Hello", finished=True)])
         result = await run_turn(
             TurnInput(user_input="Hi", session_id="s1"),
             model,
             _registry(),
             SystemClock(),
         )
-        self.assertEqual(result.responses, ("Hallo",))
+        self.assertEqual(result.responses, ("Hello",))
         self.assertEqual(result.tool_calls, ())
         self.assertFalse(result.aborted)
         self.assertIsNone(result.error)
@@ -85,7 +85,7 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
                         ToolCall(call_id="c1", name="runtime_info", arguments={}),
                     )
                 ),
-                ModelResponse(text="Fertig", finished=True),
+                ModelResponse(text="Done", finished=True),
             ]
         )
         result = await run_turn(
@@ -98,7 +98,7 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.tool_calls[0].name, "runtime_info")
         self.assertEqual(len(result.tool_results), 1)
         self.assertTrue(result.tool_results[0].success)
-        self.assertEqual(result.responses, ("Fertig",))
+        self.assertEqual(result.responses, ("Done",))
 
     async def test_unknown_tool_never_executes(self) -> None:
         model = _ScriptedModel(
@@ -112,7 +112,7 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
                         ),
                     )
                 ),
-                ModelResponse(text="Nicht erlaubt", finished=True),
+                ModelResponse(text="Not allowed", finished=True),
             ]
         )
         result = await run_turn(
@@ -160,7 +160,7 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
                         ToolCall(call_id="c2", name="runtime_info", arguments={}),
                     )
                 ),
-                ModelResponse(text="Ende", finished=True),
+                ModelResponse(text="End", finished=True),
             ]
         )
 
@@ -201,7 +201,7 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
                         ToolCall(call_id="c1", name="runtime_info", arguments={}),
                     )
                 ),
-                ModelResponse(text="Spaet", finished=True),
+                ModelResponse(text="Late", finished=True),
             ]
         )
 
@@ -231,7 +231,7 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
             ModelResponse(
                 tool_calls=(ToolCall(call_id="c1", name="runtime_info", arguments={}),)
             ),
-            ModelResponse(text="Deterministisch", finished=True),
+            ModelResponse(text="Deterministic", finished=True),
         ]
         results = []
         for _ in range(2):

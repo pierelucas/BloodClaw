@@ -65,7 +65,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(result.decision, Decision.DENY)
 
     def test_always_ask_overrides_full(self) -> None:
-        """always_ask sticht full — auch bei höchstem Autonomielevel."""
+        """always_ask overrides full even at the highest autonomy level."""
         profile = RiskProfile(
             name="test",
             level=AutonomyLevel.FULL,
@@ -85,7 +85,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(result.decision, Decision.ASK)
 
     def test_always_ask_unattended_denied(self) -> None:
-        """Unbeaufsichtigte Läufe können sich nie selbst freigeben."""
+        """Unattended runs cannot approve their own actions."""
         profile = RiskProfile(
             name="test",
             level=AutonomyLevel.FULL,
@@ -150,7 +150,7 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(result.decision, Decision.ALLOW)
 
     def test_symlink_resolution_before_check(self) -> None:
-        """Symlink-Auflösung vor Prüfung: ein Symlink umgeht kein Deny."""
+        """Resolve symlinks before policy checks to prevent bypassing a denial."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             target = root / "target"
@@ -173,7 +173,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(result.reason, "forbidden_command")
 
     def test_inline_interpreter_blocked(self) -> None:
-        """Inline-Interpreter-Ausführung ist blockiert."""
+        """Block inline interpreter execution."""
         profile = RiskProfile(name="test")
         for cmd in (
             "python -c 'import os'",

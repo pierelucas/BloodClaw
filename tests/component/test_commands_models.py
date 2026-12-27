@@ -71,7 +71,7 @@ class CommandRegistryTests(unittest.TestCase):
         self.assertTrue(len(cli_commands) > 0)
 
     def test_btw_and_side_are_separate(self) -> None:
-        """/btw und /side verändern die Hauptsession nicht."""
+        """Keep the main session unchanged for /btw and /side."""
         btw = self.registry.resolve("btw")
         side = self.registry.resolve("side")
         self.assertIsNotNone(btw)
@@ -126,7 +126,7 @@ class ThinkingResolutionTests(unittest.TestCase):
             )
 
     def test_inherited_clamped_to_supported(self) -> None:
-        """Geerbte Stufen werden auf die nächste unterstützte begrenzt."""
+        """Clamp inherited effort to the nearest supported level."""
         result = resolve_thinking(
             agent_default=ThinkingLevel.MAX,
             supported_levels=(ThinkingLevel.OFF, ThinkingLevel.LOW),

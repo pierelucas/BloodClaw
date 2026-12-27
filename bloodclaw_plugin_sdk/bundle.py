@@ -1,4 +1,4 @@
-"""Statische Prüfung der eingeschränkten SDK-Vorschau ohne Plugin-Import."""
+"""Check SDK preview bundles without importing plugins."""
 
 import ast
 import hashlib
@@ -112,7 +112,7 @@ def check(root: Path) -> str:
         raise ValueError("invalid_description")
     sections = set(skill.splitlines())
     if (
-        not {"## Einsatz", "## Aufruf", "## Beispiel", "## Grenzen", "## Fehler"}
+        not {"## Usage", "## Invocation", "## Example", "## Limits", "## Errors"}
         <= sections
     ):
         raise ValueError("missing_guidance")

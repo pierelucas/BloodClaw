@@ -1,4 +1,4 @@
-"""Regressionstests für die Branch-Prüfung am CLI-Einstiegspunkt."""
+"""Test branch validation through the CLI."""
 
 import subprocess
 import sys

@@ -1,4 +1,4 @@
-"""CLI für lokale Plugin-Entwürfe."""
+"""CLI for local plugin drafts."""
 
 import argparse
 from pathlib import Path

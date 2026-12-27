@@ -8,6 +8,6 @@ entrypoint = "main.py"
 grants = []
 
 [tools.count_words]
-description = "Zählt durch Leerraum getrennte Wörter."
+description = "Count whitespace-separated words."
 input = "text"
 output = "integer"

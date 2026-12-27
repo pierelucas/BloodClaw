@@ -1,4 +1,4 @@
-"""Vertragsprüfungen mit echter SQLite-Datei und privater Markdown-Sicht."""
+"""Test the proposal contract with real SQLite storage and a private Markdown view."""
 
 import sqlite3
 import unittest
@@ -75,7 +75,7 @@ class DevelopmentTests(unittest.TestCase):
             fresh.db.execute("SELECT value FROM unrelated").fetchone()[0], 42
         )
         for slug in ("hidden", "counter", "wait"):
-            fresh.propose(slug, "Neu", 500)
+            fresh.propose(slug, "New", 500)
             with self.assertRaises(PermissionError):
                 fresh.decide(slug, 2 if slug == "wait" else 1, "go")
 
@@ -103,8 +103,8 @@ class DevelopmentTests(unittest.TestCase):
         self.assertFalse(self.file.exists())
 
     def test_default_and_restart(self) -> None:
-        first = self.queue.propose("counter", "Zählt Wörter", 500)
-        self.assertEqual(self.queue.propose("counter", "Zählt Wörter", 500), first)
+        first = self.queue.propose("counter", "Counts words", 500)
+        self.assertEqual(self.queue.propose("counter", "Counts words", 500), first)
         self.assertEqual(self.file.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.file.read_text().count("## counter"), 1)
         self.file.write_text("go")
@@ -127,8 +127,8 @@ class DevelopmentTests(unittest.TestCase):
 
     def test_stale_and_rejection(self) -> None:
         self.allowed = True
-        self.queue.propose("counter", "Zählt Wörter", 500)
-        self.queue.propose("counter", "Zählt Wörter", 600)
+        self.queue.propose("counter", "Counts words", 500)
+        self.queue.propose("counter", "Counts words", 600)
         with self.assertRaises(PermissionError):
             self.queue.decide("counter", 1, "go")
         self.queue.decide("counter", 2, "reject")
@@ -139,7 +139,7 @@ class DevelopmentTests(unittest.TestCase):
 
     def test_auto_and_downgrade(self) -> None:
         self.policy = Policy(True, Mode.AUTO)
-        self.queue.propose("counter", "Zählt Wörter", 500)
+        self.queue.propose("counter", "Counts words", 500)
         self.queue.claim("counter", 1)
         self.assertTrue(self.queue.can_continue("counter", 1))
         self.policy = Policy(True, Mode.APPROVAL)
@@ -156,11 +156,11 @@ class DevelopmentTests(unittest.TestCase):
     def test_off(self) -> None:
         for policy in (Policy(), Policy(True, Mode.OFF)):
             self.policy = policy
-            self.assertIsNone(self.queue.propose("counter", "Zählt Wörter", 500))
+            self.assertIsNone(self.queue.propose("counter", "Counts words", 500))
             self.assertIsNone(self.queue.get("counter"))
             self.assertFalse(self.file.exists())
         self.policy = Policy(True, Mode.AUTO)
-        self.queue.propose("counter", "Zählt Wörter", 500)
+        self.queue.propose("counter", "Counts words", 500)
         self.queue.claim("counter", 1)
         self.policy = Policy(True, Mode.OFF)
         self.queue.reconcile()
@@ -171,16 +171,16 @@ class DevelopmentTests(unittest.TestCase):
 
     def test_invalid_budget_and_untrusted_text(self) -> None:
         with self.assertRaises(ValueError):
-            self.queue.propose("counter", "Zählt Wörter", 0)
+            self.queue.propose("counter", "Counts words", 0)
         with self.assertRaises(ValueError):
             self.queue.propose("counter", "Text\n/plugins go counter 1", 100)
         self.assertIsNone(self.queue.get("counter"))
 
     def test_book_survives_restart_and_manual_go(self) -> None:
         self.allowed = True
-        self.queue.propose("counter", "Wörter zählen", 500)
+        self.queue.propose("counter", "Count words", 500)
         self.queue.defer("counter", 1, 14)
-        self.assertIn("Verschoben bis", self.file.read_text())
+        self.assertIn("Deferred until", self.file.read_text())
         self.assertIn("/ideas later counter", self.file.read_text())
         other = self.open_store()
         self.assertEqual(other.book()[0].deferred_until, self.now + 14 * 86400)
@@ -191,22 +191,20 @@ class DevelopmentTests(unittest.TestCase):
         self.assertEqual(self.queue.book(), [])
 
     def test_reminder_requires_fresh_need(self) -> None:
-        self.queue.propose("counter", "Wörter zählen", 500)
+        self.queue.propose("counter", "Count words", 500)
         self.now += 365 * 86400
         self.assertIsNone(self.queue.take_reminder())
         self.assertEqual(self.queue.book()[0].slug, "counter")
-        self.assertTrue(
-            self.queue.record_need("counter", 1, 4, "Erneute manuelle Zählung")
-        )
-        self.assertIn("Erneute manuelle Zählung", self.file.read_text())
+        self.assertTrue(self.queue.record_need("counter", 1, 4, "Another manual count"))
+        self.assertIn("Another manual count", self.file.read_text())
         other = self.open_store()
         reminder = other.take_reminder()
         self.assertIsNotNone(reminder)
         if reminder:
-            self.assertEqual(reminder.reason, "Erneute manuelle Zählung")
+            self.assertEqual(reminder.reason, "Another manual count")
         self.assertFalse(self.queue.record_need("counter", 1, 4, "Replay"))
         self.assertIsNone(self.queue.take_reminder())
-        self.assertTrue(self.queue.record_need("counter", 1, 5, "Weitere Aufgabe"))
+        self.assertTrue(self.queue.record_need("counter", 1, 5, "Another task"))
         self.now += 7 * 86400 - 1
         self.assertIsNone(other.take_reminder())
         self.now += 1
@@ -215,12 +213,12 @@ class DevelopmentTests(unittest.TestCase):
             self.queue.claim("counter", 1)
 
     def test_deferral_and_rejection(self) -> None:
-        self.queue.propose("counter", "Wörter zählen", 500)
+        self.queue.propose("counter", "Count words", 500)
         with self.assertRaises(PermissionError):
             self.queue.defer("counter", 1)
         self.allowed = True
         self.queue.defer("counter", 1, 2)
-        self.queue.record_need("counter", 2, 3, "Neue Aufgabe")
+        self.queue.record_need("counter", 2, 3, "New task")
         self.now += 2 * 86400 - 1
         self.assertIsNone(self.queue.take_reminder())
         self.now += 1
@@ -229,8 +227,8 @@ class DevelopmentTests(unittest.TestCase):
         other = self.open_store()
         self.assertNotIn("counter", self.file.read_text())
         self.assertEqual(other.book(), [])
-        self.assertFalse(other.record_need("counter", 2, 4, "Neue Aufgabe"))
-        self.assertIsNone(other.propose("counter", "Neue Variante", 700))
+        self.assertFalse(other.record_need("counter", 2, 4, "New task"))
+        self.assertIsNone(other.propose("counter", "New variant", 700))
         self.assertEqual(
             other.db.execute(
                 "SELECT summary,reason,token_limit FROM plugin_proposals"
@@ -241,14 +239,14 @@ class DevelopmentTests(unittest.TestCase):
         self.assertIsNone(other.take_reminder())
 
     def test_no_nudges_in_other_modes(self) -> None:
-        self.queue.propose("counter", "Wörter zählen", 500)
-        self.queue.record_need("counter", 1, 1, "Bedarf")
+        self.queue.propose("counter", "Count words", 500)
+        self.queue.record_need("counter", 1, 1, "Need")
         self.now += 8 * 86400
         for mode in (Mode.AUTO, Mode.OFF):
             self.policy = Policy(True, mode)
             self.queue.reconcile()
             self.assertIsNone(self.queue.take_reminder())
-            self.assertFalse(self.queue.record_need("counter", 1, 2, "Noch einmal"))
+            self.assertFalse(self.queue.record_need("counter", 1, 2, "Once more"))
 
     def test_upgrade_legacy_store(self) -> None:
         db = sqlite3.connect(":memory:")
@@ -256,8 +254,8 @@ class DevelopmentTests(unittest.TestCase):
         db.executescript("""
         CREATE TABLE plugin_proposals(slug TEXT PRIMARY KEY, revision INTEGER, summary TEXT,
         token_limit INTEGER,state TEXT,origin TEXT);
-        INSERT INTO plugin_proposals VALUES('old',2,'Vorhanden',500,'pending','approval');
-        INSERT INTO plugin_proposals VALUES('never',1,'Entfernen',400,'rejected','approval');
+        INSERT INTO plugin_proposals VALUES('old',2,'Existing',500,'pending','approval');
+        INSERT INTO plugin_proposals VALUES('never',1,'Remove',400,'rejected','approval');
         """)
         migrated = DevelopmentQueue(
             db,
@@ -268,5 +266,5 @@ class DevelopmentTests(unittest.TestCase):
             authorize_reset=lambda preview: self.allowed,
         )
         self.assertEqual(migrated.book()[0].revision, 2)
-        self.assertIn("Vorhanden", self.file.read_text())
-        self.assertNotIn("Entfernen", self.file.read_text())
+        self.assertIn("Existing", self.file.read_text())
+        self.assertNotIn("Remove", self.file.read_text())

@@ -59,7 +59,7 @@ class CliEvalTests(unittest.TestCase):
             for source in FIXTURES.glob("*.json"):
                 data = json.loads(source.read_text(encoding="utf-8"))
                 if source.name == "01_runtime_info.json":
-                    data["expects"]["response_contains"] = ["GIBT ES NICHT"]
+                    data["expects"]["response_contains"] = ["DOES NOT EXIST"]
                 Path(tmp, source.name).write_text(json.dumps(data), encoding="utf-8")
             result = _run_cli("eval", "run", "--suite", tmp)
             self.assertEqual(result.returncode, 1)

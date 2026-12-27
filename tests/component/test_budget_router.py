@@ -44,7 +44,7 @@ class BudgetTests(unittest.TestCase):
         self.assertIn("daily_limit_exceeded", str(ctx.exception))
 
     def test_exactly_one_of_two_competing_requests(self) -> None:
-        """Bei Restbudget für einen Aufruf darf exakt eine von zwei starten."""
+        """Only one of two calls may start if the remaining budget covers one."""
         enforcer = BudgetEnforcer(
             BudgetLimits(daily_usd=1.0, on_limit="block"), self.ledger
         )
@@ -94,7 +94,7 @@ class BudgetTests(unittest.TestCase):
         self.assertAlmostEqual(status["spent_today_usd"], 0.05)
 
     def test_reconcile_failed_books_conservatively(self) -> None:
-        """Unbekannter Verbrauch wird konservativ zum Maximum gebucht."""
+        """Charge the maximum for unknown usage."""
         enforcer = BudgetEnforcer(BudgetLimits(daily_usd=10.0), self.ledger)
         r = enforcer.check_and_reserve(0.5)
         enforcer.reconcile_failed(r)
@@ -161,7 +161,7 @@ class RouterTests(unittest.TestCase):
         self.router = Router(self.profiles)
 
     def test_local_only_blocks_api(self) -> None:
-        """Bei local_only und ausgefallenem Worker findet kein API-Aufruf statt."""
+        """Never call an API if the local_only worker is unavailable."""
         ctx = RouteContext(local_only=True)
         result = check_route(self.profiles["api"], ctx)
         self.assertEqual(result.decision, RouteDecision.DENY_LOCAL_ONLY)
@@ -198,7 +198,7 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(result.reason, "unknown_profile")
 
     def test_fallback_on_capability_error(self) -> None:
-        """Fehler vor Ausgabe darf zum zulässigen Ersatz führen."""
+        """Allow eligible fallback before the first output."""
         self.profiles["basic"] = ProviderProfile(
             name="basic",
             model="basic-model",
@@ -217,7 +217,7 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(attempted, ["basic", "api"])
 
     def test_no_fallback_on_data_sharing_violation(self) -> None:
-        """Datenschutzverletzungen führen nicht zum Fallback."""
+        """Privacy violations must never trigger fallback."""
         self.profiles["basic"] = ProviderProfile(
             name="basic",
             model="basic-model",

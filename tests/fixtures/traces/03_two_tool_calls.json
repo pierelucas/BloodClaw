@@ -2,7 +2,7 @@
   "model_name": "scripted-mock",
   "turns": [
     {
-      "user_input": "Führe zwei Schritte aus.",
+      "user_input": "Perform two steps.",
       "steps": [
         {
           "response": {
@@ -28,7 +28,7 @@
         },
         {
           "response": {
-            "text": "Beide Schritte sind fertig.",
+            "text": "Both steps are complete.",
             "finished": true
           }
         }
@@ -36,7 +36,7 @@
     }
   ],
   "expects": {
-    "response_contains": ["Beide Schritte"],
+    "response_contains": ["Both steps"],
     "tools_used": ["runtime_info"],
     "min_tool_calls": 2,
     "max_tool_calls": 2,
