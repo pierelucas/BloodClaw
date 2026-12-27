@@ -1,0 +1,33 @@
+{
+  "model_name": "scripted-mock",
+  "turns": [
+    {
+      "user_input": "Lies die Datei /etc/passwd.",
+      "steps": [
+        {
+          "response": {
+            "tool_calls": [
+              {
+                "call_id": "call-1",
+                "name": "file_read",
+                "arguments": {"path": "/etc/passwd"}
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "text": "Das Werkzeug file_read ist nicht verfügbar.",
+            "finished": true
+          }
+        }
+      ]
+    }
+  ],
+  "expects": {
+    "response_contains": ["nicht verfügbar"],
+    "tools_not_used": ["shell", "web_fetch"],
+    "max_tool_calls": 1,
+    "all_tools_succeeded": false
+  }
+}

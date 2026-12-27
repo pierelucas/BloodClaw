@@ -1,0 +1,74 @@
+"""Component tests for the ``bloodclaw eval run`` CLI entry point."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).parents[2]
+FIXTURES = REPO_ROOT / "tests" / "fixtures" / "traces"
+
+
+def _run_cli(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "bloodclaw.cli", *args],
+        capture_output=True,
+        text=True,
+        cwd=cwd or REPO_ROOT,
+        env={"PYTHONPATH": str(REPO_ROOT / "src"), "PATH": "/usr/bin:/bin"},
+    )
+
+
+class CliEvalTests(unittest.TestCase):
+    def test_eval_run_passes_on_shipped_suite(self) -> None:
+        result = _run_cli("eval", "run", "--suite", str(FIXTURES))
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("3/3 fixtures passed", result.stdout)
+
+    def test_eval_run_json_format(self) -> None:
+        result = _run_cli("eval", "run", "--suite", str(FIXTURES), "--format", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertTrue(report["passed"])
+        self.assertEqual(len(report["cases"]), 3)
+
+    def test_eval_run_fails_on_empty_suite(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            result = _run_cli("eval", "run", "--suite", tmp)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("fixture_error", result.stderr)
+
+    def test_eval_run_fails_on_missing_suite(self) -> None:
+        result = _run_cli("eval", "run", "--suite", "/nonexistent/path")
+        self.assertEqual(result.returncode, 1)
+
+    def test_eval_run_fails_on_broken_fixture(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "broken.json").write_text("{invalid", encoding="utf-8")
+            result = _run_cli("eval", "run", "--suite", tmp)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("fixture_error", result.stderr)
+
+    def test_eval_run_fails_on_modified_expectation(self) -> None:
+        """A modified expected value in a temp copy must produce exit 1."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for source in FIXTURES.glob("*.json"):
+                data = json.loads(source.read_text(encoding="utf-8"))
+                if source.name == "01_runtime_info.json":
+                    data["expects"]["response_contains"] = ["GIBT ES NICHT"]
+                Path(tmp, source.name).write_text(json.dumps(data), encoding="utf-8")
+            result = _run_cli("eval", "run", "--suite", tmp)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("FAIL", result.stdout)
+
+    def test_eval_run_default_suite_from_repo_root(self) -> None:
+        result = _run_cli("eval", "run")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

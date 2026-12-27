@@ -1,0 +1,71 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "bloodclaw"
+version = "0.1.0"
+description = "Always-on agent with trusted gateway, memory, skills and dreaming."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "LicenseRef-Proprietary"
+authors = [{ name = "BloodClaw Contributors" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+]
+dependencies = []
+
+[project.scripts]
+bloodclaw = "bloodclaw.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "mypy>=1.10",
+    "ruff==0.14.10",
+]
+
+[tool.uv]
+package = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bloodclaw"]
+
+[tool.pytest.ini_options]
+pythonpath = [".", "src"]
+testpaths = ["tests"]
+markers = [
+    "live: tests against real services (opt-in only, never in CI)",
+]
+addopts = "-m 'not live'"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+mypy_path = "src"
+exclude = [
+    "^tests/",
+    "^integrations/",
+    "^bloodclaw_plugin_sdk/",
+    "^examples/",
+    "^\\.venv/",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+"integrations/plugin_development.py" = ["E501", "I001", "UP035"]
+"tests/component/test_plugin_development.py" = ["E501"]
+"tests/component/test_secret_manager.py" = ["E501"]
+"tests/support/fake_bw.py" = ["E501"]
+"bloodclaw_plugin_sdk/bundle.py" = ["E501"]
+"examples/plugins/word-count/main.py" = ["E501"]
+"examples/plugins/word-count/tests/test_plugin.py" = ["E501"]

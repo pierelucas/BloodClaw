@@ -1,6 +1,33 @@
 # BloodClaw implementieren
 
-Planungsbasis ist [main bei ab816c7](https://github.com/pierelucas/BloodClaw/commit/ab816c7fef92db594a88f5e0dc4610cf66b42273). Alle Etappen sind offen. Der erste Liefergegenstand ist ein offline reproduzierbarer Agentenlauf. Der erste nutzbare lokale Chat folgt in Etappe 5. Für den Dauerbetrieb müssen zusätzlich Wiederanlauf, Isolation und Wiederherstellung in beiden Betriebsarten nachgewiesen sein.
+Planungsbasis ist [main bei ab816c7](https://github.com/pierelucas/BloodClaw/commit/ab816c7fef92db594a88f5e0dc4610cf66b42273). Etappe 1 ist abgeschlossen, Etappen 2–16 sind offen. Der erste Liefergegenstand ist ein offline reproduzierbarer Agentenlauf. Der erste nutzbare lokale Chat folgt in Etappe 5. Für den Dauerbetrieb müssen zusätzlich Wiederanlauf, Isolation und Wiederherstellung in beiden Betriebsarten nachgewiesen sein.
+
+## Umsetzungsstand
+
+| Etappe | Titel | Status | Nachweis |
+|---|---|---|---|
+| 1 | Offline-Agent-Loop | **Abgeschlossen** | PR #15, Branch `build/offline-agent-loop`: `pyproject.toml` + `uv.lock`, `src/bloodclaw/core/turn.py`, `src/bloodclaw/eval/replay.py`, `src/bloodclaw/cli.py`, `src/bloodclaw/tools/runtime_info.py`, 3 Fixtures in `tests/fixtures/traces`, 31 Komponententests, Wheel-Installation außerhalb des Repos verifiziert |
+| 2 | Gateway und persistenter Zustand | Offen | — |
+| 3 | Freigaben und Worker-Isolation | Offen | — |
+| 4 | Secrets, Kosten und erster Modelladapter | Offen | — |
+| 5 | Lokaler Chat, Modelle und Bedienung | Offen | — |
+| 6 | Telegram, Signal und optionale Web-UI | Offen | — |
+| 7 | Weitere Kanäle | Offen | — |
+| 8 | Memory, History und Skills | Offen | — |
+| 9 | Dauerbetrieb und Hintergrundjobs | Offen | — |
+| 10 | Evidenz und Skill-Lernen | Offen | — |
+| 11 | Idle und Night Dreaming | Offen | — |
+| 12 | Web, Dokumente, Browser und SSH | Offen | — |
+| 13 | MCP und GitHub | Offen | — |
+| 14 | Plugin-Laufzeit und Hot-Reload | Offen | — |
+| 15 | Agentische Plugin-Entwicklung | Offen | — |
+| 16 | Betrieb, Wiederherstellung und Freigabe | Offen | — |
+
+### Neue Erkenntnisse aus Etappe 1
+
+- Die Bestandsdateien in `integrations/` und `tests/component/test_plugin_development.py` verletzen die strengeren Ruff-Regeln (E501, I001, UP035). Sie sind über `per-file-ignores` in `pyproject.toml` ausgenommen, um keine unverwandte Bereinigung mit Funktionsänderungen zu mischen (AGENTS.md Regel 7).
+- Der Security-Workflow wurde um `test_cli_eval.py:S603` ergänzt, da der CLI-Grenztest den Einstiegspunkt bewusst als Subprozess aufruft (User-Boundary-Proof).
+- mypy prüft im Strict-Modus nur `src/bloodclaw`; Bestandscode und Tests sind über `exclude` ausgenommen.
 
 ## Auftrag für den ausführenden Agenten
 
@@ -39,7 +66,9 @@ Das Gateway besitzt die typisierte Konfiguration, Identitäten, Freigaben, SQLit
 
 Etappen 7, 8 und 9 lassen sich nach ihren jeweiligen Voraussetzungen getrennt bearbeiten. Änderungen an gemeinsamem Schema, Command Registry und Gateway-Start zuerst zusammenführen. Installations- und Isolationstests ab Etappe 3 mitführen.
 
-## 1 · Erster PR auf `build/offline-agent-loop`
+## 1 · Erster PR auf `build/offline-agent-loop` — **ABGESCHLOSSEN**
+
+> Status: Erledigt. Nachweis siehe [Umsetzungsstand](#umsetzungsstand). Die folgenden Schritte dokumentieren den ursprünglich geplanten Umfang.
 
 Die [Testing-Action](.github/workflows/testing.yml) aktiviert beim ersten `pyproject.toml` alle Python-Prüfungen gleichzeitig. Folgende Schritte gehören deshalb in denselben ersten grünen PR.
 

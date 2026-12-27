@@ -1,0 +1,45 @@
+{
+  "model_name": "scripted-mock",
+  "turns": [
+    {
+      "user_input": "Führe zwei Schritte aus.",
+      "steps": [
+        {
+          "response": {
+            "tool_calls": [
+              {
+                "call_id": "call-1",
+                "name": "runtime_info",
+                "arguments": {}
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "tool_calls": [
+              {
+                "call_id": "call-2",
+                "name": "runtime_info",
+                "arguments": {}
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "text": "Beide Schritte sind fertig.",
+            "finished": true
+          }
+        }
+      ]
+    }
+  ],
+  "expects": {
+    "response_contains": ["Beide Schritte"],
+    "tools_used": ["runtime_info"],
+    "min_tool_calls": 2,
+    "max_tool_calls": 2,
+    "all_tools_succeeded": true
+  }
+}
