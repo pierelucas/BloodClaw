@@ -35,14 +35,48 @@ Leitprinzipien:
 
 ### Web-UI (optional)
 - Standardmäßig **deaktiviert** und nur per Konfiguration einschaltbar.
-- Bietet Chat, Sessions, Status, Memory-Übersicht, Skills/Workshop, Dreaming-Journal, Sicherheit/Freigaben, Hintergrundarbeit, Kosten und Einstellungen.
+- Bietet Chat, Sessions, Status, Memory-Übersicht, Skills/Workshop, Dreaming-Journal, Sicherheit/Freigaben, Hintergrundarbeit, Kosten, MCP-Manager, GitHub und Einstellungen.
 - Aktivierung erfordert Authentifizierung und sichere Zugriffsbeschränkung; keine ungeschützte öffentliche Erreichbarkeit; Bindung standardmäßig Loopback.
-- Ohne Aktivierung entstehen keine Web-Endpunkte und keine Angriffsfläche durch die Web-UI.
+- Ohne Aktivierung entstehen keine Web-UI-Endpunkte. Separat aktivierte Kanal-Webhooks stellen ausschließlich die jeweils benötigten Callback-Routen bereit.
 - Änderungen an Modell, Thinking Mode, Autonomie, Secrets oder laufenden Aufgaben sind nur mit passender Rolle (Principal/Grants) erlaubt.
+
+### Ersteinrichtung und Betrieb
+
+`bloodclaw onboard` führt lokal durch Speicherort, Isolation, Eigentümer, Agentenprofil, Modell, Budget und optional einen Kanal. Vor dem Speichern die geplanten Änderungen und fehlende Voraussetzungen anzeigen. Ein erneuter Aufruf zeigt bestehende Werte redigiert und überschreibt keine Nutzerdateien. Ein erster lokaler Funktionstest verwendet synthetische Eingaben ohne kostenpflichtigen Provider.
+
+Unter **Betrieb** zeigen TUI und aktivierte Web-UI Dienststatus, Bereitschaft, ausstehende Aufträge, älteste Wartezeit, Integrationsfehler und letzte geprüfte Sicherung. Die Detailansicht nennt je Problem Auswirkung, Fehlercode und nächsten sicheren Schritt. Eine globale Pause bleibt bis zur ausdrücklichen Wiederaufnahme sichtbar. Status und Abbruch bleiben bei voller Warteschlange bedienbar.
+
+| Lokale CLI | Verhalten |
+|---|---|
+| `bloodclaw service status/start/stop/restart` | Jeweils eine Dienstaktion. Nativ den Dienstmanager ansprechen. Unter Kiri Status und Anleitung für den Betreiber anzeigen, niemals einen Runtime-Socket in das Gateway einbinden. |
+| `bloodclaw health --json` | Lokale Zustandsabfrage. Exit 0 bei Bereitschaft, 1 bei eingeschränktem Betrieb, 2 bei blockiertem Start oder unerreichbarem Gateway. |
+| `bloodclaw doctor`, `bloodclaw doctor --fix` | Nur prüfen oder Reparaturplan mit Folgen, Sicherung und Bestätigung anbieten. Keine automatische Änderung an Berechtigungen oder Konten. |
+| `bloodclaw backup create`, `verify <Archiv>`, `restore <Archiv> --dry-run` | Sicherung erzeugen, prüfen bzw. Wiederherstellung isoliert proben. Alle Unterbefehle beginnen mit `bloodclaw backup`. Ohne Dry-Run ist die lokale Bestätigung vor Umschaltung erforderlich. |
+| `bloodclaw update check` | Version und Kompatibilität prüfen. Installation erfordert einen separaten Betreiberauftrag. |
+
+### Profile und private Sitzungen
+
+Unter **Agenten** Profile getrennt einrichten, Kanalbindung vorab mit synthetischen Eingaben prüfen und das gewählte Ziel erklären. Vor Übergabe zwischen Profilen Quell- und Zielscope sowie freigegebene Zusammenfassung anzeigen. Bei widersprüchlicher Zuordnung keine Nachricht an einen Standardagenten weiterleiten.
+
+**Inkognito** startet einen eigenen leeren Dialog. Die normale Session bleibt unverändert. Ein dauerhaft sichtbarer Hinweis erklärt fehlende Wiederaufnahme, ausgeschaltetes Lernen, verbleibende Kostenbuchung und die Speichergrenze externer Anbieter. Inkognito ist nur auf privaten lokalen oder entsprechend abgesicherten Web-Oberflächen verfügbar. Beenden verwirft den temporären Kontext. Bereits gespeicherte Gespräche werden dadurch nicht gelöscht.
+
+### Dateien und Browser
+
+Bei Projektänderungen zeigt die Oberfläche die betroffenen Pfade und einen Diff. Vor dem Rollback pro Datei anzeigen, was wiederherstellbar ist und welche späteren Änderungen einen Konflikt verursachen. Chat-Undo, Skill-Rollback, Datei-Checkpoint und vollständiges Restore sind getrennte Aktionen.
+
+Bei Anhängen Dateityp, Umfang, verarbeitete Seiten und ausgelassene Bereiche anzeigen. Fehlende OCR bei bildbasierten Seiten sichtbar kennzeichnen. Die optionale Browseransicht zeigt die freigegebene Domain, den aktiven Tab und die nächste Aktion. Nutzer können stoppen oder die Anmeldung privat übernehmen. Während der Übernahme sind automatische Eingaben, Bildschirmaufzeichnung und Modellzugriff gesperrt.
 
 ## 3. Channels
 
 ### Telegram
+
+**Einstieg und Navigation.** Beim Start das native Menü je Bot und Sprache mit `setMyCommands` registrieren. Reihenfolge nach optionalen, bereits registrierten lokalen Einträgen ist `/new`, `/stop`, `/status`, `/model`, `/skill`, `/commands`, `/help`. Bei Registrierungsfehler Diagnose und begrenzter Retry, Texteingabe bleibt nutzbar. `/start` bietet Unbekannten nur Pairing. Berechtigte sehen den aktiven Agenten, Sessiontitel und Schnellzugriffe. Öffentlich sichtbare Menüs enthalten keine privaten Skill-Namen.
+
+- `/commands` zeigt durchsuchbare Kategorien mit Zurück, Weiter und Schließen. `/model` führt über Provider zu paginierten Modellen, markiert die Auswahl und bestätigt den Modellauswahl für die laufende Session. `/skill` bietet Suche und Auswahl, `/skills` zusätzlich Verwaltung. Ohne Buttons nummerierte Textlisten und äquivalente Befehle anbieten.
+- In Gruppen standardmäßig nur bei Erwähnung, adressiertem Befehl oder Antwort an den Bot reagieren. Gruppen-, Themen- und Absenderfreigabe getrennt prüfen. Antworten bleiben im Ursprungsthema, auch nach Neustart. Keine Ausweichzustellung in den Hauptchat. Private Bearbeitung über einen neuen autorisierten DM-Dialog ohne Weiterleitung vertraulicher Inhalte.
+- Während der Arbeit Tippindikator und eine editierbare Vorschau mit Stopp-Schaltfläche. Modi `off`, `partial` (Standard), `block` und `progress`. Bei `off` nur Schlussantwort, `/stop` bleibt verfügbar. Stoppen entfernt die Schaltfläche und bestätigt den Abbruch. Bei Edit-Fehler einmalig auf finale Nachricht wechseln. Markdown als sicheres Telegram-HTML rendern, lange Inhalte an Absatzgrenzen teilen, Codeblöcke schließen und wieder öffnen. Bei Formatfehler als Klartext zustellen.
+- Freigabekarte mit Tool, Risiko, gekürzter Vorschau, Ablauf und Entscheidungen. Nach Entscheidung oder Timeout Karte aktualisieren und Buttons entfernen. Bei fehlenden Buttons nur gebundene Freigabebefehle auf autorisierter interaktiver Route zulassen.
+
 - Nachrichten empfangen und beantworten; Session-Zuordnung pro Chat/Thread.
 - Sprach- und Audionachrichten über `STT` verstehen, Antworten optional über `TTS` ausgeben.
 - Unbekannte Absender werden per Pairing oder Allowlist freigegeben; Gruppennachrichten und Themen gelten als untrusted, bis Absender bzw. Gruppe/Thread explizit allowlistet sind.
@@ -54,17 +88,53 @@ Leitprinzipien:
 - Unbekannte Kontakte werden per Pairing oder Allowlist freigegeben; Gruppennachrichten gelten als untrusted, bis Absender bzw. Gruppe explizit allowlistet sind.
 - Tool-Freigaben werden im auslösenden Chat per Token-Antwort eingeholt (`<token> approve|deny|always`); ein nicht beantworteter oder nicht zustellbarer Prompt gilt als Ablehnung.
 
-Beide Kanäle nutzen denselben Agentenkern. Ein Gespräch kann in der TUI begonnen und über einen Kanal fortgesetzt werden, sofern Sessions verknüpft sind. Ausgehende Kanalantworten durchlaufen den Leak-Detector, der Zugangsdaten vor Zustellung redigiert. Freigaben können über eine explizit konfigurierte Approver-Route an einen anderen Kanal/Empfänger geleitet werden (Details Abschnitt 6); ohne erreichbaren Approver wird abgelehnt. Hintergrund-Lernbenachrichtigungen in Kanälen sind standardmäßig aus und optional aktivierbar.
+### WhatsApp
+
+Über die offizielle Business Platform einrichten. Direktnachrichten und freigegebene Medien im bestehenden Gespräch beantworten. Vor Versand geltende Nachrichtenfenster und Vorlagenpflicht prüfen. Wenn eine zulässige Vorlage fehlt, Versand blockieren und Grund anzeigen. Kein persönlicher WhatsApp-Web-Login.
+
+### Slack
+
+Je Workspace eine App-Installation verbinden. Direktnachrichten und Erwähnungen in freigegebenen Channels unterstützen. Im Ursprungsthread antworten. Für Aktionen interaktive Schaltflächen verwenden. In gemeinsam genutzten Channels externe Mitglieder separat autorisieren.
+
+### Discord
+
+Bot je Server und Kanal freigeben. Direktnachrichten, Erwähnungen, Threads und native Slash-Befehle unterstützen. Ohne Zugriff auf freie Nachrichtentexte nur verfügbare Interaktionen anbieten. Antworten mit verzögerter Verarbeitung quittieren und anschließend im gleichen Kontext abschließen. Keine ungewollten Rollen- oder Massenmentions.
+
+### XMPP
+
+Eigenes Konto und erlaubte Kontakte bzw. Konferenzräume konfigurieren. Direktchat und adressierte Raumbeiträge getrennt behandeln. Für Clients, die Slash-Eingaben selbst auswerten, den Textpräfix `!bc ` anbieten. Anonyme Raumteilnehmer dürfen keine Freigaben erteilen.
+
+### Matrix
+
+Homeserver und dediziertes Gerät einrichten. Direktnachrichten, Räume und Threads unterstützen. Beitritte nur nach expliziter Freigabe. In verschlüsselten Räumen ausschließlich bei funktionsfähiger Ende-zu-Ende-Verschlüsselung und geprüftem Gerätevertrauen antworten. Fehlende Schlüssel sichtbar melden, niemals unverschlüsselt ausweichen.
+
+### Threema
+
+Dedizierte Threema-Gateway-ID im Ende-zu-Ende-Modus einrichten. Direktnachrichten und unterstützte Medien zulassen. Bei geändertem Empfängerschlüssel bis zur erneuten Prüfung sperren. Fehlende Versandguthaben sichtbar melden. Keine automatische Zustellung über andere Kanäle.
+
+### E-Mail über IMAP
+
+Konto, TLS-Server, Authentifizierungsreferenz und Ordner auswählen. Standardmäßig nur neue E-Mails lesen und in einer getrennten Postfachansicht bereitstellen. Unbekannte Absender quarantänisieren. Nur ausdrücklich erlaubte Inhalte für Zusammenfassungen oder Antwortentwürfe an freigegebene Modelle senden. E-Mail ist keine interaktive Freigabefläche. IMAP allein genügt für den Lesebetrieb.
+
+SMTP-Versand separat aktivieren und prüfen. Vor jeder Zustellung Entwurf mit Absender, An, CC, BCC, Betreff, Nachricht und Anhängen auf einer autorisierten interaktiven Oberfläche bestätigen. Abweichendes Reply-To hervorheben. Ohne SMTP bleibt der Entwurf lokal. Im Postfach nichts automatisch löschen, verschieben oder als gelesen markieren.
+
+### Gemeinsame Kanalverwaltung
+
+In TUI und aktivierter Web-UI unter **Einstellungen → Kanäle** Konten hinzufügen, prüfen, aktivieren, pausieren und entfernen. Status zeigt Verbindung, letzte Synchronisation, verfügbare Funktionen, Zustellfehler und nächsten Versuch. Empfang und Versand getrennt prüfen. Testnachrichten nur nach ausdrücklicher Bestätigung. Pausieren stoppt Empfang, Versand und Wiederverbindung. Offene Aufträge und ausstehende Nachrichten vor Entfernen anzeigen.
+
+Für Telegram, Slack und Discord gebundene Buttons, für Signal, WhatsApp, XMPP, Matrix und Threema einmalige Token-Antworten in autorisierten privaten Chats anbieten. Fehlt eine sichere interaktive Antwortmöglichkeit, nur eine explizite Approver-Route zulassen, andernfalls ablehnen. Gruppenfreigabe ersetzt keine persönliche Berechtigung.
+
+Alle Kanäle nutzen denselben Agentenkern. Ein Gespräch kann in der TUI begonnen und über einen Kanal fortgesetzt werden, sofern Sessions verknüpft sind. Ausgehende Kanalantworten durchlaufen den Leak-Detector, der Zugangsdaten vor Zustellung redigiert. Freigaben können über eine explizit konfigurierte Approver-Route an einen anderen Kanal/Empfänger geleitet werden (Details Abschnitt 6); ohne erreichbaren Approver wird abgelehnt. Hintergrund-Lernbenachrichtigungen in Kanälen sind standardmäßig aus und optional aktivierbar.
 
 ## 4. Modellrollen und Bedienung
 
 | Rolle | UX-Aufgabe |
 |---|---|
 | **Primary** | Standardantworten und Aufgaben. |
-| **Fallback** | Übernimmt transparent bei Ausfall oder Limit von Primary. |
+| **Fallback** | Zeigt die geordnete Ersatzliste für Primary und den tatsächlich verwendeten Kandidaten. |
 | **Utility** | Hilfsaufgaben wie Zusammenfassen, Umformatieren sowie Review-/Curator-Hilfsläufe. |
 | **Embedding** | Semantische Suche in Memory und Skills. |
-| **Decision** | Klassifikation, Routing und Regelprüfung. |
+| **Decision** | Klassifikation und Routingempfehlung ohne Freigaberecht. |
 | **Uncensored** | Nur nach `/uc` oder `/uncensored` in der Session aktiv. |
 | **STT** | Sprache zu Text. |
 | **TTS** | Text zu Sprache. |
@@ -82,6 +152,32 @@ Beide Kanäle nutzen denselben Agentenkern. Ein Gespräch kann in der TUI begonn
 - Abgebrochene Aufrufe werden nie wiederholt; nach sichtbarer Ausgabe oder ausgeführten Tool Calls wird kein Request erneut gesendet. Fehler werden nach Klasse behandelt (Auth, Rate-Limit, Timeout, Kontextüberlauf, Provider-/Policy-Fehler).
 - Kontextbudget und Trimmen richten sich nach dem tatsächlich gewählten Provider/Modell; passt ein Request trotz Trimmen nicht ins Kontextfenster, scheitert er vor dem Dispatch mit klarer Meldung.
 - Benannte Zusatzrouten (z. B. `light`) sind explizit deklariert; ein Modellwechsel dorthin braucht die Freigabe des Agentenprofils. Subagenten können optional auf einer deklarierten Route laufen, bleiben aber in Identität, Policy und Memory-Allowlist des Elternlaufs.
+
+### 4.1 Modellverwaltung
+
+In TUI und aktivierter Web-UI unter **Einstellungen → Modelle**. Die CLI bietet `bloodclaw models list`, `status`, `scan` und `test` mit denselben Berechtigungen. Der Katalog aus ARCHITECTURE.md §5 ist die gemeinsame Quelle.
+
+1. **Anbieter hinzufügen.** Vorlage oder eigenen Endpoint wählen, Region, Tarif, Protokoll und Authentifizierung festlegen. Eine bestehende Secret-Referenz auswählen oder lokal anlegen. Weitere Profile desselben Dienstes sind möglich. Eine verbundene GitHub-App oder eine vorhandene CLI-Anmeldung aktiviert kein Modell.
+2. **Modelle finden.** Profile, Modell-IDs und Aliase durchsuchen. Nach Rolle, lokal/API, Kontext, Preis, Tools, Vision, Thinking, Streaming und Verfügbarkeit filtern. Konfigurierte, noch nicht geprüfte und gesperrte Modelle mit Ursache unterscheiden. Manuelle IDs erlauben. Letzte Aktualisierung und Kosten eines optionalen Testaufrufs anzeigen.
+3. **Als Rolle verwenden.** Für jedes Modell alle kompatiblen Rollen und Hilfsaufgaben anzeigen. Erstes Modell und geordnete Ersatzliste festlegen. Vor dem Speichern Herkunft der Wahl, Datenziel, erwartete Kosten und inkompatible Funktionen anzeigen. Änderungen auf Session, Agent oder globalen Standard begrenzen. Separater Reset pro Ebene mit Vorschau der danach wirksamen Route.
+4. **Lokale Modelle.** Modellordner importieren oder Download bestätigen. Größe, Lizenz, Prüfergebnis, Laufzeit, CPU/GPU, Speicherbedarf und Zustand anzeigen. Laden, testen, entladen und nach Prüfung abhängiger Rollen entfernen. Pro Rolle rein lokalen Betrieb ohne Netzwerk erzwingen können.
+5. **Status.** Gewähltes und tatsächlich verwendetes Modell, Anbieterprofil, Laufzeit, Datenziel, Grund und Dauer des letzten Fallbacks, Kontingent soweit bekannt und Kosten anzeigen. Kontoidentitäten und Schlüssel bleiben verborgen. Bei Wechsel zum externen Dienst die betroffenen Datenarten benennen.
+
+**Im Chat** führt die Auswahl von der Rolle über Anbieter zu paginierten Modellen. Telegram bietet Zurück, Weiter, Status und Default. Ohne Buttons funktioniert derselbe Ablauf per Text. Modellnamen und Aliase bleiben bei Katalogänderungen eindeutig. Eine alte Auswahlkarte darf keine geänderte Zuordnung aktivieren. Neue Sessions übernehmen den Agentenstandard. Ein Wechsel des Chatmodells lässt Spezialrollen und Websuche unverändert.
+
+### 4.2 Unabhängige lokale und entfernte Modelle
+
+Beispiel für einen Laptop mit externem Chatmodell und lokal verarbeiteten Hilfsaufgaben. Die Kombination ist frei wählbar und kein Installationsstandard.
+
+| Aufgabe | Beispielwahl | Optionale Alternative |
+|---|---|---|
+| Primary | OpenCode Go mit einem freigegebenen Chatmodell | DeepSeek API als expliziter Fallback |
+| Decision | Quantisierter ONNX-Klassifikator auf CPU | API-Modell mit festem Ausgabeschema |
+| Embedding | Lokaler mehrsprachiger ONNX-Encoder | DeepInfra mit eigenem kompatiblen Index |
+| STT | Lokales Whisper-Modell | Explizit erlaubte Transkriptions-API |
+| TTS | Lokale deutsche Piper-Stimme | Freigegebene Stimme über ElevenLabs |
+
+Die Eingabe einer Sprachnachricht kann lokal transkribiert werden, während der Text anschließend an ein externes Chatmodell geht. Die Oberfläche zeigt beide Datenwege getrennt. Für vollständig lokalen Betrieb müssen auch Chat, Hilfsaufgaben und Fallbacks lokal gebunden sein. Bei ausgeschalteter TTS bleibt die Textantwort erhalten.
 
 ## 5. Thinking Modes
 
@@ -124,8 +220,8 @@ Jeder Agent nutzt ein benanntes Risk-Profil:
 
 - Standardmäßig erscheint eine Freigabeanfrage im auslösenden Chat (Telegram-Buttons, Signal-Token, TUI-Dialog, optionale Web-UI) mit gekürzter Argumentvorschau (`approval_preview_chars`, Standard 80, max. 500).
 - Optional routet `approval_route` Freigaben an einen anderen Kanal/Empfänger (`approver_channel`, `approver_recipient`). Dann wird nur diese Route gefragt, nie der Ursprungskanal.
-- **Timeout = Ablehnung** (Standard 120 s). Fehlt der Approver, ist der Kanal nicht erreichbar oder nicht-interaktiv, gilt `on_no_approver`: Standard `deny` (fail closed); `inherit-originator` fällt ausdrücklich auf den Ursprungskanal zurück.
-- **Unbeaufsichtigte Läufe** (Cron, Heartbeat, Headless-SOP, Subagenten/Delegation, Idle/Night Dreaming, Lernjobs) erteilen sich nie selbst Freigaben: Was nicht automatisch erlaubt ist, wird vor der Ausführung abgelehnt. Ein unabhängiger Delegate nutzt die Approval-Route des Zielprofils, ohne Session-Grants zu erben.
+- **Timeout = Ablehnung** (Standard 120 s). Bei fehlendem oder unerreichbarem Approver bzw. nicht interaktiver Zielroute wird abgelehnt. Kein automatischer Rückfall auf den Ursprungskanal.
+- **Unbeaufsichtigte Läufe** (Cron, Heartbeat, Headless-SOP, Subagenten/Delegation, Idle/Night Dreaming, Lernjobs) erteilen sich nie selbst Freigaben: Was nicht automatisch erlaubt ist, wird vor der Ausführung abgelehnt. Nur beaufsichtigte Delegation darf die Zielroute verwenden. Session-Grants werden nicht vererbt.
 - Blockierungen, Ablehnungen und Timeouts werden dem Modell als Tool-Fehler mit verständlichem Grund zurückgegeben und in TUI/Log sichtbar gemacht; sie sind keine Tool-Receipts.
 
 ### 6.3 Pfad-, Shell-, Sandbox- und Netzwerkregeln (nutzersichtbar)
@@ -144,9 +240,35 @@ Jeder Agent nutzt ein benanntes Risk-Profil:
 - **Tool-Receipts:** Erfolgreiche Tool-Aufrufe können mit einem HMAC-SHA256-Receipt (flüchtiger In-Memory-Key) an das Ergebnis angehängt werden, damit fabrizierte Tool-Behauptungen auffallen. Receipts entstehen nur bei Erfolg, sind kein Audit-Log, keine Freigabe und kein persistenter Beweis; sie ersetzen keine Verifikation.
 - **Device-/Pairing-Guard:** Kanal-Pairing und optionales Device-Pairing schützen vor gestohlenen Zugangsdaten.
 
+### 6.5 Geräte per SSH
+
+Unter **Einstellungen → Geräte → SSH-Gerät hinzufügen** wählt der Betreiber Alias, Ziel, Konto und vorhandene Schlüsselreferenz. Die Oberfläche führt durch Hostschlüsselvergleich und Verbindungstest. Sie zeigt getrennt, ob der Host verifiziert, die Anmeldung möglich und der isolierte Worker einsatzbereit ist. Ein normales SSH-Ziel ohne Worker bleibt für Tools gesperrt.
+
+- **Bei Bedarf** speichert das Gerät über Neustarts hinweg. **Dauerhaft verbunden** hält zusätzlich den Transport aktiv und verbindet nach Netzausfällen erneut. **Trennen** deaktiviert auch den automatischen Wiederanlauf. **Entfernen** zeigt abhängige Jobs und fragt vor dem Löschen nach. Betroffene Jobs bleiben blockiert, bis sie ausdrücklich neu zugeordnet werden.
+- Die Geräteansicht zeigt Alias, Modus, Verbindungszustand, letzte erfolgreiche Prüfung, nächsten Versuch und redigierten Sperrgrund. Geräteverwaltung und Hostschlüsselwechsel bleiben lokal.
+- **Einmalige Auswahl:** Im privaten Chat öffnet `/devices` eine gefilterte Liste. In der TUI wird der Alias als bearbeitbarer Zielhinweis eingefügt. Telegram zeigt nach Auswahl eine Vorschau mit Ziel, Aufgabe, Senden und Abbrechen. Ohne Buttons funktioniert `/devices use <alias> <Aufgabe>`. Abbruch, Ablauf oder Sessionwechsel verwerfen die Auswahl. Eine geänderte Auswahl muss erneut validiert werden. Keine Übernahme in die nächste Nachricht.
+- Beispiel mit dem Alias `labor` und der Aufgabe „Zeige den freien Speicherplatz“. Die Freigabekarte benennt Ziel, Operation, Arbeitsverzeichnis und Risiko. Das Ergebnis nennt das tatsächlich verwendete Gerät. Bei Nichterreichbarkeit gibt es eine Fehlermeldung. Der lokale Workspace und die Chat-Voreinstellungen bleiben unverändert.
+
+### 6.6 Secret-Manager
+
+**Einstellungen → Secrets** in der lokalen TUI zeigt ausschließlich berechtigte Handles, Typ, Speicher, Verbraucher, Gültigkeit, letzte Prüfung und Rotationsbedarf. Aktionen sind Anlegen, Referenz verbinden, Testen, Rotieren, Sperren und Entfernen. Eingabe ausschließlich im geschützten lokalen Dialog ohne Echo, History oder Klartextvorschau bzw. direkt beim externen Anbieter. Kein Anzeigen oder Kopieren gespeicherter Werte.
+
+Vor Rotation oder Sperre betroffene Geräte, Kanäle und Provider anzeigen. Nach Sperre lokale Wirkung und Bestätigung des externen Widerrufs getrennt ausweisen. Bei gesperrtem Speicher gezielt zur Entsperrung am Betreibergerät führen. Chat, Telegram und Signal fordern niemals zur Eingabe von Zugangsdaten auf. Fehlgeleitete Eingaben vor Session-Speicherung und Modellaufruf abfangen und zur Rotation auffordern.
+
+### 6.7 Websuche und Seitenabruf
+
+Unter **Einstellungen → Websuche** Profile für Tavily, Parallel, Brave, Context.dev und DeepSeek anlegen, testen und Primäranbieter sowie optionalen Ersatz wählen. Kein Anbieter ist vorgegeben. Die Standardkombination wird nur durch berechtigte Konfigurationsänderung geändert. Unter **Secrets** pro Profil eine native Bindung oder optional einen Bitwarden-Login per stabiler Eintragskennung wählen. Gesperrte Bindungen zeigen eine lokale Handlungsanweisung, niemals ein Eingabefeld für Schlüssel im Chat.
+
+In TUI, autorisierten interaktiven Chats und optionaler Web-UI öffnet `/search` die Anbieterliste mit Profiltyp, Verfügbarkeit, Standard, aktueller Rolle und Cooldown. Alle für den Absender konfigurierten Profile einschließlich momentan nicht verfügbarer anzeigen, keine geheimen Details. Auswahl über Buttons oder Text. Telegram verwendet eine eigene Auswahlkarte mit Primär, Fallback und Default. Die Kurzmenüfolge bleibt erhalten. Wahl und Reset kosten keinen Suchaufruf. Default entfernt beide Sitzungswerte und folgt auch künftigen Änderungen des Standards. Im gemeinsamen Chat dürfen nur zur Sessionverwaltung Berechtigte die Auswahl ändern.
+
+Beispiel mit Brave als Standard und Tavily als Fallback. `/search use parallel` setzt für diesen Chat Parallel vor Tavily. `/search fallback deepseek` ersetzt das Fallback. `/search default` stellt Brave vor Tavily wieder her. `/search query Python asyncio` sucht nach Quellen. `/fetch https://example.com/` liest eine freigegebene Seite direkt. Ergebnis und Fehlermeldung unterscheiden Suche, Seitenabruf und Anbieterwechsel.
+
 ## 7. Automatisches Memory-Management
 
 ### 7.1 Tiers und Ablage
+
+Bei der ersten privaten Einrichtung fragt der Assistent nach Name, Ton, Emoji und Nutzerpräferenzen. Vor dem Speichern zeigt er die Änderungen je Datei. Überspringen und späteres Fortsetzen sind möglich. Die Workspace-Ansicht zeigt für jede berechtigte Datei Zweck, Ladezustand, Kürzung und Revision gemäß ARCHITECTURE.md §14. Personaanpassungen gelten ab der nächsten Session. Private Core-Inhalte erscheinen ausschließlich im dafür freigegebenen privaten Hauptkontext.
+
 
 | Tier | Datei/Quelle | Verhalten |
 |---|---|---|
@@ -168,13 +290,13 @@ Jeder Agent nutzt ein benanntes Risk-Profil:
 - **Core-Budgets (Startwerte, konfigurierbar):** `MEMORY.md` 2.200 Zeichen, `USER.md` 1.375 Zeichen. Läuft ein Schreibzugriff über das Budget, meldet das Werkzeug einen Fehler; der Agent muss selbst verdichten oder entfernen. Es werden nie still Einträge verworfen.
 
 ### 7.3 Abruf
-- **Immer aktiv, ohne Modellaufruf:** Sessionstart lädt den Core; Suche kombiniert semantische (`Embedding`) und Keyword-/Volltextsuche; Ranking nutzt Relevanz, Alter (Halbwertszeit 30 Tage) und Wichtigkeit (1–10).
+- **Abruf:** Sessionstart lädt den Core ohne Modellaufruf. Die Volltextsuche funktioniert ohne Modell. Bei aktiver semantischer Suche wird der Query-Vektor über die konfigurierte Embedding-Route erzeugt. Das Ranking nutzt Relevanz, Alter (Halbwertszeit 30 Tage) und Wichtigkeit (1–10).
 - **Trigger:** Core-Einträge können Trigger-Begriffe tragen; passende Einträge werden als versteckter Kontext eingeblendet, maximal drei pro Turn.
 - **Aktives Nachschlagen:** Verweist die Nachricht auf Vergangenes und liefert die Standardsuche keinen starken Treffer, läuft eine tiefere Suche vor der Antwort (konfigurierbar `auto`/`always`/`off`).
 - **Projektbezug:** Erinnerungen werden mit dem aktuellen Git-Projekt getaggt und bei der Suche bevorzugt; projektübergreifend gelten `USER.md` und Standing Intents.
 
 ### 7.4 Session Search
-- Alle Sessions aller Kanäle und Oberflächen werden per Volltextindex durchsucht.
+- Nur persistente Sessions im autorisierten Scope werden per Volltextindex durchsucht. Inkognito bleibt ausgeschlossen.
 - Der Agent kann gezielt suchen (Discovery), um eine Fundstelle scrollen (Scroll) oder recent Sessions durchblättern (Browse).
 - Rückgaben enthalten echte Nachrichten statt LLM-Zusammenfassungen; standardmäßig werden Nutzer- und Assistentenrollen durchsucht, Tool-Ausgaben nur auf Wunsch.
 - Die Suche ist schnell, ohne Modellkosten und füllt die Lücke zwischen begrenztem Core und unbegrenzter Historie.
@@ -203,6 +325,11 @@ Jeder Agent nutzt ein benanntes Risk-Profil:
 ## 8. Skills: selbstlernend und selbstverwaltend
 
 ### 8.1 Format und Progressive Disclosure
+
+**Manueller Editor.** In TUI und optionaler Web-UI unter Skills → Neu oder Bearbeiten. Im privaten Telegram-Dialog über `/skills create <slug>` oder `/skills edit <slug>`. Der Assistent fragt Beschreibung, Anweisungen und optionale Referenzen einzeln ab. Er zeigt vor Veröffentlichung den vollständigen Diff einschließlich entfernter Dateien, Prüfhinweise und Basisversion. Zur Auswahl stehen Entwurf speichern, veröffentlichen und abbrechen. Abbruch lässt die aktive Fassung unverändert. Entwürfe sind privat und nicht aufrufbar.
+
+Eine Kennung bleibt beim Bearbeiten stabil. Für Umbenennungen Kopie mit neuer Kennung anlegen und alte Fassung separat archivieren. Fremde oder gebündelte Skills zuerst ausdrücklich adoptieren oder als eigenen Entwurf kopieren. Gesperrte Skills bleiben für Agenten schreibgeschützt. Skripte beim Speichern nie ausführen. Rollback zeigt einen Diff und veröffentlicht nach Prüfung eine neue Revision. Manuelle Pflege bleibt auch bei abgeschaltetem automatischem Lernen verfügbar.
+
 - Skills sind Verzeichnisse mit `SKILL.md` (YAML-Frontmatter + Markdown) und optional `references/`, `templates/`, `scripts/`, `assets/`.
 - `name` ist ein eindeutiger Slug (1–63 Zeichen, Kleinbuchstaben/Ziffern/Bindestriche), `description` kurz (Ziel ~160 Zeichen, max. 1.024 Bytes).
 - **Stufe 0:** Index aus Name, Kurzbeschreibung und Ort; nur dieser Index steht im Prompt.
@@ -355,11 +482,17 @@ Hintergrundarbeit läuft dauerhaft und neustartfest, hat aber je Arbeitsart eine
 - Geplante Agentenjobs sind unbeaufsichtigt: approval-pflichtige Tools werden abgelehnt; sie dürfen sich nicht selbst neu planen, sofern nicht ausdrücklich erlaubt.
 - TUI/Status zeigen nächsten Lauf, letzten Status, Fehler und übersprungene Läufe; Abbruch verhindert neue Starts und wartet innerhalb einer Grace-Time.
 
+#### Regelmäßige Prüfungen
+
+In der Jobansicht einen Heartbeat mit Prüfliste, Zeitfenster, Zeitzone, Ziel und Ruhezeiten anlegen. Ein Probelauf zeigt den geplanten Versand ohne Zustellung. Beispiel: Ein lokaler Dienst wechselt von bereit zu gestört. Der erste Befund erzeugt eine Meldung, identische Folgeläufe bleiben still und die Wiederherstellung erzeugt eine Entwarnung. Der Jobverlauf unterscheidet übersprungen, unverändert, gemeldet und Zustellung fehlgeschlagen. Keine zweite Planung neben Cron.
+
+Ereignisauslöser unter Automationen mit festem Workflow und erlaubten Ereignistypen konfigurieren. Die Vorschau zeigt nur redigierte Felder. Ein Testereignis prüft Zuordnung und Schema ohne Nebenwirkungen.
+
 ### 10.2 SOP-Läufe
 - SOPs sind versionierte Abläufe aus Manifest und Markdown-Schritten mit Triggern (z. B. authentifiziertes Webhook-/Datei-/Queue-Ereignis, Cron-Takt oder Agentenwerkzeug `sop_execute`) und deklarativen Entscheidungen/Verzweigungen.
 - Runtime-SOPs sind standardmäßig deaktiviert, bis ein `sops_dir` konfiguriert ist. CLI-Werkzeuge listen, validieren, zeigen und verwalten Definitionen offline.
 - Ein Lauf wird über `sop_status`, `sop_approve` und `sop_advance` fortgeschrieben; jede Änderung ist autorisiert und revisionsgeprüft.
-- Run-Status ist standardmäßig prozesslokal; mit Persistenz speichert SQLite aktive und terminale Läufe samt Checkpoints, Events und Claims und stellt sie nach Neustart wieder her.
+- Aktive SOPs benötigen SQLite. Vor dem ersten Schritt müssen Lauf, Revision und Claim dauerhaft gespeichert sein. Bei Store-Ausfall bleibt die Ausführung gesperrt.
 - Approval-Timeouts sind fail closed; Headless-Schritte erteilen sich keine Freigaben.
 
 ### 10.3 Delegation und Subagenten
@@ -380,9 +513,45 @@ Hintergrundarbeit läuft dauerhaft und neustartfest, hat aber je Arbeitsart eine
 - **Skill-Bundles** sind reine Datei-Bundles und laufen durch denselben Manifest-/Installationspfad; Third-Party-Inhalte gelten als untrusted.
 - Alle Erweiterungen sind optional; ohne Konfiguration entsteht keine zusätzliche Angriffsfläche. Erweiterbarkeit darf Kern-Sicherheitsgrenzen nicht umgehen.
 
+#### 10.5.1 MCP-Manager in TUI und Web-UI
+
+Unter **Einstellungen → Integrationen → MCP-Server** bieten beide Oberflächen dieselben Aktionen. In der TUI führt zusätzlich `/mcp` direkt zum Manager. Die Web-UI bleibt standardmäßig deaktiviert. Alle Dialoge sind per Tastatur bedienbar, Status und Fehler auch ohne Farben verständlich.
+
+1. **Übersicht:** Nach Name, Transport, Agent und Status filtern. Zeilen zeigen Aktivierung, Verbindungszustand, freigegebene gegenüber gefundenen Tools, letzte Prüfung und redigierten Fehler. In schmalen Terminals Details auf einer eigenen Seite anzeigen.
+2. **Hinzufügen oder Bearbeiten:** Transport wählen, passende Felder aus ARCHITECTURE.md §12.1.1 einblenden, Limits und vorhandene Secret-Referenz auswählen. Neue Definitionen sind deaktiviert. Ohne Verbindung speichern oder ausdrücklich testen. Keine freie Eingabe von Zugangsdaten.
+3. **Prüfen:** Prozessstart oder externes Ziel vorab anzeigen. Nach Test angebotene Tools mit Parametern, Risikoklasse, Ressourcen und Prompts getrennt auflisten. Neue, geänderte und entfernte Einträge hervorheben. Testen erteilt keine Nutzungserlaubnis.
+4. **Freigeben:** Einzelne geprüfte Tools einem benannten Bundle zuordnen und dieses gezielt Agenten zuweisen. Vorschau zeigt je Agent die effektiv verfügbaren und blockierten Werkzeuge mit Grund. Erst nach Diff-Bestätigung speichern und aktivieren.
+5. **Betreiben:** Katalog aktualisieren, neu verbinden, deaktivieren oder entfernen. Vor Entfernen abhängige Bundles und Agenten anzeigen. Referenzen nur zusammen mit der bestätigten Änderung entfernen. Bei konkurrierender Änderung lokalen Entwurf behalten und Vergleich anbieten.
+
+#### 10.5.2 GitHub
+
+Unter **Einstellungen → Integrationen → GitHub** Verbindung über GitHub App oder fein abgestuftes Token einrichten. Bereits angelegte Secret-Referenz wählen, Verbindung testen, erreichbare Repositories auswählen und Lesebereiche zuweisen. Fehlende Remote-Rechte und lokale Verbote getrennt zeigen. Schreiboperationen bleiben einzeln ausgeschaltet, bis der Betreiber sie aktiviert. Optionalen GitHub-MCP-Zugang separat im MCP-Manager freigeben.
+
+Die Projektansicht bietet Repository-Auswahl, Branches, Dateien, Issues, Pull Requests, Checks und Actions. PR-Details zeigen Basis, Head, Diff, Review- und Prüfstatus. Vor einer Aktion erscheint die Vorschau aus ARCHITECTURE.md §12.1.2. Nach Erfolg den von GitHub bestätigten Link oder Status ausgeben. Bei unklarem Ausgang einen Abgleich anbieten. Ein Repository-Wechsel verändert weder lokalen Worktree noch andere Chats.
+
+#### 10.5.3 Plugin-Manager und Begleit-Skills
+
+In TUI und aktivierter Web-UI unter **Einstellungen → Integrationen → Plugins** werden lokale Ordner, Agentenentwürfe und aktive Revisionen unterschieden. Pro Paket sind Herkunft, Agentenzuordnung, Version, Werkzeuge, Begleit-Skill, benötigte Rechte, Teststatus und letzte Änderung sichtbar. Aktiv und zur Prüfung vorgelegt können gleichzeitig unterschiedliche Revisionen sein.
+
+- **Erstellen:** Der Betreiber beschreibt die fehlende Fähigkeit. Der Agent prüft zuerst, ob eine bessere Anleitung für ein vorhandenes Werkzeug reicht. Erst mit Entwicklungsberechtigung erstellt er im Entwurfsbereich Code, Manifest, Tests und Nutzungsskill. Fehlende SDK-Fähigkeiten meldet er ausdrücklich.
+- **Prüfen:** Die Ansicht zeigt die Änderungen an Code und Anleitung nebeneinander, Beispielaufruf und erwartete Antwort, zusätzliche Datenziele und Rechte sowie echte Testresultate. Fehlende Ergebnisse sind als ungeprüft gekennzeichnet. Änderungen anfordern, ablehnen oder für ausgewählte Agenten freigeben.
+- **Benutzen:** Beispiel `/skill word-count eins zwei drei`. Der Skill erklärt die Zählregel und den Aufruf von `word-count__count_words`. Der Agent meldet erst nach erfolgreichem Tool-Aufruf die Zahl. Ein deaktiviertes Plugin taucht weder im Skill-Picker noch im Tool-Angebot auf.
+- **Aktualisieren:** Dateiänderungen erzeugen eine neue prüfbare Revision. Die bisherige zulässige Version bleibt bis zum bestätigten Wechsel aktiv. Hot-Reload und Rollback wechseln Plugin und Anleitung gemeinsam. Entfernen zeigt abhängige Jobs und archiviert über die Verwaltung, ohne Nutzerdaten automatisch zu löschen.
+
+**Stand:** Entwurfsgenerator, statische Prüfung und ein ausführbares SDK-Beispiel sind vorhanden. Diese Managerabläufe einschließlich Dreaming, Sandbox-Worker, Freigaben und Hot-Reload beschreiben die geplante Laufzeit.
+
+#### 10.5.4 Entwicklungsmodus
+
+Unter **Einstellungen → Integrationen → Plugins → Entwicklung** wählt der Betreiber zwischen **Auto**, **Approval** (Standard) und **Off**. Die Ansicht zeigt die konfigurierte und die effektiv erlaubte Einstellung. Eine deaktivierte Plugin-Laufzeit hat Vorrang. Der vorhandene Skill-Review-Modus bleibt unabhängig.
+
+- **Auto:** Der Agent erstellt zulässige Entwürfe innerhalb der verfügbaren Budgets selbstständig. Aktivierung separat bestätigen.
+- **Approval:** Unter **Vorschläge** und in `PLUGIN_PROPOSALS.md` erscheinen Kennung, Revision, kurzer Nutzen, benötigte Rechte und Tokenobergrenze. Der redigierte Kurztext enthält den Nutzen und die Rechte. Erst **Entwicklung starten** oder das passende Go gibt den Aufwand frei. Ohne Antwort bleibt der Vorschlag dauerhaft im Buch. Die Ansicht zeigt zuerst offene, danach verschobene Einträge. **Später** erlaubt eine Anzahl Tage, vorbelegt mit sieben. Auch währenddessen kann der Betreiber die Entwicklung freigeben. **Endgültig ablehnen** entfernt den Eintrag und unterbindet weitere Hinweise für diese Kennung. Ein erneuter Hinweis enthält einen konkreten neuen Anlass und dieselben drei Aktionen. Kein wiederkehrendes Nachfragen allein wegen Zeitablaufs.
+- **Buch vollständig löschen** – Nur der Eigentümer kann über `/ideas reset` oder die Buchverwaltung alle Einträge einschließlich Zurückstellungen, Erinnerungen, Ablehnungssperren und abgeschlossener Vorgänge löschen. Vorschau mit Gesamtzahl, Sperren und aktiven Freigaben anzeigen. Standardaktion **Abbrechen**. Separate Bestätigung innerhalb von 120 Sekunden widerruft auch laufende Entwicklungsfreigaben. Kein Sofortschalter. Plugins, Skills, Modus und Kostenhistorie bleiben unverändert.
+- **Off:** Nur eigenständige Skills lernen oder vorschlagen. Keine neuen Pluginideen, Benachrichtigungen oder Entwicklungsjobs. Vor dem Wechsel anzeigen, welche laufenden Vorhaben gestoppt werden. Vorhandene Installationen, der manuelle SDK-Generator und normale Skill-Einstellungen bleiben unverändert.
+
 ### 10.6 Eval-Harness
 - **`bloodclaw eval run [--suite <dir>] [--mode replay|live] [--format json]`** führt JSON-Trace-Fixtures durch den echten Agent-Loop und echte Tools mit Mock-Provider aus und prüft deklarative Erwartungen.
-- `replay` ist deterministisch, kostenlos und das CI-Gate (`evals/regression`, Exit-Code `0` nur bei 100 % Erfolg, sonst `1`). `live` läuft nur opt-in mit `BLOODCLAW_TEST_*`-Credentials und nie in CI.
+- `replay` ist deterministisch, kostenlos und das CI-Gate (`tests/fixtures/traces`, Exit-Code `0` nur bei 100 % Erfolg, sonst `1`). `live` läuft nur opt-in mit `BLOODCLAW_TEST_*`-Credentials und nie in CI.
 - Fixtures enthalten `model_name`, `turns[]` (`user_input`, gescriptete `steps[]`) und `expects` (u. a. `response_contains`, `response_not_contains`, `response_matches`, `tools_used`, `tools_not_used`, `max_tool_calls`, `all_tools_succeeded`, Dispatch-Erwartungen wie `tool_arguments_contain`, `tool_results_contain`, `exact_tool_calls`). Ungültige, leere oder vakuöse Fixtures werden fail closed abgelehnt; Fixtures nutzen nur Platzhalter-Identitäten.
 
 ## 11. Kosten, Budgets und Beobachtbarkeit
@@ -398,12 +567,15 @@ Hintergrundarbeit läuft dauerhaft und neustartfest, hat aber je Arbeitsart eine
 ### 11.2 Beobachtbarkeit und Logs
 - Alle Ereignisse nutzen ein einheitliches JSONL-Schema (Version 2): UTC-Zeit, Severity, Kategorie/Aktion/Outcome, Service-Version, Attribution (Agent/Besitzer/Session/Task/Goal/Route), Attribute sowie `trace_id` pro Turn und `span_id` pro Unterschritt. Tool-I/O wird standardmäßig redigiert und gekürzt; vollständige LLM-Payloads sind standardmäßig aus.
 - Persistenzmodi: `none`, `rolling` (Standard, begrenzte Anzahl), `rotating` (Archivrotation nach Größe/Tag/Segmenten, Retention nach Anzahl/Alter) und `full`. Broadcast/Streaming und optionale OTLP-Exporte bleiben nutzbar, auch wenn Persistenz aus ist.
-- Tool-I/O-Detailgrad ist konfigurierbar (`off`, `redacted` mit Truncation, `full` ohne Kürzung, aber weiter redigiert) inklusive Tool-Denylist; LLM-Payload-Logging ist opt-in und nur best-effort redigiert.
+- Tool-I/O-Detailgrad ist konfigurierbar (`off`, `redacted` mit Truncation, `full` ohne Kürzung, aber weiter redigiert) inklusive Tool-Denylist; LLM-Payloads sind opt-in. Bei unsicherer Redaktion den Inhalt vollständig verwerfen.
 - **OTLP-Export** ist optional und additiv; Credentials/Header erscheinen nie in exportierten Datensätzen. Export läuft gepuffert, ohne den Aufrufer zu blockieren.
 - Logs sind Diagnose, **kein Memory** und **keine transaktionale Audit-Garantie**: bei Schreibfehlern/Prozessabbruch können Ereignisse fehlen; das wird sichtbar gezählt/protokolliert.
 - TUI/Logs-Ansicht filtert nach `trace_id`, Kategorie, Agent/Task, Zeit und Severity und zeigt Policy-/Approval-/Budget-/Fallback-/HistoryTrimmed-/Dreaming-Ereignisse.
 
 ## 12. Steuerbefehle
+
+Der [vollständige Befehlskatalog](COMMANDS.md) ergänzt die folgenden BloodClaw-Kernoperationen. Bei mehreren Vorbildern gelten die dort angegebenen Auflösungsregeln.
+
 
 | Befehl | Wirkung |
 |---|---|
@@ -422,17 +594,24 @@ Hintergrundarbeit läuft dauerhaft und neustartfest, hat aber je Arbeitsart eine
 | `/dreaming idle on\|off` | Idle Dreaming für Eigentümer/Admin ein-/ausschalten |
 | `/goal <Ziel>` | Autonomes Goal starten (berechtigte Rolle); `/goal status\|pause\|resume\|cancel` steuert es |
 | `/cost [agent\|job]` | Kosten-/Budgetübersicht inkl. `unpriced_tokens` und Aufschlüsselung anzeigen |
-| `/approvals pending` | Offene Tool-Freigaben anzeigen (sofern die Fläche interaktiv ist); Freigabe selbst erfolgt über Prompt/Route |
+| `/approvals pending` | Offene Tool-Freigaben anzeigen (sofern die Fläche interaktiv ist); Freigabe nur auf der gebundenen Route über Prompt oder validierten Freigabebefehl |
 
 ## 13. Konfigurationsbereiche
 
 Die Konfiguration ist typisiert, wird beim Laden validiert und ist die einzige Quelle der Wahrheit. Sie umfasst mindestens:
 
+- Agentenbindungen, Queue-Grenzen, optionaler Browser, Extraktionslimits und Datei-Checkpoints gemäß ARCHITECTURE.md §4. Profile dürfen Tool-, Netz- und Budgetregeln nur verengen.
+- Heartbeats als bestehende Cron-Definitionen, Ereignisquellen als bestehende SOP-Trigger. Keine zweite Zeitplanung. Externe Trigger und Browser standardmäßig aus.
+
 - `gateway`: Bindung (Standard Loopback), Authentifizierung, Rollen/Grants, erlaubte Methoden
-- `providers` / `models`: Provider-Profile mit Typ, Endpoint, Credentials-Referenz, Modell, deklarierten Capabilities, Kontextfenster/Limits und geordneter Fallback-Kette; Rollen `primary`, `fallback`, `utility`, `embedding`, `decision`, `uncensored`, `stt`, `tts`; optionale deklarierte `model_routes` (z. B. `light`)
+- `providers` / `models`: Profile, Katalog, Aliase, Rollen, Hilfsaufgaben und lokale Laufzeiten nach ARCHITECTURE.md §5.2–5.4 mit geordneter Fallback-Kette; Rollen `primary`, `fallback`, `utility`, `embedding`, `decision`, `uncensored`, `stt`, `tts`; optionale deklarierte `model_routes` (z. B. `light`)
 - `thinking`: Standardmodus, erlaubte Modi (`off`, `low`, `moderate`, `high`, `max`, `ultra`), Defaults pro Agent/Modell
-- `channels`: `telegram`, `signal` mit Pairing/Allowlist, Zugriffsrechten, Approval-Timeout und optionalem Per-Channel-`excluded_tools`
-- `risk_profiles`: Autonomiestufe (`readonly`/`supervised`/`full`), `auto_approve`, `always_ask`, `excluded_tools`, `allowed_tools`, `deny_all_tools`, `approval_preview_chars` (80), `approval_route` (`approver_channel`, `approver_recipient`, `on_no_approver`, `timeout_secs` 120), `workspace_only` (true), `allowed_roots`, `forbidden_paths`, Shell-Policy (`allowed_commands`, `forbidden_commands`, Validator), `env_passthrough`, Sandbox (`sandbox_enabled`, `sandbox_backend = "auto"`), Netzwerk-Allowlist, OTP-Gating; Agenten verweisen per `risk_profile` darauf
+- `channels`: `telegram`, `signal`, `whatsapp`, `slack`, `discord`, `xmpp`, `matrix`, `threema`, `email` mit Konten gemäß ARCHITECTURE.md §4, Pairing/Allowlist, Zugriffsrechten, Approval-Timeout und optionalem Per-Channel-`excluded_tools`
+- `risk_profiles`: Autonomiestufe (`readonly`/`supervised`/`full`), `auto_approve`, `always_ask`, `excluded_tools`, `allowed_tools`, `deny_all_tools`, `approval_preview_chars` (80), `approval_route` (`approver_channel`, `approver_recipient`, `timeout_secs` 120), `workspace_only` (true), `allowed_roots`, `forbidden_paths`, Shell-Policy (`allowed_commands`, `forbidden_commands`, Validator), `env_passthrough`, Sandbox (`sandbox_enabled`, `sandbox_backend = "auto"`), Netzwerk-Allowlist, OTP-Gating; Agenten verweisen per `risk_profile` darauf
+- `web.search.enabled`, `web.search.profiles`, `web.search.primary`, `web.search.fallback` und `web.fetch.enabled`. Beide Tools standardmäßig aus, bestehende Netzwerkregeln gelten zusätzlich. Konkrete Grenzen in ARCHITECTURE.md §4.
+
+- `devices.ssh` und `secrets` gemäß ARCHITECTURE.md §§3.9–3.10. Standardmäßig keine Remote-Ziele oder Secret-Freigaben. Die Felder beschreiben die geplante Laufzeit.
+
 - `security`: optionale OTP-Regeln (`gated_actions`), `leak_detection` (`enabled`, `sensitivity` 0.0–1.0, `high_entropy_tokens`), Prompt-Injection-Guard; Secrets nur als Referenz/Handle
 - `ui`: Terminal-UI aktiv; Web-UI mit `enabled: false` als Standard
 - `memory`: Core-Budgets, Herkunftsregeln, Suche, `write_approval`, `memory_flush` vor Compaction, Session Search, Benachrichtigungen, optionales `knowledge` (Relationship Memory, `enabled: false`)
@@ -443,25 +622,77 @@ Die Konfiguration ist typisiert, wird beim Laden validiert und ist die einzige Q
 - `dreaming.night`: `enabled`, IANA-Zeitzone, Zeitplan, Modell, Schwellen, maximale Verlustquote, Session-Backfill, Diary/Reports, persistierte lokale Nacht-ID/DST-Verhalten
 - `learning`: Evidenz-/Lernjob-Budgets, Lease-/Heartbeat-Dauer, Job-Parallelität, Freigabeschwellen, `forget`-Invalidierung
 - `scheduler` / `cron`: `max_concurrent`, Catch-up, Jitter, Auto-Delete für One-Shots, Selbstplanungs-Erlaubnis (Standard aus), Shutdown-Grace
-- `sop`: `sops_dir` (Standard ungesetzt = Runtime aus), `persist_runs` (Standard aus), `run_state_dir`, Trigger-Fan-in und Approval-Timeout-Policy (fail closed)
+- `sop`: `sops_dir` (Standard ungesetzt = Runtime aus), `run_state_dir`, Trigger-Fan-in und Approval-Timeout-Policy (fail closed)
 - `delegation`: Standard `forbidden`; explizite `delegates`-Einträge (`bounded`/`independent`), Tiefenlimit 1, Hintergrund-/Subagenten-Limits, Provider-Allowlist-Vererbung
 - `goals`: `enabled`, erlaubte Rollen/Principals, Standardbudget, maximale aktive Goals, Admission-Regeln
 - `cost`: `enabled`, `rates` pro Provider-Typ/Upstream-Modell-ID (Eingabe/Ausgabe/gecachte Eingabe), `daily_limit_usd` (UTC), `monthly_limit_usd`, `enforcement.mode` (`block` Standard oder `warn`), `warn_at_percent` (80), `track_per_agent`, `live_pricing`
 - `observability`: `log_persistence` (`none`/`rolling` Standard/`rotating`/`full`), Retention (Einträge/Bytes/Tage), `log_tool_io` (`redacted` Standard, `off`, `full`), `log_tool_io_truncate_bytes` (40 960), Tool-Denylist, `log_llm_request_payload` (Standard `off`), optionales OTLP (Endpoint, Service-Name, Header als Secrets)
-- `mcp`: `enabled`, `servers`, `mcp_bundles` (explizite Zuweisung pro Agent), `working_dir`, Pfadpolicy-Schalter
-- `plugins`: `enabled` (Standard aus), Vertrauens-/Signatur- und Allowlist-Regeln, Worker-Limits
-- `eval`: `suite_dir` (`evals/regression`), `mode` (`replay` Standard, `live` nur opt-in)
+- `mcp`: `enabled`, `servers`, `mcp_bundles` gemäß ARCHITECTURE.md §12.1.1. Standardmäßig aus, keine Zuweisungen.
+- `github.connections`: Profile gemäß ARCHITECTURE.md §12.1.2. Standardmäßig leer.
+- `plugins`: `enabled` (Standard aus), `development.mode` (`auto`, `approval` als Standard, `off`), Vertrauens-/Signatur- und Allowlist-Regeln, Worker-Limits
+- `eval`: `suite_dir` (`tests/fixtures/traces`), `mode` (`replay` Standard, `live` nur opt-in)
 
 **Startwerte für neue Installationen:** Autonomie `supervised`, `workspace_only = true`, OS-Sandbox erforderlich (fail closed), Netzwerk aus, OTP aus, `approval_preview_chars` 80, Approval-Timeout 120 s; History 50 Turns, `keep_tool_context_turns` 2; Idle Dreaming: Session-Review nach 10 Modellaufrufen und 30 s Leerlauf, Mikropflege-Cooldown 5 Minuten, 10 Units/h, 60 Units und 50.000 Tokens/Tag, 30 s weich/60 s hart, `Utility` mit Thinking `Off`; Night Dreaming täglich 03:00; Curator-Intervall 7 Tage, `stale` nach 14 Tagen, `archived` nach 30 Tagen; `MEMORY.md` 2.200 Zeichen; `USER.md` 1.375 Zeichen; Kostenwarnung 80 %, Enforcement `block`; Logging `rolling` mit 200 Ereignissen, Tool-I/O `redacted`/40 960 Bytes, LLM-Payloads `off`; Delegation verboten; SOP-Runtime aus; MCP/Plugins/Relationship Memory/Web-UI aus. Alle Werte sind konfigurierbar.
 
 Die Konfiguration wird atomar und owner-only geschrieben; Environment-Overrides gelten nur beim Laden und werden nie zurückgeschrieben. Sicherheitsfehler blockieren den Start. Schema-sichtbare Felder ohne Laufzeitwirkung sind ausdrücklich als reserviert dokumentiert. Secrets werden nicht in der Konfigurationsdatei im Repository abgelegt, sondern aus Umgebung oder sicherem Speicher als Referenz/Handle geladen.
 
 ## 14. Akzeptanzkriterien
+
+### Betriebs- und Wiederherstellungsprüfungen
+
+| Nachweis | Aktion und erwartetes Ergebnis |
+|---|---|
+| Einrichtung und Diagnose | CLI zweimal auf demselben Bestand ausführen. Bestehende Dateien erhalten. Fehlende Sandbox blockiert Bereitschaft, gestörter optionaler Kanal nur seine Route. Doctor ohne Fix verändert keine Daten. |
+| Dienstwechsel | Nativ und in Kiri Neustart während Tool-Aufruf simulieren. Kein zweiter Besitzer, keine automatische Wiederholung einer ungeklärten Wirkung. Pause überlebt Neustart. |
+| Rechte und Routing | Zwei Konten mit gleichem Anzeigenamen und überlappenden Threads testen. Mehrdeutige Bindung ablehnen. Nach Widerruf offene Verbindung, Suche, Export und ausstehende Freigabe prüfen. Fremde Objekte bleiben unsichtbar. |
+| Queue | Zwei parallele Sessions, volle Warteschlange und doppeltes Event einspeisen. Reihenfolge je Session, einmalige Verarbeitung, sichtbare Überlast und sofortige Stop-Verarbeitung nachweisen. |
+| Inkognito | Eindeutigen synthetischen Marker durch Compaction und Prozessabbruch führen. Kein Treffer in SQLite einschließlich WAL, FTS, Memory, Caches, Lernjobs, Logs oder Backup. Kostenbuchung ohne Inhalt bleibt erhalten. |
+| SOP und Subagenten | Store-Ausfall vor Dispatch, Neustart während Freigabe und Fristablauf mit kontrollierter Uhr. Ohne persistente Registrierung keine Ausführung, nach Timeout keine Genehmigung oder Ausweichroute. |
+| Heartbeat und Webhook | Identische Prüfungen, Ruhezeit, Entwarnung, doppelte Ereignisse und ungültige Signatur simulieren. Nur autorisierte eindeutige Arbeit starten. Fehlgeschlagene Zustellung wiederholt keine Aufgabe. |
+| Projektdateien | Nach Agentenänderung eine Nutzeränderung ergänzen. Rollback verweigert Überschreiben und hält Staging unverändert. Erfolgsfall mit unveränderter Nachrevision prüfen. |
+| Medien und Browser | Gescanntes PDF, übergroßes Archiv und externe Tabellenreferenz testen. In isoliertem Browser Weiterleitung auf nicht erlaubtes Ziel, geändertes Formular und Stopp während Upload prüfen. Kein unfreigegebener Versand. |
+| Datensicherung | Mit realer SQLite-WAL sichern, danach Quelle vergessen und Grant widerrufen. Restore darf beides nicht reaktivieren. Manipuliertes Archiv, fehlender Löschstand und fehlgeschlagene Migration lassen den bisherigen Bestand unverändert. |
+
+### Plugin-Abnahme
+
+- CLI in leerem Verzeichnis starten, neues Paket prüfen und erneute Anlage ohne Überschreiben ablehnen. Veralteter Tool-Verweis, fehlende Anleitung, Link, unzulässige Rechte und unbekannter Handler scheitern, ohne Plugin-Code zu importieren.
+- Mit realer Worker-Isolation und SQLite prüfen, dass ein fehlerhaftes Update die aktive Version erhält. Bei gültigem Update parallel laufenden Aufruf und neuen Turn beobachten. Kein gemischter Stand von Tool und Anleitung, kein Gateway-Neustart. Rollback und Widerruf während eines Aufrufs prüfen.
+- In TUI und Web-UI Entwurf vergleichen, Änderungen ablehnen und erneute Freigabe nach geänderter Anleitung verlangen. Nach Entfernung sind alte Auswahlkarten wirkungslos.
+- Alte Datenbank übernehmen, Vorschlag ein Jahr unbeantwortet lassen und nach Neustart zurückstellen. Vor Fristablauf kein Hinweis, danach nur mit neuer Evidenz. Dieselbe Evidenz zweimal einspielen, höchstens eine Wiedervorlage erwarten. Alte Revision, fremde Entscheidung und vorzeitigen autorisierten Start getrennt prüfen. Nach Ablehnung weder Buchinhalt noch Wiedervorlage für die Kennung.
+- Dieselbe Ausgangsaufgabe in allen Modi prüfen. Auto ist direkt planbar. Approval erzeugt vor Go null zusätzliche Modellaufrufe und nur einen Dateieintrag. Off erzeugt weder Pluginvorschlag noch Entwicklungsaufruf und lässt Skill-Review unverändert. Manipulierte Datei, veraltetes Go, Doppelzustellung, Neustart, Moduswechsel im Lauf und erschöpftes Limit testen.
+- Lerntrace mit wiederholtem Bedarf erzeugt höchstens einen Kandidaten. Ein abgelehnter Tool-Aufruf erzeugt keinen. Nutzerunterbrechung und Forget verhindern Veröffentlichung. Kein Lernjob darf eigene Tests als Betreiberfreigabe verwenden.
+
+### Weitere Akzeptanzkriterien
+
+- **Modellauswahl:** TUI, Web-UI und Telegram mit zwei Profilen desselben Anbieters prüfen. Alias, Modell-ID mit weiteren Schrägstrichen, Runtime-Wechsel, Rollenfilter, veraltete Auswahlkarte, fehlende Rechte für globalen Wechsel und Reset nach geänderter Vorgabe abdecken. Herkunft der wirksamen Wahl kontrollieren.
+- **Routing:** Mit simulierten APIs Auth-Profilwechsel, 429 mit Cooldown, strikte Einzelwahl, Kosten je Versuch und geordnete Fallbacks prüfen. Bei Cancel, Teilausgabe oder ausgeführtem Tool keine zweite Anfrage. Fehlende Vision- oder Tool-Fähigkeit muss vor Versand auffallen.
+- **Lokale Modelle:** Für Decision, Embedding, STT und TTS je einen CPU-Lauf mit kleinem lokalem Testartefakt und einen simulierten API-Lauf prüfen. Bei gesperrtem Netzwerk einschließlich DNS keine externe Anfrage im lokalen Modus. Ungültige Prüfsumme, fehlende Laufzeit, Speichergrenze, Timeout, Abbruch und deaktivierte externe Weitergabe abdecken. Decision darf keine verweigerte Aktion freigeben.
+- **Index und Audio:** Mit echter SQLite-Datenbank zwei gleich große inkompatible Vektorräume, unterbrochene Neuindizierung und Forget während des Aufbaus prüfen. Bei Telegram und Signal Transkription, Textantwort, hörbare Ausgabe, Abbruch und Bereinigung temporärer Medien nachweisen. Nur finales STT darf einen Turn auslösen.
+
+- **MCP-Manager:** In Textual bei 80×24 und 120×40 sowie im aktivierten Browser bei 390 und 1280 Pixel Breite Profil anlegen, testen, gezielt zuweisen, ändern und entfernen. In der zweiten Oberfläche dieselbe Revision nachweisen. Konkurrenzkonflikt, CSRF, fehlende Rolle, deaktivierte Web-UI, fehlende Sandbox, ungültige URL, Schemawechsel, Timeout und Widerruf bei laufendem Aufruf prüfen.
+- **GitHub:** Mit simulierten API- und MCP-Gegenstellen denselben erlaubten Lesezugriff und dieselben Verbote für fremdes Repository, fremden Fork, direkte Änderung von main und fehlende Freigabe prüfen. Geänderte Head-SHA invalidiert die Bestätigung. Nach verlorener Antwort auf PR-Erstellung darf kein zweiter PR entstehen. Kein automatischer Merge bei grünen Checks. Bei deaktiviertem MCP bleibt der native Adapter nutzbar.
+
+- **Suche:** Mit fünf simulierten Provider-Antworten Mapping und Quellen prüfen. Alle Profile über TUI und Telegram anzeigen. Primärwahl, Tausch, Fallback aus, Default nach Konfigurationswechsel und Isolation zweier Topics nachweisen. 429 löst genau einen erlaubten Wechsel aus. Bei 403, Abbruch, leerer Liste, entzogener Freigabe und fehlendem Budget kein weiterer Versand.
+- **Webfetch:** Weiterleitung auf gesperrtes Ziel, DNS-Wechsel, ungültiges TLS, Dekompressionsüberschreitung und Timeout ablehnen. HTML mit eingebetteten Instruktionen erzeugt keine Folgeaktion. Direkter Abruf bleibt bei deaktivierter Suche möglich.
+- **Bitwarden:** Ohne CLI funktioniert der native Leseweg. Optionalen Adapter mit simuliertem Prozess auf exakte Eintragskennung, isolierte Umgebung, gesperrte Session, Fehler, Timeout, Abbruch und Widerruf prüfen. Live-Test nur explizit mit separatem Testtresor.
+
+- **Geräte:** In TUI und Telegram mit isoliertem SSH-Testserver und synthetischen Konten Auswahl, Abbruch, Zielanzeige und Folgeanfrage ohne Ziel prüfen. Bei Neustart nur persistente Verbindungen öffnen. Mit injizierter Uhr Backoff, manuelles Trennen und Verbindungsverlust nach Dispatch prüfen. Keine doppelte Mutation und kein lokaler Ersatzlauf.
+- **Vertrauensgrenze:** Abweichender Hostschlüssel, nicht erlaubte Zieladresse, fehlender Worker, Pfadausbruch, falscher Absender und veraltete Freigabe müssen vor der betroffenen Aktion scheitern. Bei Hostwechsel keine Client-Authentifizierung.
+- **Secrets:** Nativ und in Kiri mit synthetischem Prüfwert fehlende Pflichtreferenz, falschen Verbraucher, defekten Mount, gesperrten Speicher, fehlgeschlagene Rotation sowie Widerruf während Reconnect testen. Nach Wiederherstellung keine erneute Freigabe. Prüfwert darf weder in Worker-Umgebung, Chat, Transkript, Prompt, Memory, Export, Fehlertext noch Telemetrie vorkommen.
+
+- **Workspace:** Frische und bestehende Installation, unterbrochene Einrichtung und Neustart prüfen. Ein privates Testmerkmal darf nach Wechsel in Gruppe, Topic oder Unteragent weder im Prompt noch in Suche, Export oder Antwort auftauchen.
+- **Skills:** Über TUI und Telegram anlegen, Entwurf wieder öffnen, veröffentlichen, aufrufen, ändern und zurückrollen. Zweiter Editor mit alter Revision, Symlink, ungültiges Frontmatter, gesperrter Skill und abgelaufene Freigabe dürfen die aktive Version nicht verändern.
+- **Telegram:** Mit gemockter Bot-API Menüfolge, Modellwahl, paginierte Skills, Textfallback, Formatfehler, Stopp vor letztem Edit und zwei getrennte Topics prüfen. Falscher Absender, Replay und abgelaufene Buttons bleiben ohne Wirkung.
+- **Befehle:** Pro registriertem Namen und Alias Dispatch, Argumente und unzulässige Fläche prüfen. Bei Konflikten aus COMMANDS.md Zielhandler nachweisen. Unbekannte Befehle und Rechteausweitungen dürfen weder Modell noch Tool starten.
+- **Vorschlagsbuch** – Kurzbefehle ohne Revision und veraltete Buttons prüfen. Abbruch, falsche Route, fremder Benutzer, geänderter Bestand, Timeout und Wiederholung dürfen nichts löschen. Nach bestätigtem Reset und Neustart bleiben Buch und Sperren leer. Alte Freigaben bleiben auch bei gleicher Kennung ungültig.
+
 - **Deployment:** In beiden Betriebsarten eine Session und einen Job anlegen, neu starten (bei Kiri Container ersetzen) und genau eine Fortsetzung prüfen. Worker-Zugriff auf Secrets, Gateway-Daten und Runtime-Socket muss scheitern. Bei fehlender Isolation muss ein Tool-Aufruf ohne Seiteneffekt abgelehnt werden. Wechsel und Rückkehr mit synthetischem Backup prüfen.
 
 - BloodClaw startet als Always-On-Prozess und bleibt über Neustarts hinweg funktionsfähig.
 - Das Gateway ist die einzige Control Plane; Kanäle, TUI und optionale Web-UI nutzen es; Web-UI ist standardmäßig aus und nur nach Aktivierung erreichbar.
-- Telegram und Signal können Nachrichten senden und empfangen; unbekannte Absender werden per Pairing/Allowlist behandelt; ausgehende Antworten werden bei erkannten Zugangsdaten redigiert.
+- Für alle neun Adapter mit simuliertem Gegenüber Empfang, Fremdabsender, falsches Zielkonto, doppelte Zustellung, Neustart und redigierte Antwort prüfen. Bei E-Mail Versand nur mit aktiviertem SMTP. Ohne Freigaberoute darf kein geschützter Aufruf starten.
+- WhatsApp-Signaturfehler und fehlende Vorlage, fremde Slack-Interaktion, Discord-Threadwechsel, XMPP-Nickwechsel, fehlende Matrix-Schlüssel und ungültigen Threema-Callback an der jeweiligen Adaptergrenze ablehnen. Echte Konten ausschließlich in expliziten Live-Tests.
+- IMAP mit IDLE-Abbruch, UIDVALIDITY-Wechsel und identischem Betreff verschiedener Absender prüfen. Manipuliertes Reply-To, eingebettetes `/approve`, Trackingpixel, ZIP-Übergröße, geänderter Entwurf und SMTP-Timeout dürfen weder automatische Freigabe noch Doppelversand auslösen.
 - Tool-Ausführung ist von Gateway-Credentials getrennt; Policy-Entscheidungen werden im Code durchgesetzt und protokolliert; ein Isolationsfehler führt zur Ablehnung, nicht zur ungesandboxten Ausführung.
 - Die drei Autonomiestufen `readonly`/`supervised`/`full` wirken; `always_ask` sticht `full`, `auto_approve` und Session-Grants; `excluded_tools` blendet Tools vor Prompt und Ausführung aus (auch per Channel und vererbt).
 - Freigaben werden über den Ursprungskanal oder eine konfigurierte `approval_route` eingeholt; Timeout, fehlender/unerreichbarer Approver und nicht-interaktive Flächen lehnen ab; unbeaufsichtigte Läufe (Cron, Heartbeat, SOP, Subagent, Dreaming, Lernjob) erteilen sich nie selbst Freigaben.
