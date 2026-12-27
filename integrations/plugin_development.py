@@ -1,4 +1,4 @@
-"""Gateway-Baustein für Pluginvorschläge. Aufrufe im seriellen Storage-Worker."""
+"""Gateway plugin proposals. Call from the serial storage worker."""
 
 import hashlib
 import json
@@ -67,7 +67,7 @@ class ResetPreview:
 
 
 class DevelopmentQueue:
-    """Ein Gateway-eigener Store je Agent und Eigentümer. Keine Modell-Schnittstelle."""
+    """One gateway store per agent and owner. Never expose it to the model."""
 
     def __init__(
         self,
@@ -98,7 +98,7 @@ class DevelopmentQueue:
           summary TEXT NOT NULL, token_limit INTEGER NOT NULL,
           state TEXT NOT NULL CHECK(state IN ('pending','ready','running','rejected','cancelled','done')), origin TEXT NOT NULL CHECK(origin IN ('approval','auto'))
         )""")
-        # Bestehende Datenbanken der SDK-Vorschau ohne Verlust erweitern.
+        # Migrate existing SDK preview databases without losing data.
         db.execute("BEGIN IMMEDIATE")
         try:
             columns = {r[1] for r in db.execute("PRAGMA table_info(plugin_proposals)")}
@@ -159,7 +159,7 @@ class DevelopmentQueue:
         return preview
 
     def reset(self, preview: ResetPreview, *, confirmed: bool) -> None:
-        """Nur die im Gateway gehaltene Vorschau einmalig bestätigen."""
+        """Confirm the gateway-held preview exactly once."""
         pending, self._preview = self._preview, None
         with self._transaction():
             if (
@@ -172,7 +172,7 @@ class DevelopmentQueue:
                 or self.authorize_reset(pending) is not True
             ):
                 raise PermissionError("proposal_reset_denied")
-            # Alte Buttons und Worker dürfen auch bei gleicher Kennung nie wieder passen.
+            # Never reuse stale buttons or workers, even for the same slug.
             self.db.execute("""UPDATE proposal_epoch SET floor =
                 max(floor, coalesce((SELECT max(revision) FROM plugin_proposals),0)) + 1""")
             self.db.execute("DELETE FROM plugin_proposals")
@@ -202,7 +202,7 @@ class DevelopmentQueue:
         self._render()
 
     def reconcile(self) -> None:
-        """Bei Start und jedem Moduswechsel vor der nächsten Einplanung aufrufen."""
+        """Call at startup and after every mode change before scheduling more work."""
         with self._transaction() as mode:
             if mode == Mode.OFF:
                 self.db.execute(
@@ -214,7 +214,7 @@ class DevelopmentQueue:
                 )
 
     def propose(self, slug: str, summary: str, token_limit: int) -> Proposal | None:
-        """Nur redigierte Kurztexte aus dem autorisierten Bedarfspfad übergeben."""
+        """Accept only redacted summaries from the authorized needs assessment."""
         with self._transaction() as mode:
             if mode == Mode.OFF:
                 return None
@@ -256,7 +256,7 @@ class DevelopmentQueue:
             return self.get(slug)
 
     def book(self) -> list[Proposal]:
-        """Offene und zurückgestellte Einträge in der Reihenfolge der Markdown-Sicht."""
+        """Return open and deferred entries in Markdown display order."""
         return [
             Proposal(*row)
             for row in self.db.execute(
@@ -268,7 +268,7 @@ class DevelopmentQueue:
         ]
 
     def defer(self, slug: str, revision: int, days: int = 7) -> None:
-        """Die Autorisierung ist an die konkrete Dauer gebunden."""
+        """Bind authorization to the exact duration."""
         with self._transaction() as mode:
             row = self.get(slug)
             if (
@@ -289,7 +289,7 @@ class DevelopmentQueue:
             )
 
     def record_need(self, slug: str, revision: int, cursor: int, reason: str) -> bool:
-        """Nur neue autorisierte Evidenz aus dem geordneten Lernstrom, kein Modelltext."""
+        """Use only fresh authorized evidence from the ordered learning stream. Exclude model text."""
         if (
             type(cursor) is not int
             or not 0 < cursor < 2**63
@@ -312,7 +312,7 @@ class DevelopmentQueue:
             )
 
     def take_reminder(self) -> Proposal | None:
-        """Einmalige Wiedervorlage an den privaten Dialog, niemals eine Freigabe."""
+        """Send one reminder to the private dialog. This never grants approval."""
         with self._transaction() as mode:
             if mode != Mode.APPROVAL:
                 return None
@@ -333,7 +333,7 @@ class DevelopmentQueue:
             return result
 
     def decide(self, slug: str, revision: int, action: str) -> None:
-        """authorize prüft eine bereits vorliegende interaktive Entscheidung lokal."""
+        """Use authorize to check an existing interactive decision locally."""
         with self._transaction() as mode:
             row = self.get(slug)
             if (
@@ -401,13 +401,13 @@ class DevelopmentQueue:
         if not rows and not target.exists():
             return
         lines = [
-            "# Offene Plugin-Vorschläge",
+            "# Open plugin proposals",
             "",
-            "Automatisch erstellt. Änderungen erteilen keine Freigabe.",
+            "Generated automatically. Editing this file cannot grant approval.",
             "",
         ]
         if not rows:
-            lines.append("Keine offenen Vorschläge.")
+            lines.append("No open proposals.")
         for item in rows:
             slug, revision, summary, limit = (
                 item.slug,
@@ -416,9 +416,9 @@ class DevelopmentQueue:
                 item.token_limit,
             )
             status = (
-                f"Verschoben bis {_date(item.deferred_until)}"
+                f"Deferred until {_date(item.deferred_until)}"
                 if item.deferred_until > now
-                else "Offen"
+                else "Open"
             )
             lines.extend(
                 [
@@ -426,14 +426,14 @@ class DevelopmentQueue:
                     "",
                     f"    {summary}",
                     "",
-                    f"{status} · Erfasst {_date(item.created)} · Tokenlimit {limit}",
+                    f"{status} · Created {_date(item.created)} · Token limit {limit}",
                     *(
-                        [f"Letzte Wiedervorlage {_date(item.last_reminder)}"]
+                        [f"Last reminder {_date(item.last_reminder)}"]
                         if item.last_reminder
                         else []
                     ),
                     *(
-                        ["", "Erneuter Bedarf", "", f"    {item.reason}"]
+                        ["", "New evidence of need", "", f"    {item.reason}"]
                         if item.reason
                         else []
                     ),

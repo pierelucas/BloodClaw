@@ -87,7 +87,7 @@ class DispatcherTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(handler.calls), 0)
 
     async def test_full_with_always_ask_no_answer_zero_executions(self) -> None:
-        """Selbst bei `full` mit `always_ask` ohne Antwort: null Ausführungen."""
+        """An unanswered always_ask blocks execution even under full autonomy."""
         profile = _profile(
             level=AutonomyLevel.FULL,
             tools=ToolPolicy(always_ask=("shell",)),
@@ -129,7 +129,7 @@ class DispatcherTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(handler.calls), 0)
 
     async def test_no_receipt_for_failed_call(self) -> None:
-        """Kein Erfolgsreceipt für Fehler."""
+        """Failed calls produce no success receipt."""
         profile = _profile(tools=ToolPolicy(excluded_tools=("shell",)))
         dispatcher = ToolDispatcher(profile, _principal())
         handler = _Handler()
@@ -149,7 +149,7 @@ class DispatcherTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(history[0].receipt)
 
     async def test_policy_change_during_approval_blocks_dispatch(self) -> None:
-        """Nach Freigabe geänderte Policy wird vor Dispatch beachtet."""
+        """Honor policy changes between approval and dispatch."""
         profile = _profile(
             level=AutonomyLevel.SUPERVISED,
         )

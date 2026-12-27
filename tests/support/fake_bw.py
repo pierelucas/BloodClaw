@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Prozessersatz mit isoliertem Testprofil."""
+"""Process stub with an isolated test profile."""
 
 import json
 import os

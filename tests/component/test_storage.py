@@ -121,7 +121,7 @@ class StorageTests(unittest.TestCase):
             message_id="msg-001",
             session=session,
             sender="user",
-            content="Hallo",
+            content="Hello",
         )
         self.assertTrue(storage.accept_message(msg))
         self.assertFalse(storage.accept_message(msg))
@@ -135,7 +135,7 @@ class StorageTests(unittest.TestCase):
                 message_id="msg-dup",
                 session=session,
                 sender="user",
-                content=f"Versuch {i}",
+                content=f"Attempt {i}",
             )
             storage.accept_message(msg)
         stats = storage.stats()
@@ -148,7 +148,7 @@ class StorageTests(unittest.TestCase):
             message_id="msg-042",
             session=session,
             sender="user",
-            content="Testinhalt",
+            content="Test content",
         )
         storage.accept_message(msg)
         loaded = storage.get_message("msg-042")
@@ -156,7 +156,7 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(loaded.message_id, "msg-042")
         self.assertEqual(loaded.session.account, "a1")
         self.assertEqual(loaded.session.topic, "t1")
-        self.assertEqual(loaded.content, "Testinhalt")
+        self.assertEqual(loaded.content, "Test content")
 
     def test_get_nonexistent_message(self) -> None:
         storage = self._open()
@@ -166,15 +166,13 @@ class StorageTests(unittest.TestCase):
         storage = self._open()
         session = SessionKey(account="a1", channel="cli", conversation="c1")
         storage.accept_message(
-            IncomingMessage("m1", session, "user", "Python ist eine Programmiersprache")
+            IncomingMessage("m1", session, "user", "Python is a programming language")
         )
         storage.accept_message(
-            IncomingMessage("m2", session, "user", "Rust ist eine andere Sprache")
+            IncomingMessage("m2", session, "user", "Java is another language")
         )
-        storage.accept_message(
-            IncomingMessage("m3", session, "user", "Kochen macht Spaß")
-        )
-        results = storage.search_messages("Programmiersprache")
+        storage.accept_message(IncomingMessage("m3", session, "user", "Cooking is fun"))
+        results = storage.search_messages("programming")
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0].message_id, "m1")
 
@@ -182,7 +180,7 @@ class StorageTests(unittest.TestCase):
         storage = self._open()
         session = SessionKey(account="a1", channel="cli", conversation="c1")
         storage.ensure_session(session)
-        storage.accept_message(IncomingMessage("m1", session, "user", "Hallo"))
+        storage.accept_message(IncomingMessage("m1", session, "user", "Hello"))
         stats = storage.stats()
         self.assertEqual(stats["schema_version"], SCHEMA_VERSION)
         self.assertFalse(stats["paused"])

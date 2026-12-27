@@ -1,4 +1,4 @@
-"""Vertragsprüfung ohne Import fremder Plugins."""
+"""Test the bundle contract without importing third-party plugins."""
 
 import os
 import unittest
@@ -21,8 +21,16 @@ class BundleTests(unittest.TestCase):
     def test_scaffold_and_digest(self) -> None:
         digest = check(self.root)
         self.assertIn("text-stat__count_words", self.skill.read_text())
-        self.skill.write_text(self.skill.read_text() + "\nNeue Anleitung.\n")
+        self.skill.write_text(self.skill.read_text() + "\nUpdated instructions.\n")
         self.assertNotEqual(digest, check(self.root))
+
+    def test_required_english_guidance(self) -> None:
+        original = self.skill.read_text()
+        for heading in ("Usage", "Invocation", "Example", "Limits", "Errors"):
+            with self.subTest(heading=heading):
+                self.skill.write_text(original.replace(f"## {heading}", "## Other"))
+                with self.assertRaisesRegex(ValueError, "missing_guidance"):
+                    check(self.root)
 
     def test_never_execute(self) -> None:
         code = self.root / "main.py"

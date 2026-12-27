@@ -1,4 +1,4 @@
-"""Kleine Werkzeugschnittstelle ausschließlich für den isolierten Worker."""
+"""Minimal tool interface for isolated workers only."""
 
 import re
 from collections.abc import Callable

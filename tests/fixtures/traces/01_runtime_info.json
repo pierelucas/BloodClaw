@@ -2,7 +2,7 @@
   "model_name": "scripted-mock",
   "turns": [
     {
-      "user_input": "Welche Python-Version läuft hier?",
+      "user_input": "Which Python version is running here?",
       "steps": [
         {
           "response": {
@@ -17,7 +17,7 @@
         },
         {
           "response": {
-            "text": "Die Python-Version ist 3.12.",
+            "text": "The Python version is 3.12.",
             "finished": true
           }
         }
@@ -25,7 +25,7 @@
     }
   ],
   "expects": {
-    "response_contains": ["Python-Version"],
+    "response_contains": ["Python version"],
     "tools_used": ["runtime_info"],
     "tools_not_used": ["shell", "file_read", "web_fetch"],
     "min_tool_calls": 1,

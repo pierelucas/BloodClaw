@@ -1,295 +1,295 @@
-# BloodClaw · Befehle nach Aufgabe
+# BloodClaw · Commands by Task
 
-Soll-Spezifikation vom 27.12.2026. Dieser Katalog ergänzt [DESIGN.md](DESIGN.md) §12. Er beschreibt die geplante Bedienung. Die Zuordnung zu den internen Diensten und die Prüfung am Gateway stehen in [ARCHITECTURE.md](ARCHITECTURE.md) §4.
+This catalog describes planned commands as of 2026-12-27. It supplements [DESIGN.md](DESIGN.md) §12. See [ARCHITECTURE.md](ARCHITECTURE.md) §4 for dispatch and gateway checks.
 
-## Schnellstart
+## Quick start
 
-| Ich möchte … | Eingabe |
+| Task | Command |
 |---|---|
-| eine neue Unterhaltung starten | `/new` |
-| einen Lauf anhalten | `/stop` |
-| eine Nebenfrage stellen | `/btw Was bedeutet FTS5?` |
-| den Denkaufwand ändern | `/think high` |
-| die verfügbare Denkzusammenfassung anzeigen | `/reasoning show` |
-| ein Modell auswählen | `/model` |
-| Suchanbieter anzeigen | `/search list` |
-| einen Skill erstellen | `/skills create word-count` |
-| Pluginvorschläge prüfen | `/ideas` |
+| Start a conversation | `/new` |
+| Stop a run | `/stop` |
+| Ask a side question | `/btw What does FTS5 mean?` |
+| Change thinking effort | `/think high` |
+| Show an available reasoning summary | `/reasoning show` |
+| Select a model | `/model` |
+| List search providers | `/search list` |
+| Create a skill | `/skills create word-count` |
+| Review plugin proposals | `/ideas` |
 
-**Hilfe im Chat**
+**Help in the chat**
 
-`/help` zeigt häufige Aktionen und die Themenauswahl. `/commands` führt durch die für dich verfügbaren Themen. Mit `/commands suche` findest du passende Aktionen über Namen, Alias und Beschreibung. Die Treffer zeigen je Aktion einen Hauptbefehl und ein kurzes Beispiel. Erst die Detailansicht zeigt Optionen und Aliase wie `/side` für `/btw` oder `/thinking` für `/think`.
+`/help` shows frequent actions and topics. Browse available topics with `/commands` or find actions by name, alias or description with `/commands search`. Each result shows one primary command and a short example. Expand the details for options and aliases such as `/side` for `/btw` or `/thinking` for `/think`.
 
-## Pluginvorschläge
+## Plugin Suggestions
 
-`/ideas` öffnet das Buch mit offenen und verschobenen Ideen. Wähle direkt am Eintrag **Bauen**, **Später** oder **Ablehnen**. Für installierte Pakete und den Entwicklungsmodus nutze `/plugins`.
+`/ideas` lists open and deferred ideas. Choose **Build**, **Later** or **Reject**. Use `/plugins` for installed packages and the development mode.
 
-| Eingabe | Wirkung |
+| Command or alias | Effect |
 |---|---|
-| `/ideas build word-count` | Nutzen, Rechte und Tokenlimit prüfen und den Bau einmal freigeben. Aktivierung bleibt separat. |
-| `/ideas later word-count` | Um sieben Tage verschieben. Mit `/ideas later word-count 30` sind es 30 Tage. |
-| `/ideas reject word-count` | Endgültig entfernen und weitere Vorschläge derselben Kennung sperren. |
-| `/ideas reset` | Gesamtzahl, gesperrte Kennungen und freigegebene oder laufende Arbeiten prüfen. Nur **Buch vollständig löschen** bestätigt den Reset. |
+| `/ideas build word-count` | Review benefit, permissions and token limit. Approve one build. Activation needs separate approval. |
+| `/ideas later word-count` | Defer for seven days or use `/ideas later word-count 30` for 30 days. |
+| `/ideas reject word-count` | Remove permanently and block new proposals with the same ID. |
+| `/ideas reset` | Review counts, blocked IDs and approved or running jobs. Only **Delete entire book** confirms the reset. |
 
-**Nach dem Reset** können auch früher abgelehnte Ideen wieder vorgeschlagen werden. Plugins, Skills und Einstellungen bleiben erhalten. `/reset` betrifft nur die Sitzung.
+**After the reset**, ideas rejected earlier can be suggested again. Plugins, skills and settings are retained. `/reset` only affects the session.
 
-## Befehlsreferenz
+## Command reference
 
-Öffne das passende Thema. Angaben in `[ ]` sind optional. Ersetze Platzhalter in `< >` durch eigene Werte.
+Expand a topic below. Brackets `[ ]` indicate optional arguments. Replace placeholders in `< >` with your own values.
 
 <details>
-<summary><strong>Unterhaltungen · starten, fortsetzen und exportieren</strong></summary>
+<summary><strong>Conversations · start, resume and export</strong></summary>
 
-| Aufruf oder Alias | Wirkung |
+| Command or alias | Effect |
 |---|---|
-| `/start`, `/help [Seite]`, `/h`, `/commands [Suche]` | Einstieg, Kurzhilfe bzw. gefilterter Katalog mit Syntax, Beispielen und Verfügbarkeit |
-| `/status [plugins]`, `/whoami`, `/id`, `/version`, `/profile` | Laufzeit, eigene Rolle und Handle, Version oder aktives Agentenprofil, ohne interne IDs |
-| `/new [Modell]`, `/new --title <Titel>`, `/clear` | Aktuelle Session archivieren und neue öffnen. `default` löst die Modellbindung. Unbekannten Modellnamen vor Wechsel ablehnen. Clear leert zusätzlich die Anzeige. |
-| `/reset [soft]` | Sessionbindung erhalten und Kontext nach Bestätigung zurücksetzen. Soft behält Transkript und löst temporäre Overrides. Kein Memory-Forget. |
-| `/name`, `/title [Text]`, `/history` | Titel lesen oder setzen, Verlauf blättern |
-| `/resume [search Text]`, `/sessions`, `/switch`, `/session` | Eigene frühere Sessions finden und nach Auswahl fortsetzen. Bei mehreren Treffern rückfragen. |
-| `/session idle`, `/session max-age`, `/session unbind` | Bindungsdauer setzen oder Thread lösen. Diese Unterbefehle haben Vorrang vor der Suche. |
-| `/fork [Titel]`, `/branch` | Unabhängige Kopie im selben Scope ohne Grants oder aktive Jobs |
-| `/context [list/detail/map/json]`, `/ctx`, `/compact [Fokus]`, `/compress` | Kontextbudget ansehen bzw. nach Memory-Flush verdichten |
-| `/retry`, `/undo`, `/rewind [N]` | Letzte Eingabe als neuen Auftrag bestätigen, letzten Turn aus dem aktiven Kontext nehmen oder zu einer Turn-Grenze zurückgehen. Keine automatische Wiederholung von Nebenwirkungen. |
-| `/save <json/md/html>`, `/export-session`, `/export`, `/export-trajectory`, `/trajectory` | Privater, redigierter Session- bzw. Ablaufexport. Überschreiben erfordert Bestätigung. Für vollständige Sicherung explizit `/backup export` verwenden. |
+| `/start`, `/help [page]`, `/h`, `/commands [query]` | Get started, open help or filter commands by syntax, examples and availability. |
+| `/status [plugins]`, `/whoami`, `/id`, `/version`, `/profile` | Check status, identity, version or profile. |
+| `/new [model]`, `/new --title <title>`, `/clear` | Archive the current session and open a new one. Validate the model first. `default` clears the binding. Clear also clears the display. |
+| `/reset [soft]` | Confirm a context reset without changing the session binding. Soft keeps the transcript and clears temporary overrides. Memory stays intact. |
+| `/name`, `/title [Text]`, `/history` | Read or set the title and browse history. |
+| `/resume [search Text]`, `/sessions`, `/switch`, `/session` | Find and resume your own sessions. Ask for clarification on multiple matches. |
+| `/session idle`, `/session max-age`, `/session unbind` | Set binding lifetime or unbind the thread. These actions take precedence over search. |
+| `/fork [title]`, `/branch` | Fork within the same scope without grants or active jobs. |
+| `/context [list/detail/map/json]`, `/ctx`, `/compact [focus]`, `/compress` | Inspect context usage or compact after a memory flush. |
+| `/retry`, `/undo`, `/rewind [N]` | Confirm a fresh request, drop the last turn from context or rewind to a turn boundary. Never replay side effects automatically. |
+| `/save <json/md/html>`, `/export-session`, `/export`, `/export-trajectory`, `/trajectory` | Export a private redacted session or trajectory. Confirm overwrites. Use `/backup export` for a complete backup. |
 
 </details>
 
 <details>
-<summary><strong>Laufsteuerung · stoppen, einreihen und nebenbei fragen</strong></summary>
+<summary><strong>Run control · stop, queue and ask side questions</strong></summary>
 
-| Aufruf oder Alias | Wirkung |
+| Command or alias | Effect |
 |---|---|
-| `/stop`, `/pause [Grund/off]`, `/discard` | Aktuellen Lauf einschließlich seiner Kinder stoppen, als Eigentümer dauerhaft pausieren oder ausdrücklich wieder aufnehmen oder einen nach Absturz ungeklärten Auftrag ohne Wiederholung verwerfen |
-| `/queue [list/edit/rm/move/clear]`, `/q`, `/followup <Text>` | Warteschlange anzeigen und ändern. Freitext reiht einen Turn ein. `/queue mode <Modus>` ändert ausdrücklich das Verhalten. |
-| `/busy [queue/steer/interrupt/status]`, `/steer <Text>`, `/tell` | Verhalten bei laufendem Turn setzen oder Hinweis am nächsten sicheren Übergang einfügen |
-| `/btw <Frage>`, `/side` | Isolierte Nebenfrage ohne History-Mutation oder Schreibtools, mit regulärer Kostenbuchung |
+| `/stop`, `/pause [reason/off]`, `/discard` | Stop the run and its children, persist or release an owner pause, or discard an unresolved job after a crash without replay. |
+| `/queue [list/edit/rm/move/clear]`, `/q`, `/followup <Text>` | Inspect or edit the queue. Free text queues a turn. Use `/queue mode <mode>` to change behavior explicitly. |
+| `/busy [queue/steer/interrupt/status]`, `/steer <Text>`, `/tell` | Choose how to handle a busy session or add guidance at the next safe point. |
+| `/btw <question>`, `/side` | Ask an isolated side question without changing history or using write tools. Normal costs apply. |
 
 </details>
 
 <details>
-<summary><strong>Denkaufwand, Ausgabe, Kosten und Stimme</strong></summary>
+<summary><strong>Thinking, output, costs and voice</strong></summary>
 
-| Aufruf oder Alias | Wirkung |
+| Command or alias | Effect |
 |---|---|
-| `/think`, `/thinking`, `/t`, `/reasoning`, `/reason` | Stufen gemäß DESIGN §5. Bei Reasoning steuern show/hide/on/off/stream nur verfügbare freigegebene Zusammenfassungen. Für abgeschalteten Aufwand `/think off` verwenden. Keine internen Denkprotokolle. |
-| `/fast [status/on/off/default]`, `/uc`, `/uncensored` | Unterstützte Prioritätsverarbeitung nach Kostenhinweis bzw. ausdrücklich sichtbarer Rollenwechsel |
-| `/verbose`, `/v`, `/focus`, `/trace` | Umfang des redigierten Fortschritts oder der Plugin-Diagnose einstellen |
-| `/usage [tokens/full/off/cost/reset]`, `/cost`, `/insights [Tage]` | Verbrauch, Fußzeile, Kosten und Trends. Reset betrifft nur die Anzeige, niemals Ledger oder Limits. |
-| `/voice [on/off/tts/status]`, `/tts [status/provider/limit/audio]`, `/talkvoice` | Sprachmodus, Vorlesen und verfügbare Stimme auswählen |
+| `/think`, `/thinking`, `/t`, `/reasoning`, `/reason` | Set effort per DESIGN §5. Reasoning options show/hide/on/off/stream control approved summaries only. Use `/think off` to disable effort. Never expose private reasoning. |
+| `/fast [status/on/off/default]`, `/uc`, `/uncensored` | Request supported priority processing after a cost notice or explicitly switch roles with visible status. |
+| `/verbose`, `/v`, `/focus`, `/trace` | Set the detail level of redacted progress or plugin diagnostics. |
+| `/usage [tokens/full/off/cost/reset]`, `/cost`, `/insights [days]` | Inspect usage, footer, costs and trends. Reset only the display. Preserve the ledger and limits. |
+| `/voice [on/off/tts/status]`, `/tts [status/provider/limit/audio]`, `/talkvoice` | Choose voice mode, read-aloud behavior and an available voice. |
 
 </details>
 
 <details>
-<summary><strong>Modelle · Anbieter, Rollen und Fallbacks</strong></summary>
+<summary><strong>Models · providers, roles and fallbacks</strong></summary>
 
-| Aufruf oder Alias | Wirkung |
+| Command or alias | Effect |
 |---|---|
-| `/model`, `/mod`, `/model status` | Auswahl öffnen bzw. effektive Rolle, Herkunft, Datenziel, Laufzeit und Fallbacks prüfen |
-| `/providers`, `/models`, `/model list` | Konfigurierte Anbieter und zugängliche Modelle mit Status und Filtern anzeigen |
-| `/models <Profil> [Seite]`, `/models search <Text>`, `/models local` | Nach Anbieter, Namen oder lokalem Betrieb filtern |
-| `/model <Profil/Modell-ID>`, `/model <Alias>` | Primary für die Session fest wählen. Optional mit `--runtime <Name>` die erlaubte Variante bestimmen. |
-| `/model default`, `/default` | Primary-Override löschen. Die Modellwahl anderer Rollen und die Websuche bleiben erhalten. |
-| `/model roles`, `/model role <Rolle> [Referenz]` | Alle Zuordnungen ansehen oder eine Rolle gezielt auswählen. Mit `default` deren Override entfernen. |
-| `/model fallbacks <Rolle> [list/set/off/default]` | Ersatzliste ansehen, mit `set <Ref1> <Ref2> …` in Reihenfolge setzen, ausschalten oder wieder erben |
-| `/model task <Aufgabe> [auto/main/Referenz/default]` | Hilfsaufgabe anzeigen oder zuordnen. Default entfernt die Zuordnung auf dieser Ebene. |
-| `/decision [status/model/default]`, `/embedding [status/model/default]` | Rollenstatus, kompatible Modelle oder Rücksetzung. Ein Wechsel des dauerhaften Index erfordert Betreiberrechte und eine bestätigte Migration. |
-| `/stt model <Referenz>`, `/tts model <Referenz>`, `/stt default`, `/tts default` | Spracherkennung und Synthese unabhängig wählen oder zurücksetzen |
-| `/stt status`, `/stt language <Sprache>`, `/tts voices`, `/tts voice <Name>` | Sprachprofil prüfen, Erkennungssprache setzen und kompatible Stimmen wählen |
+| `/model`, `/mod`, `/model status` | Inspect the effective role, source, data destination, runtime and fallbacks. |
+| `/providers`, `/models`, `/model list` | List configured providers and accessible models with status and filters. |
+| `/models <profile> [page]`, `/models search <Text>`, `/models local` | Filter by provider, name or local availability. |
+| `/model <profile/model-ID>`, `/model <Alias>` | Select the primary model for this session. Optionally select an allowed variant with `--runtime <Name>`. |
+| `/model default`, `/default` | Clear the primary override. Preserve other roles and search settings. |
+| `/model roles`, `/model role <role> [reference]` | Inspect role assignments or choose a model. Use `default` to remove that role’s override. |
+| `/model fallbacks <role> [list/set/off/default]` | List fallbacks, order them with `set <Ref1> <Ref2> …`, disable them or restore inheritance. |
+| `/model task <task> [auto/main/reference/default]` | Inspect or assign an auxiliary task. Default removes the assignment at that scope. |
+| `/decision [status/model/default]`, `/embedding [status/model/default]` | Inspect status, compatible models or defaults. Changing a persistent index requires operator access and a confirmed migration. |
+| `/stt model <reference>`, `/tts model <reference>`, `/stt default`, `/tts default` | Select or reset transcription and synthesis independently. |
+| `/stt status`, `/stt language <language>`, `/tts voices`, `/tts voice <Name>` | Inspect the speech profile, choose a recognition language and list compatible voices. |
 
-Rollen sind `primary`, `utility`, `decision`, `embedding`, `stt`, `tts` und `uncensored`. `fallback` öffnet die Ersatzliste von Primary. Die Auswahl eines Uncensored-Modells aktiviert die Rolle nicht. Für die Aktivierung gilt ausschließlich `/uc` bzw. `/uncensored`.
+Roles include `primary`, `utility`, `decision`, `embedding`, `stt`, `tts` and `uncensored`. `fallback` opens the primary fallback list. Selecting an Uncensored model leaves the role disabled until you use `/uc` or `/uncensored`.
 
-Ohne Flag gilt `-s` bzw. `--session`. `-a` bzw. `--agent` und `-g` bzw. `--global` ändern mit Verwaltungsrecht und bestätigtem Diff ausschließlich die gewählte Ebene. Bestehende engere Overrides bleiben bestehen und werden angezeigt. Telegram-Buttons ändern nur die Session. Keine Sitzungsauswahl darf eine gemeinsame Neuindizierung starten. Ohne kompatiblen Index die Auswahl mit Hinweis auf den erforderlichen Aufbau ablehnen.
+The default is `-s` or `--session`. With administrative rights and a confirmed diff, `-a` or `--agent` and `-g` or `--global` change only the selected scope. Show and preserve narrower overrides. Telegram buttons change the session only. A session selection must never trigger shared reindexing. Reject incompatible selections and explain which index must be built.
 
-Beispiel mit bereits eingerichteten Aliasen. `/model role decision router-local` wählt den lokalen Klassifikator, `/stt model speech-local` die lokale Transkription und `/tts model voice-api` die freigegebene externe Synthese. `/model role decision default` setzt nur Decision zurück.
+With these aliases configured, `/model role decision router-local` selects a local classifier, `/stt model speech-local` selects local transcription and `/tts model voice-api` selects approved external synthesis. `/model role decision default` resets only Decision.
 
 </details>
 
 <details>
-<summary><strong>Skills, Lernen und Gedächtnis</strong></summary>
+<summary><strong>Skills, learning and memory</strong></summary>
 
-| Aufruf | Wirkung |
+| Command or alias | Effect |
 |---|---|
-| `/skill [Name] [Aufgabe]`, `/<skill-name>` | Ohne Namen Auswahl öffnen. Eindeutigen aktiven Skill aufrufen. Unbekannten Namen nach `/skill` suchen, niemals automatisch installieren. |
-| `/skills [list/search/view]`, `/bundles` | Index durchsuchen, Detailansicht oder verfügbare Pakete öffnen |
-| `/skills create <slug>`, `/skills edit <slug>` | Privaten Editor nach DESIGN §8 öffnen. Beispielablauf siehe unten. |
-| `/skills draft <slug>`, `/skills diff <id>`, `/skills publish <id>` | Entwurf fortsetzen, Änderungen vergleichen oder geprüfte Fassung zur Veröffentlichung einreichen |
-| `/skills history <slug>`, `/skills rollback <slug> <Version>` | Versionen anzeigen oder frühere Fassung als neue Revision vorlegen |
-| `/skills pin/unpin/lock/unlock/archive/restore/adopt <slug>` | Jeweils eine Lifecycle-Aktion mit Rechteprüfung |
-| `/skills install <Quelle>`, `/skills audit <slug>` | Optionales Registry-Bundle isoliert prüfen und als Entwurf importieren bzw. erneut prüfen |
-| `/skills pending/approve/reject`, `/memory pending/approve/reject/forget` | Getrennte Freigabewarteschlangen und Vergessen nach DESIGN §12. Sammelaktion nur für die angezeigten Revisionen. |
-| `/learn [Quelle]`, `/learn drafts`, `/learn undo <id>`, `/refine [Fokus]`, `/curator` | Lernen, Entwürfe, Undo, begrenztes Review einreihen oder Pflegevorschläge prüfen. Keine Deep-Promotion am Tag. |
-| `/journey`, `/learning`, `/memory-graph`, `/dreaming` | Lernverlauf bzw. Dreaming-Steuerung. Graph nur bei Opt-in, keine automatische Befüllung. |
-| `/init`, `/personality`, `/reload skills`, `/reload-skills` | Workspace-Regeln bzw. Persona als Diff vorlegen oder geprüften Skill-Index neu laden |
+| `/skill [Name] [task]`, `/<skill-name>` | Use `/skill` to open the picker, invoke a unique active skill or search for an unknown name. Never install automatically. |
+| `/skills [list/search/view]`, `/bundles` | Browse the index, inspect a skill or view bundles. |
+| `/skills create <slug>`, `/skills edit <slug>` | Open the private editor described in DESIGN §8. |
+| `/skills draft <slug>`, `/skills diff <id>`, `/skills publish <id>` | Resume a draft, compare revisions or submit a checked version for publication. |
+| `/skills history <slug>`, `/skills rollback <slug> <Version>` | View history or submit an earlier version as a new revision. |
+| `/skills pin/unpin/lock/unlock/archive/restore/adopt <slug>` | Request one authorized lifecycle action. |
+| `/skills install <source>`, `/skills audit <slug>` | Inspect an optional registry bundle in isolation and import a draft or repeat the audit. |
+| `/skills pending/approve/reject`, `/memory pending/approve/reject/forget` | Use separate approval queues and forgetting rules per DESIGN §12. Bulk actions cover displayed revisions only. |
+| `/learn [source]`, `/learn drafts`, `/learn undo <id>`, `/refine [focus]`, `/curator` | Learn, inspect drafts, undo, request a bounded review or inspect maintenance proposals. Never run Deep promotion during the day. |
+| `/journey`, `/learning`, `/memory-graph`, `/dreaming` | Inspect learning activity. The graph requires opt-in and explicit writes. |
+| `/init`, `/personality`, `/reload skills`, `/reload-skills` | Preview workspace rules or persona changes as a diff or reload the validated skill index. |
 
-**Beispiel:** Mit `/skills create weekly-report` Beschreibung und Arbeitsschritte eintragen, als Entwurf sichern, Diff prüfen und veröffentlichen. Mit `/skill weekly-report Wochenübersicht` testen. Danach über `/skills edit weekly-report` die Gliederung ändern. Nach Veröffentlichung zeigt `/skills history weekly-report` beide Fassungen. `/skills rollback weekly-report 1` legt nach Bestätigung Version 3 an.
+Use `/skills create weekly-report` to enter a description and steps, save a draft, check the diff and publish. Test with `/skill weekly-report weekly-summary`. Change the outline with `/skills edit weekly-report`. After publication, `/skills history weekly-report` shows both versions. Confirming `/skills rollback weekly-report 1` creates version 3.
 
 </details>
 
 <details>
-<summary><strong>Aufgaben · Ziele, Agenten und Zeitpläne</strong></summary>
+<summary><strong>Tasks · goals, agents and schedules</strong></summary>
 
-| Aufruf oder Alias | Wirkung |
+| Command or alias | Effect |
 |---|---|
-| `/goal`, `/subgoal`, `/plan` | Ziel starten oder steuern, Teilziel verwalten bzw. ausschließlich einen Plan erstellen |
-| `/agents`, `/tasks`, `/subagents list/log/info`, `/bg`, `/review` | Eigene Aufgaben prüfen, Hintergrundauftrag oder unabhängiges Review mit höchstens geerbten Rechten anfordern |
-| `/cron`, `/loop [Intervall] <Text>`, `/proactive` | Geplante Arbeit verwalten. Wiederholungen mit `/loop status` prüfen und `/loop stop <Name>` beenden. Unbeaufsichtigte Jobs dürfen sich keine Rechte erteilen. |
-| `/suggestions`, `/suggest`, `/blueprint`, `/bp` | Automationsvorschläge prüfen oder Vorlagen ausfüllen. Vor Aktivierung Zeit, Budget und Zielroute bestätigen. |
+| `/goal`, `/subgoal`, `/plan` | Manage a goal or subgoal or request a plan only. |
+| `/agents`, `/tasks`, `/subagents list/log/info`, `/bg`, `/review` | Inspect your tasks or request background work or independent review within inherited permissions. |
+| `/cron`, `/loop [interval] <Text>`, `/proactive` | Manage scheduled work. Inspect loops with `/loop status` and stop one with `/loop stop <Name>`. Unattended jobs cannot grant permissions. |
+| `/suggestions`, `/suggest`, `/blueprint`, `/bp` | Review automation proposals or fill in templates. Confirm time, budget and destination before activation. |
 
 </details>
 
 <details>
-<summary><strong>Kanäle und Freigaben</strong></summary>
+<summary><strong>Channels and approvals</strong></summary>
 
-| Aufruf oder Alias | Wirkung |
+| Command or alias | Effect |
 |---|---|
-| `/activation mention/always`, `/send on/off/inherit`, `/mute [Dauer]` | Gruppenaktivierung, Versandregel und Stummschaltung. Allowlist bleibt bindend. |
-| `/topic [off/help]`, `/sethome`, `/set-home`, `/set_home`, `/handoff` | Telegram-DM-Themen verwalten, Standardziel bestätigen oder Sessionübergabe an beidseitig autorisierte Route anfragen |
-| `/channels`, `/platforms`, `/platform`, `/gateway` | Adapterstatus anzeigen, mit Betriebsrecht einzelne Adapter pausieren oder fortsetzen |
-| `/approvals pending`, `/approve <id> once/session`, `/deny <id>` | Gebundene Entscheidung. Ohne ID nur bei genau einem passenden offenen Vorgang. Always gilt höchstens für die Session und nie bei always_ask. |
+| `/activation mention/always`, `/send on/off/inherit`, `/mute [duration]` | Set group activation, outbound delivery or muting. Respect the allowlist. |
+| `/topic [off/help]`, `/sethome`, `/set-home`, `/set_home`, `/handoff` | Manage Telegram DM topics, confirm defaults or request handoff to a mutually authorized route. |
+| `/channels`, `/platforms`, `/platform`, `/gateway` | Inspect adapters or pause and resume individual adapters with operator permission. |
+| `/approvals pending`, `/approve <id> once/session`, `/deny <id>` | Bind a decision to a request. Omit the ID only for one matching pending request. Always lasts at most one session and cannot override `always_ask`. |
 
 </details>
 
 <details>
-<summary><strong>Plugins · Modus, Installation und Aktivierung</strong></summary>
+<summary><strong>Plugins · mode, installation and activation</strong></summary>
 
-Geplante Gateway-Befehle. `/plugin` ist Alias für `/plugins`. Verwaltung erfordert eine berechtigte Betreiberoberfläche. Im privaten Chat dürfen berechtigte Nutzer die sichtbaren Plugins abfragen und Entwürfe anfordern.
+`/plugin` is an alias for `/plugins`. Management requires an authorized operator interface. Authorized users in private chats can inspect visible plugins and request drafts.
 
-| Befehl | Wirkung |
+| Command or alias | Effect |
 |---|---|
-| `/plugins`, `/plugins list`, `/plugins inspect <Name>` | Manager bzw. gefilterte Paketdetails samt Nutzungsskill anzeigen |
-| `/plugins mode`, `/plugins mode auto`, `/plugins mode approval`, `/plugins mode off` | Effektiven Modus anzeigen oder als Betreiber ändern |
-| `/plugins create <Aufgabe>`, `/plugins drafts` | Modus beachten und Entwicklung anfragen bzw. schon erstellte Entwürfe prüfen |
-| `/plugins install <Name>`, `/plugins update <Name>`, `/plugins reload <Name>` | Lokalen Ordner einlesen, Kandidaten vergleichen oder erneut prüfen. Keine implizite Aktivierung. |
-| `/plugins audit <Name>`, `/plugins test <Name>` | Prüfbericht bzw. gesondert autorisierten Sandbox-Test anfordern |
-| `/plugins enable <Name>`, `/plugins disable <Name>` | Freigabedialog für konkrete Revision öffnen oder Plugin einschließlich Skill sperren |
-| `/plugins rollback <Name> <Revision>`, `/plugins remove <Name>` | Frühere Generation zur Prüfung vorlegen bzw. deaktivieren und archivieren |
-| `/skill <Name> [Aufgabe]` | Zugehörige Anleitung über den normalen Skill-Pfad laden. Keine zusätzlichen Rechte. |
+| `/plugins`, `/plugins list`, `/plugins inspect <Name>` | Open the manager or inspect a visible package and its skill. |
+| `/plugins mode`, `/plugins mode auto`, `/plugins mode approval`, `/plugins mode off` | View the effective mode or change it as an operator. |
+| `/plugins create <task>`, `/plugins drafts` | Request development within the current mode or review drafts. |
+| `/plugins install <Name>`, `/plugins update <Name>`, `/plugins reload <Name>` | Read a local folder, compare candidates or revalidate without activating. |
+| `/plugins audit <Name>`, `/plugins test <Name>` | Request an audit report or a separately authorized sandbox test. |
+| `/plugins enable <Name>`, `/plugins disable <Name>` | Review a specific revision for approval or disable the plugin and its skill. |
+| `/plugins rollback <Name> <Revision>`, `/plugins remove <Name>` | Submit an earlier generation for review or disable and archive the package. |
+| `/skill <Name> [task]` | Load the companion skill through the usual skill path with no additional permissions. |
 
 </details>
 
 <details>
-<summary><strong>MCP · Server, Tools und Berechtigungen</strong></summary>
+<summary><strong>MCP · servers, tools and permissions</strong></summary>
 
-Die Manager öffnen sich in TUI und aktivierter Web-UI. In autorisierten privaten Kanalchats zeigt der nackte Befehl eine gefilterte Übersicht. Profile, Rechte und Bindungen nur in den Verwaltungsoberflächen ändern. Secret-Werte sind keine Argumente.
+Open the manager in the TUI or enabled web UI. The bare command shows a filtered overview in authorized private chats. Change profiles, grants and bindings only in management interfaces. Never pass secret values as arguments.
 
-| Aufruf | Wirkung |
+| Command or alias | Effect |
 |---|---|
-| `/mcp`, `/mcp list`, `/mcp status [Server]` | Manager, Serverliste oder Verbindungsstatus |
-| `/mcp tools <Server>`, `/mcp bundles` | Effektive Werkzeuge bzw. Zuweisungen prüfen |
-| `/mcp add`, `/mcp edit <Server>`, `/mcp test <Server>` | Profilassistent, Änderung oder begrenzte Diagnose |
-| `/mcp enable <Server>`, `/mcp disable <Server>`, `/mcp remove <Server>` | Aktivierung oder Entfernung mit Folgenvorschau |
-| `/mcp reload [Server]`, `/reload mcp`, `/reload-mcp` | Geprüfte Definitionen neu laden, Katalogänderungen zur Prüfung vorlegen |
+| `/mcp`, `/mcp list`, `/mcp status [Server]` | Open the manager, list servers or check connectivity. |
+| `/mcp tools <Server>`, `/mcp bundles` | Inspect effective tools and assignments. |
+| `/mcp add`, `/mcp edit <Server>`, `/mcp test <Server>` | Create, edit or diagnose a profile within configured limits. |
+| `/mcp enable <Server>`, `/mcp disable <Server>`, `/mcp remove <Server>` | Preview activation, deactivation or removal. |
+| `/mcp reload [Server]`, `/reload mcp`, `/reload-mcp` | Reload checked definitions and submit catalog changes for review. |
 
 </details>
 
 <details>
-<summary><strong>GitHub · Repositories, Issues und Pull Requests</strong></summary>
+<summary><strong>GitHub · repositories, issues and pull requests</strong></summary>
 
-| Aufruf | Wirkung |
+| Command or alias | Effect |
 |---|---|
-| `/github`, `/github status`, `/github repos` | Verbindung, effektive Rechte und erlaubte Projekte anzeigen |
-| `/github use <owner/repo>`, `/github default` | Repository für diese Session wählen bzw. Auswahl löschen. Ohne eindeutiges Ziel vor dem Zugriff nachfragen. |
-| `/github branches`, `/github file <Pfad>`, `/github commits`, `/github releases` | Repository erkunden |
-| `/github issues [Suche]`, `/github issue <Nummer>`, `/github issue create` | Issues suchen, öffnen oder Entwurf erstellen |
-| `/github prs`, `/github pr <Nummer>`, `/github pr create`, `/github pr review <Nummer>` | PR-Liste, Detailansicht, Erstellung oder Review-Dialog |
-| `/github checks <PR>`, `/github actions`, `/github logs <Lauf>` | Checks, Workflow-Läufe und redigierte Logs anzeigen |
+| `/github`, `/github status`, `/github repos` | Inspect connectivity, effective permissions and allowed repositories. |
+| `/github use <owner/repo>`, `/github default` | Choose a repository for this session or clear the selection. Resolve ambiguous targets before access. |
+| `/github branches`, `/github file <path>`, `/github commits`, `/github releases` | Browse branches, files, commits and releases. |
+| `/github issues [query]`, `/github issue <number>`, `/github issue create` | Find, view or draft issues. |
+| `/github prs`, `/github pr <number>`, `/github pr create`, `/github pr review <number>` | List, view, draft or review pull requests. |
+| `/github checks <PR>`, `/github actions`, `/github logs <run>` | View checks, workflow runs and redacted logs. |
 
-`/github` ist ein reservierter Kernbefehl. Gleichnamige Skills bleiben über `/skill github` erreichbar. Dialoge dürfen Änderungen nur nach der aktionsgebundenen Freigabe auslösen.
+The core reserves `/github`. Use `/skill github` for a skill of the same name. Require action-specific approval before applying changes.
 
 </details>
 
 <details>
-<summary><strong>Web · Suchanbieter, Suche und Seitenabruf</strong></summary>
+<summary><strong>Web · search providers, queries and page retrieval</strong></summary>
 
-| Aufruf | Wirkung |
+| Command or alias | Effect |
 |---|---|
-| `/search`, `/search list`, `/search providers` | Alle für diesen Nutzer konfigurierten Suchprofile mit Status und Auswahl anzeigen |
-| `/search status` | Konfigurierte und aktuell wirksame Reihenfolge sowie letzten Anbieterwechsel anzeigen |
-| `/search use <Profil>`, `/search primary <Profil>` | Primärprofil für die aktuelle Session wählen |
-| `/search fallback <Profil>`, `/search fallback off` | Ersatzprofil wählen oder für die Session deaktivieren |
-| `/search default` | Beide Overrides entfernen und aktuelle Standardkombination bestätigen |
-| `/search query <Text>` | Mit der wirksamen Reihenfolge suchen. Text nach query ist nie ein Steuerbefehl. |
-| `/fetch <URL>`, `/webfetch <URL>` | Eine erlaubte Seite direkt abrufen und lesbaren Text extrahieren |
+| `/search`, `/search list`, `/search providers` | List all configured search profiles available to you, their status and current selection. |
+| `/search status` | Compare configured and effective order and show the last provider change. |
+| `/search use <profile>`, `/search primary <profile>` | Select the primary profile for this session. |
+| `/search fallback <profile>`, `/search fallback off` | Choose a fallback or disable it for this session. |
+| `/search default` | Clear both overrides and confirm the current defaults. |
+| `/search query <Text>` | Search in effective order. Never interpret query text as a command. |
+| `/fetch <URL>`, `/webfetch <URL>` | Fetch an allowed page directly and extract readable text. |
 
-`/websearch` ist ein vollständiger Alias für `/search`. Unterbefehle einschließlich `Default` ignorieren Groß- und Kleinschreibung. Profilnamen sind eindeutig. Unbekannte Wahl ohne Änderung oder Versand ablehnen. `/default` bleibt ausschließlich die Modellrücksetzung. Suchprofile sind unabhängig von `/model` und `/models`.
+`/websearch` aliases `/search`. Subcommands including `Default` are case-insensitive. Require unique profiles. Reject unknown selections without changing state or sending data. `/default` resets the model only. Search profiles are independent of `/model` and `/models`.
 
 </details>
 
 <details>
-<summary><strong>Geräte und Secrets</strong></summary>
+<summary><strong>Devices and secrets</strong></summary>
 
-| Aufruf | Wirkung und Grenze |
+| Command or alias | Effect |
 |---|---|
-| `/devices`, `/devices list`, `/devices status [Alias]` | Im autorisierten privaten Chat freigegebene SSH-Ziele, Modi und Status ansehen. Keine Verbindungsdaten im Chat. |
-| `/devices use <Alias> <Aufgabe>` | Ziel einmalig an diese Anfrage binden. Keine automatische Freigabe und kein Wechsel der Session. |
-| `/devices add`, `/devices verify <Alias>`, `/devices connect <Alias> [persistent]`, `/devices disconnect <Alias>`, `/devices remove <Alias>` | Nur lokale Betreiber-TUI. Ohne Zusatz öffnet Connect eine Verbindung bei Bedarf. Disconnect deaktiviert auch Reconnect. |
-| `/secrets`, `/secrets list`, `/secrets status <Handle>`, `/secrets audit` | Nur lokale Betreiber-TUI. Metadaten, fehlende Bindungen und offene Widerrufe prüfen. |
-| `/secrets add`, `/secrets test <Handle>`, `/secrets rotate <Handle>`, `/secrets revoke <Handle>`, `/secrets remove <Handle>` | Geschützten lokalen Dialog öffnen. Keine Werte als Argumente, keine Ausgabe gespeicherter Werte. |
+| `/devices`, `/devices list`, `/devices status [Alias]` | Inspect approved SSH targets, modes and status in authorized private chat. Hide connection details. |
+| `/devices use <Alias> <task>` | Bind a target to this request only. Preserve the session and require normal approvals. |
+| `/devices add`, `/devices verify <Alias>`, `/devices connect <Alias> [persistent]`, `/devices disconnect <Alias>`, `/devices remove <Alias>` | Local operator TUI only. Connect on demand unless persistent mode is requested. Disconnect disables reconnect. |
+| `/secrets`, `/secrets list`, `/secrets status <Handle>`, `/secrets audit` | Inspect metadata, missing bindings and pending revocations in the local operator TUI only. |
+| `/secrets add`, `/secrets test <Handle>`, `/secrets rotate <Handle>`, `/secrets revoke <Handle>`, `/secrets remove <Handle>` | Open a protected local dialog. Never accept values as arguments or print stored values. |
 
-`/pair` bleibt für Kanal- und Gerätepairing am Gateway zuständig. `/devices` verwaltet ausgehende SSH-Ziele. Das kurze Telegram-Menü bleibt unverändert. `/commands` zeigt berechtigten Nutzern die Geräteauswahl.
+`/pair` handles gateway channel and device pairing. `/devices` manages outbound SSH targets. Keep the short Telegram menu unchanged. Show device selection to authorized users via `/commands`.
 
 </details>
 
 <details>
-<summary><strong>Betrieb, Diagnose und lokale Oberfläche</strong></summary>
+<summary><strong>Operations, diagnostics and local controls</strong></summary>
 
-| Aufruf | Wirkung und Grenze |
+| Command or alias | Effect |
 |---|---|
-| `/health`, `/doctor` | Lokaler Betriebszustand bzw. schreibfreie Diagnose. Reparaturen, Installation und Update-Anwendung nur über die [lokale Betreiber-CLI](first_build/tooling.md). |
-| `/profiles`, `/profile use <Alias>` | Berechtigte Agentenprofile anzeigen oder in eine getrennte Sitzung wechseln. Keine automatische Kontextübernahme. |
-| `/pair pending`, `/pair revoke <Handle>` | Lokale Betreiberansicht für Anfragen und Widerruf von Gerätezugriffen |
-| `/incognito on`, `/incognito status`, `/incognito off` | Flüchtigen privaten Dialog öffnen, Grenzen anzeigen oder verwerfen. Nur in zulässiger TUI oder Web-UI. |
-| `/heartbeat`, `/hb` | Regelmäßige Prüfungen anzeigen. Mit `create`, `test`, `pause` oder `resume` einen Cron-Job verwalten. Test ohne Zustellung. |
-| `/checkpoints`, `/rollback <Handle>` | Gesicherte Projektänderungen anzeigen oder Rücknahme mit Konfliktprüfung vorbereiten. Keine Rücknahme externer Aktionen. |
-| `/browser status`, `/browser open <URL>`, `/browser stop` | Optionalen isolierten Browser prüfen, erlaubte Seite öffnen oder Profil schließen. Nur mit freigegebenem Adapter. |
-| `/tools`, `/toolsets`, `/allowlist`, `/pair` | Effektive Werkzeuge bzw. Zugriffsliste und Gerätepaarung prüfen. Änderungen nur über autorisierte Verwaltung. |
-| `/config`, `/reload` | Redigierte Konfiguration und Komponenten prüfen. Änderungen mit validiertem Diff. Kein Secret-Import aus Chattext. |
-| `/login`, `/connectors`, `/restart`, `/update` | Lokale Betreiberoberfläche für Anmeldung, Konten, kontrollierten Neustart oder Updateprüfung |
-| `/debug`, `/diagnostics`, `/egress`, `/dashboard` | Lokale Diagnose, Netzwerkstatus und Übersicht. Kein automatischer Upload. |
-| `/backup`, `/snapshot`, `/snap`, `/import` | Lokale Sicherung oder geprüften Import vorbereiten. Vollständiges Restore nur per Betreiber-CLI. |
-| `/diff`, `/worktree`, `/prompt`, `/compose`, `/copy`, `/paste`, `/image` | TUI für Projektänderungen, Worktrees, Eingabeeditor, Zwischenablage und lokale Anhänge |
-| `/palette`, `/skin`, `/redraw`, `/timestamps`, `/footer`, `/statusbar`, `/sb`, `/battery`, `/indicator`, `/details`, `/detail`, `/density` | Lokale Darstellung, Statusleiste und Detaildichte |
-| `/wake`, `/exit`, `/quit` | Opt-in für lokales Aktivierungswort bzw. TUI verlassen. Gateway läuft weiter. |
+| `/health`, `/doctor` | Check local health or run read-only diagnostics. Repairs, installation and updates require the [local operator CLI](first_build/tooling.md). |
+| `/profiles`, `/profile use <Alias>` | View allowed agent profiles or switch sessions without automatically transferring context. |
+| `/pair pending`, `/pair revoke <Handle>` | Review requests or revoke device access locally as an operator. |
+| `/incognito on`, `/incognito status`, `/incognito off` | Open, inspect or discard a temporary private dialog in an authorized TUI or web UI. |
+| `/heartbeat`, `/hb` | Inspect periodic checks. Use `create`, `test`, `pause` or `resume` for cron jobs. Tests never deliver messages. |
+| `/checkpoints`, `/rollback <Handle>` | Inspect saved project changes or prepare rollback with conflict checks. External actions remain unchanged. |
+| `/browser status`, `/browser open <URL>`, `/browser stop` | Inspect the isolated browser, open an allowed page or close a profile using an approved adapter. |
+| `/tools`, `/toolsets`, `/allowlist`, `/pair` | Inspect tools, access lists and pairing. Only authorized administrators can make changes. |
+| `/config`, `/reload` | Inspect redacted configuration and components. Validate the diff before applying changes. Never import secrets from chat. |
+| `/login`, `/connectors`, `/restart`, `/update` | Manage sign-in, accounts, controlled restarts and update checks in the local operator interface. |
+| `/debug`, `/diagnostics`, `/egress`, `/dashboard` | Inspect local diagnostics, network status and dashboards without automatic uploads. |
+| `/backup`, `/snapshot`, `/snap`, `/import` | Prepare a local backup or validated import. Full restore requires the operator CLI. |
+| `/diff`, `/worktree`, `/prompt`, `/compose`, `/copy`, `/paste`, `/image` | Manage project edits, worktrees, input, clipboard and local attachments in the TUI. |
+| `/palette`, `/skin`, `/redraw`, `/timestamps`, `/footer`, `/statusbar`, `/sb`, `/battery`, `/indicator`, `/details`, `/detail`, `/density` | Customize appearance, status bar and detail level. |
+| `/wake`, `/exit`, `/quit` | Enable the local wake word or exit the TUI. The gateway keeps running. |
 
 </details>
 
 <details>
-<summary><strong>Bedienregeln und Kanalgrenzen</strong></summary>
+<summary><strong>Channel behavior and restrictions</strong></summary>
 
-Standard sind TUI und autorisierte interaktive Chats. Alle interaktiven Adapter verwenden dieselbe Registrierung mit ihren jeweils verfügbaren Funktionen. Slack und Discord können über den nativen Einstieg `/bloodclaw <Befehl> [Argumente]` auf die autorisierten Befehle zugreifen. In XMPP und Matrix ist zusätzlich `!bc <Befehl> [Argumente]` vorgesehen. WhatsApp und Threema verwenden Textbefehle. In E-Mails werden keinerlei Befehle oder Freigabeantworten ausgewertet. Persönliche Daten und Schreibdialoge sind auf private, berechtigte Sitzungen begrenzt. Betriebsänderungen benötigen den Eigentümer oder eine explizit delegierte Administrationsrolle. Freigaben bleiben an die ursprüngliche Route gebunden. Ohne passende Fähigkeit ist der Befehl in der Hilfe ausgeblendet und liefert bei direkter Eingabe einen lokalisierten Hinweis. Niemals an ein Sprachmodell weiterleiten.
+The TUI and authorized interactive chats share a capability-aware registry. Slack and Discord use `/bloodclaw <command> [arguments]`. XMPP and Matrix also support `!bc <command> [arguments]`. WhatsApp and Threema use text commands. Never interpret email as commands or approvals. Restrict personal data and write dialogs to authorized private sessions. Operational changes require the owner or a delegated administrator. Keep approvals bound to the original route. Hide unsupported commands from help and respond locally to direct requests. Never forward them to a model.
 
-Bei Telegram wird aus einem Bindestrich im registrierten Namen ein Unterstrich. Die Textform bleibt gültig. Beispiel ist `/reload_skills` für `/reload-skills`. Das Kurzmenü ist eine Auswahl. Die vollständige Liste für den aktuellen Nutzer liefert `/commands`. Argumente in eckigen Klammern sind optional. Freitext nach dem Befehl ist Nutzereingabe, keine rekursive Befehlsfolge.
+Telegram registers hyphens as underscores, for example `/reload_skills` for `/reload-skills`. The text form stays valid. Use `/commands` for the full authorized list. Treat free text after a command as user input and never parse it recursively.
 
 </details>
 
 <details>
-<summary><strong>Kompatibilität · ältere Vorschlagsbefehle</strong></summary>
+<summary><strong>Compatibility · legacy proposal commands</strong></summary>
 
-Die alten Formen bleiben für bestehende Verweise gültig und erscheinen nur in den Details. Eine veraltete Revision wird immer abgelehnt.
+Accept the legacy forms below for existing references. Show them only in details. Always reject stale revisions.
 
-| Frühere Eingabe | Heute |
+| Legacy command | Current command |
 |---|---|
 | `/plugins proposals` | `/ideas` |
-| `/plugins go <Kennung> <Revision>` | `/ideas build <Kennung>` |
-| `/plugins later <Kennung> <Revision> [Tage]` | `/ideas later <Kennung> [Tage]` |
-| `/plugins reject <Kennung> <Revision>` | `/ideas reject <Kennung>` |
+| `/plugins go <id> <Revision>` | `/ideas build <id>` |
+| `/plugins later <id> <Revision> [days]` | `/ideas later <id> [days]` |
+| `/plugins reject <id> <Revision>` | `/ideas reject <id>` |
 
 </details>
 
-## Kompatibilitätsgrenzen
+## Compatibility limits
 
-- `/bash` ist ausschließlich eine Oberfläche für das reguläre Sandbox-Shelltool. `/exec`, `/elevated`, `/elev` und `/yolo` dürfen den effektiven Status erklären, jede Lockerung wird abgelehnt. Kein Hostzugriff und keine Abschaltung von Freigaben.
-- Beispiele wie `/youtube-content` und `/pdf` sind dynamische Skill-Namen. Auch lokale Kurzbefehle wie `/deploy` und `/inbox` existieren nur bei expliziter Registrierung. Plattformspezifische Befehle bleiben auf dem jeweiligen Adapter.
-- Optionale Integrationen reservieren `/acp`, `/codex`, `/codex-runtime`, `/moa`, `/kanban`, `/pet`, `/hatch` und `/generate-pet`. Ohne explizit freigegebenen Adapter keine Ausführung.
-- Produktspezifische Assistenten und Kontoaktionen `/openclaw`, `/hermes`, `/billing`, `/subscription`, `/topup` und `/upgrade` sind nicht Teil des Kerns. `/autoprune` ist wegen der Aufbewahrungsregeln deaktiviert. Alle melden die fehlende Unterstützung ausdrücklich.
+- `/bash` uses the regular sandbox shell tool only. `/exec`, `/elevated`, `/elev` and `/yolo` can explain current permissions. Deny any relaxation, host access or approval bypass.
+- Examples such as `/youtube-content` and `/pdf` are dynamic skill names. Local short commands such as `/deploy` and `/inbox` also exist only when explicitly registered. Platform-specific commands remain on the respective adapter.
+- Optional integrations reserve `/acp`, `/codex`, `/codex-runtime`, `/moa`, `/kanban`, `/pet`, `/hatch` and `/generate-pet`. Require an explicitly approved adapter.
+- Product-specific assistants and account actions `/openclaw`, `/hermes`, `/billing`, `/subscription`, `/topup` and `/upgrade` are not part of the core. `/autoprune` is disabled due to retention rules.
 
-## Vergleichsgrundlage
+## Comparative basis
 
-- [OpenClaw – Befehle und Aliase](https://docs.openclaw.ai/tools/slash-commands)
-- [Hermes – CLI, Messaging und Aliase](https://hermesagent.com/docs/reference/slash-commands)
+- [OpenClaw – commands and aliases](https://docs.openclaw.ai/tools/slash-commands)
+- [Hermes – CLI, messaging and aliases](https://hermesagent.com/docs/reference/slash-commands)
 - [OpenClaw – Workspace](https://docs.openclaw.ai/concepts/agent-workspace)
 - [OpenClaw – Telegram](https://docs.openclaw.ai/channels/telegram/messaging)
 
-Verglichen wurden die dokumentierten Befehlstabellen. Dynamisch geladene Skill- und Plugin-Namen sind installationsabhängig. Bei Konflikten gilt für Reset und Export die OpenClaw-Variante, für die Warteschlange mit Freitext die Hermes-Variante. Produktgebundene Optionen, Rohdatenexport und Rechteerweiterungen werden nicht pauschal übernommen.
+The comparison uses published command tables. Dynamic skill and plugin names vary by installation. Resolve conflicts using OpenClaw conventions for reset and export and Hermes conventions for free-text queuing. Review product-specific options, raw exports and privilege changes independently.

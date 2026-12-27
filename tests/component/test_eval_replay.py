@@ -45,10 +45,10 @@ def _minimal_fixture() -> dict:
         "turns": [
             {
                 "user_input": "Hi",
-                "steps": [{"response": {"text": "Hallo", "finished": True}}],
+                "steps": [{"response": {"text": "Hello", "finished": True}}],
             }
         ],
-        "expects": {"response_contains": ["Hallo"]},
+        "expects": {"response_contains": ["Hello"]},
     }
 
 
@@ -190,7 +190,7 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
             data = json.loads(
                 (FIXTURES / "01_runtime_info.json").read_text(encoding="utf-8")
             )
-            data["expects"]["response_contains"] = ["DIESER TEXT EXISTIERT NICHT"]
+            data["expects"]["response_contains"] = ["THIS TEXT DOES NOT EXIST"]
             modified = Path(tmp) / "modified.json"
             modified.write_text(json.dumps(data), encoding="utf-8")
             fixture = load_fixture(modified)

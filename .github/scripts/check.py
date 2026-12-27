@@ -1,4 +1,4 @@
-"""Lokale Dokumentationsziele und Branch-Konventionen prüfen."""
+"""Check local documentation targets and branch names."""
 
 import re
 import sys

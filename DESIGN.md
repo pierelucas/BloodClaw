@@ -1,738 +1,738 @@
-# DESIGN.md — BloodClaw
+# DESIGN.md - BloodClaw
 
-> **Planungsstand** — Dieses Dokument beschreibt das Sollverhalten. Eine ausführbare Version liegt noch nicht vor.
+> **Target specification.** See the [README](README.md) for the current prototype and runnable examples. Features described here may still be planned.
 
-## 1. Produktidee
+## 1. Product overview
 
-BloodClaw ist ein Always-On-Agent, der dauerhaft erreichbar ist, aus autorisierten Aufgaben lernen kann und sein Wissen sowie seine Fähigkeiten selbstständig pflegt. Die Programmiersprache ist **Python**. Als Inspiration dienen **OpenClaw** (Always-On, Dreaming, Harness-Modus), **Hermes Agent** (selbstlernende und selbstverwaltende Skills) und **0x1337Claw** (nur Konzeptquelle für Sicherheits-/Autonomiemodell, Freigaben, Hintergrund-Lifecycles, Kosten-/Budgetkontrolle, Beobachtbarkeit, Evidenz-/Lernjobs und Eval-Harness; keine Rust-/Upstream-Abhängigkeit). Dreaming ist zweistufig: **Idle Dreaming** lernt und pflegt in kleinen Dosen im Leerlauf, **Night Dreaming** konsolidiert nachts.
+BloodClaw is an always-on **Python** agent that learns from authorized tasks and maintains its memory and skills. OpenClaw informs continuous operation, Dreaming and harness modes. Hermes Agent informs skill learning and maintenance. 0x1337Claw provides concepts for security, autonomy, approvals, jobs, budgets, observability, evidence and evaluation without a runtime dependency. **Idle Dreaming** handles small tasks between conversations. **Night Dreaming** consolidates knowledge overnight.
 
-Leitprinzipien:
+Guiding principles:
 
-- **Immer verfügbar:** Der Agent läuft dauerhaft und übersteht Neustarts.
-- **Lernt automatisch:** Memory und Skills werden ohne manuelle Pflege besser.
-- **Nachvollziehbar:** Entscheidungen, Modellrollen, Herkunft von Erinnerungen, Skill-Versionen, Dreaming-Änderungen, Tool-Aktionsnachweise und Kosten sind sichtbar.
-- **Sicher by Design:** Vertrauenswürdige Control Plane, isolierte Ausführung, Policy im Code, untrusted Input bleibt untrusted; jede Schutzschicht lehnt im Zweifel ab (fail closed).
-- **Kontrollierbar:** Autonomiestufe und Freigaben sind explizit; optionale Funktionen wie Web-UI, Uncensored, MCP, Plugins und Relationship Memory sind ausdrücklich opt-in; autonome Änderungen sind prüf- und rückrollbar.
-- **Ruhig im Hintergrund:** Idle Dreaming, Night Dreaming und Curator arbeiten im Leerlauf bzw. nachts, sind strikt budgetiert und blockieren keine Dialoge; Idle Dreaming ist jederzeit unterbrechbar.
-- **Kostenbewusst:** Jeder Modellaufruf wird token- und kostenattribuiert; Budgets greifen vor dem Aufruf, unbepreiste Nutzung bleibt sichtbar.
+- **Always available:** The agent runs permanently and survives restarts.
+- **Learn automatically:** Memory and skills get better without manual care.
+- **Transparency.** Show decisions, model roles, memory sources, skill versions, changes from Dreaming, tool receipts and costs.
+- **Security.** Separate the trusted control plane from isolated execution. Enforce policy in code, preserve input provenance and fail closed at every layer.
+- **Control.** Make autonomy and approvals explicit. Require opt-in for the web UI, Uncensored, MCP, plugins and relationship memory. Make autonomous changes reviewable and reversible.
+- **Quiet operation.** Budget idle and overnight tasks strictly. Never block conversation. Interrupt background work immediately when the user returns.
+- **Cost awareness.** Track tokens and cost per call. Check budgets before dispatch and show unpriced usage.
 
-**Betriebsarten:** Nativ als Dienst oder in Kiri mit getrennten Containern für Gateway und Worker. Beide verwenden dieselben Freigaben, Budgets und Datenformate (ARCHITECTURE.md, Abschnitt 14).
+**Deployment.** Use a native service or separate gateway and worker containers in Kiri. Keep approval rules, budgets and data formats identical across both targets (ARCHITECTURE.md §14).
 
-## 2. Oberflächen
+## 2. Interfaces
 
-### Terminal-UI (Pflicht)
-- Lokale Steuerung und Beobachtung des Always-On-Agenten über dasselbe Gateway.
-- Chat und Sessions inklusive Session Search (Discovery, Scroll, Browse), History-Ansicht mit sichtbarem Trim-Breadcrumb und Compaction-Status.
-- Status: aktive Modellrollen, angefragter vs. tatsächlich bedienender Provider/Modell, gespeicherter und effektiver Thinking Mode, Fallbacks, Uncensored-Status, Autonomiestufe, aktive Budgetlage.
-- Memory-Ansicht: Core (`MEMORY.md`, `USER.md`), Tagesnotizen, Herkunft, ausstehende Schreibzugriffe, Löschen/`forget`, optionaler Relationship-Memory-Graph.
-- Skill-Bibliothek: Index, Inhalte, Referenzdateien, Drafts, Pending-Approvals, Historie, Diff, Restore, Pin/Lock.
-- Sicherheit & Freigaben: Autonomieprofil, ausstehende/abgelehnte/abgelaufene Freigaben, Freigabe-Historie, OTP-Anforderung, Policy-/Sandbox-Blockierungen mit Grund.
-- Hintergrundarbeit: Cron-Jobs, SOP-Läufe, Delegationen/Subagenten und Goals mit Status, Besitzer, letztem Lauf, nächstem Termin, Fehlern und Abbruchmöglichkeit.
-- Kosten & Budgets: Tages-/Monatsverbrauch, verbleibendes Budget, `unpriced_tokens`, Aufschlüsselung nach Agent/Job/Task/Rolle, Vorwarnungen.
-- Dreaming-Ansicht: Status von Idle Dreaming (aktiv/inaktiv, letzte Unit, Budget, nächster Cooldown) und Night Dreaming (Zeitplan, Phasen, Kandidaten, Dream Diary `DREAMS.md`, Erklärungen zu Promotion/Ablehnung).
-- Curator-Ansicht: Nutzungsmetriken, `stale`/`archived`, Ledger, Snapshots, Dry-Run.
-- Logs und Audit-Ereignisse (gefiltert nach `trace_id`, Kategorie, Agent/Task, Severity); Denkmodus und Modellrollen können, soweit erlaubt, umgestellt werden.
+### Terminal UI (mandatory)
+- Local control and observation of the always-on agent via the same gateway.
+- Chat and sessions including session search (Discovery, Scroll, Browse), history view with visible trim breadcrumb and compaction status.
+- Status: active model roles, requested vs. actually serving provider/model, stored and effective thinking mode, fallbacks, uncensored status, autonomy level, active budget.
+- Memory view: Core (`MEMORY.md`, `USER.md`), daily notes, origin, pending write accesses, deletion/`forget`, optional relationship memory graph.
+- Skill library: index, content, reference files, drafts, pending approvals, history, diff, restore, pin/lock.
+- Security & Approvals: Autonomy profile, pending/rejected/expired approvals, approval history, OTP request, policy/sandbox blocking with reason.
+- Background work: Cron jobs, SOP runs, delegations/subagents and goals with status, owner, last run, next date, errors and cancellation.
+- Costs & Budgets: daily/monthly consumption, remaining budget, `unpriced_tokens`, breakdown by agent/job/task/role, advance warnings.
+- Dreaming View: Status of Idle Dreaming (active/inactive, last unit, budget, next cooldown) and Night Dreaming (schedule, phases, candidates, Dream Diary `DREAMS.md`, promotion/rejection explanations).
+- Curator View: Usage Metrics, `stale`/`archived`, Ledger, Snapshots, Dry Run.
+- Logs and audit events (filtered by `trace_id`, Category, Agent/Task, Severity); thought mode and model roles can be switched as permitted.
 
-### Web-UI (optional)
-- Standardmäßig **deaktiviert** und nur per Konfiguration einschaltbar.
-- Bietet Chat, Sessions, Status, Memory-Übersicht, Skills/Workshop, Dreaming-Journal, Sicherheit/Freigaben, Hintergrundarbeit, Kosten, MCP-Manager, GitHub und Einstellungen.
-- Aktivierung erfordert Authentifizierung und sichere Zugriffsbeschränkung; keine ungeschützte öffentliche Erreichbarkeit; Bindung standardmäßig Loopback.
-- Ohne Aktivierung entstehen keine Web-UI-Endpunkte. Separat aktivierte Kanal-Webhooks stellen ausschließlich die jeweils benötigten Callback-Routen bereit.
-- Änderungen an Modell, Thinking Mode, Autonomie, Secrets oder laufenden Aufgaben sind nur mit passender Rolle (Principal/Grants) erlaubt.
+### Web UI (optional)
+- Default **deactivated** and only turn on via configuration.
+- Provides chat, sessions, status, memory overview, skills/workshop, dreaming journal, security/approvals, background work, costs, MCP manager, GitHub and settings.
+- Activation requires authentication and secure access restriction; no unprotected public accessibility; binding default loopback.
+- Without activation, no web UI endpoints are created. Separately activated channel webhooks provide only the required callback routes.
+- Changes to model, thinking mode, autonomy, secrets or ongoing tasks are only allowed with a suitable role (principal/grants).
 
-### Ersteinrichtung und Betrieb
+### Initial establishment and operation
 
-`bloodclaw onboard` führt lokal durch Speicherort, Isolation, Eigentümer, Agentenprofil, Modell, Budget und optional einen Kanal. Vor dem Speichern die geplanten Änderungen und fehlende Voraussetzungen anzeigen. Ein erneuter Aufruf zeigt bestehende Werte redigiert und überschreibt keine Nutzerdateien. Ein erster lokaler Funktionstest verwendet synthetische Eingaben ohne kostenpflichtigen Provider.
+`bloodclaw onboard` guides the operator through local storage, isolation, ownership, agent profile, model, budget and an optional channel. Preview changes and missing prerequisites before saving. On repeat, show redacted values and preserve user files. Use synthetic input for the first local smoke test without a paid provider.
 
-Unter **Betrieb** zeigen TUI und aktivierte Web-UI Dienststatus, Bereitschaft, ausstehende Aufträge, älteste Wartezeit, Integrationsfehler und letzte geprüfte Sicherung. Die Detailansicht nennt je Problem Auswirkung, Fehlercode und nächsten sicheren Schritt. Eine globale Pause bleibt bis zur ausdrücklichen Wiederaufnahme sichtbar. Status und Abbruch bleiben bei voller Warteschlange bedienbar.
+Under **Operation** TUI and activated Web UI show service status, readiness, pending orders, oldest waiting time, integration errors and last checked backup. The detail view lists each problem’s impact, error code, and next safe step. A global pause remains visible until the explicit resumption. Status and termination remain operable when the queue is full.
 
-| Lokale CLI | Verhalten |
+| Local CLI | Behaviour |
 |---|---|
-| `bloodclaw install --target native`, `bloodclaw install --target kiri` | Geprüftes Bundle nativ installieren oder Kiri-Übergabe vorbereiten. `--dry-run` zeigt den Plan. Gleicher Stand erhält vorhandene Daten. |
-| `bloodclaw service status/start/stop/restart` | Jeweils eine Dienstaktion. Nativ den Dienstmanager ansprechen. Unter Kiri Status und Anleitung für den Betreiber anzeigen, niemals einen Runtime-Socket in das Gateway einbinden. |
-| `bloodclaw health --json` | Lokale Zustandsabfrage. Exit 0 bei Bereitschaft, 1 bei eingeschränktem Betrieb, 2 bei blockiertem Start oder unerreichbarem Gateway. |
-| `bloodclaw doctor [--deep] [--json]`, `bloodclaw doctor --fix [--dry-run]` | Nur prüfen oder Reparaturplan mit Folgen, Sicherung und Bestätigung anbieten. Keine automatische Änderung an Berechtigungen oder Konten. |
-| `bloodclaw backup create`, `verify <Archiv>`, `restore <Archiv> --dry-run` | Sicherung erzeugen, prüfen bzw. Wiederherstellung isoliert proben. Alle Unterbefehle beginnen mit `bloodclaw backup`. Ohne Dry-Run ist die lokale Bestätigung vor Umschaltung erforderlich. |
-| `bloodclaw update check` | Version und Kompatibilität prüfen. Installation erfordert einen separaten Betreiberauftrag. |
-| `bloodclaw update status`, `bloodclaw update --dry-run --version <Version>`, `bloodclaw update apply --version <Version>` | Lokalen Stand anzeigen, Wechsel prüfen oder die angegebene Version nach Bestätigung anwenden. |
+| `bloodclaw install --target native`, `bloodclaw install --target kiri` | Install a tested bundle natively or prepare Kiri handover. `--dry-run` shows the plan. |
+| `bloodclaw service status/start/stop/restart` | One service action each. Natively address the service manager. See Kiri status and operator guidance, never tie a runtime socket into the gateway. |
+| `bloodclaw health --json` | Exit 0 on standby, 1 on restricted operation, 2 on blocked start or unreachable gateway. |
+| `bloodclaw doctor [--deep] [--json]`, `bloodclaw doctor --fix [--dry-run]` | Only check or offer repair plan with consequences, backup and confirmation, no automatic change to permissions or accounts. |
+| `bloodclaw backup create`, `verify <archive>`, `restore <archive> --dry-run` | Create, test or sample backup in isolation. All subcommands begin with `bloodclaw backup`. Without a dry run, local confirmation is required before switching. |
+| `bloodclaw update check` | Check version and compatibility. Installation requires a separate operator order. |
+| `bloodclaw update status`, `bloodclaw update --dry-run --version <Version>`, `bloodclaw update apply --version <Version>` | Display local status, check change or apply the specified version after confirmation. |
 
-Der [Tooling-Plan](first_build/tooling.md) beschreibt den Einstieg ohne vorhandene CLI. Eine ungesetzte `ops.update.source` verhindert externe Versionsabfragen. Diagnose und Vorschau verändern keine Betriebsdaten.
+The [tooling plan](first_build/tooling.md) covers bootstrapping without an installed CLI. Leave `ops.update.source` unset to prevent external version checks. Diagnostics and previews must leave operational data unchanged.
 
-### Profile und private Sitzungen
+### Profiles and Private Sessions
 
-Unter **Agenten** Profile getrennt einrichten, Kanalbindung vorab mit synthetischen Eingaben prüfen und das gewählte Ziel erklären. Vor Übergabe zwischen Profilen Quell- und Zielscope sowie freigegebene Zusammenfassung anzeigen. Bei widersprüchlicher Zuordnung keine Nachricht an einen Standardagenten weiterleiten.
+Set up profiles separately under **Agents**, check channel binding in advance with synthetic input and explain the selected destination. Show source and destination scope and shared summary before transfer between profiles. Do not forward a message to a standard agent if there is a conflicting assignment.
 
-**Inkognito** startet einen eigenen leeren Dialog. Die normale Session bleibt unverändert. Ein dauerhaft sichtbarer Hinweis erklärt fehlende Wiederaufnahme, ausgeschaltetes Lernen, verbleibende Kostenbuchung und die Speichergrenze externer Anbieter. Inkognito ist nur auf privaten lokalen oder entsprechend abgesicherten Web-Oberflächen verfügbar. Beenden verwirft den temporären Kontext. Bereits gespeicherte Gespräche werden dadurch nicht gelöscht.
+**Incognito** starts its own empty dialogue. The normal session remains unchanged. A permanently visible hint explains the lack of resumption, learning off, remaining cost booking and the storage limit of external providers. Incognito is only available on private local or secure web interfaces. Quit discards the temporary context. It doesn't delete already saved conversations.
 
-### Dateien und Browser
+### Files and browsers
 
-Bei Projektänderungen zeigt die Oberfläche die betroffenen Pfade und einen Diff. Vor dem Rollback pro Datei anzeigen, was wiederherstellbar ist und welche späteren Änderungen einen Konflikt verursachen. Chat-Undo, Skill-Rollback, Datei-Checkpoint und vollständiges Restore sind getrennte Aktionen.
+For project changes, the interface shows the affected paths and a diff. Before rollback, see per file what is recoverable and which subsequent changes cause a conflict. Chat undo, skill rollback, file checkpoint and full restore are separate actions.
 
-Bei Anhängen Dateityp, Umfang, verarbeitete Seiten und ausgelassene Bereiche anzeigen. Fehlende OCR bei bildbasierten Seiten sichtbar kennzeichnen. Die optionale Browseransicht zeigt die freigegebene Domain, den aktiven Tab und die nächste Aktion. Nutzer können stoppen oder die Anmeldung privat übernehmen. Während der Übernahme sind automatische Eingaben, Bildschirmaufzeichnung und Modellzugriff gesperrt.
+For attachments, display file type, scope, processed pages and omitted areas. Visibly identify missing OCR for image-based pages. The optional browser view shows the shared domain, the active tab, and the next action. Users can stop or take over the login privately. During the takeover, automatic input, screen recording and model access are locked.
 
 ## 3. Channels
 
 ### Telegram
 
-**Einstieg und Navigation.** Beim Start das native Menü je Bot und Sprache mit `setMyCommands` registrieren. Reihenfolge nach optionalen, bereits registrierten lokalen Einträgen ist `/new`, `/stop`, `/status`, `/model`, `/skill`, `/commands`, `/help`. Bei Registrierungsfehler Diagnose und begrenzter Retry, Texteingabe bleibt nutzbar. `/start` bietet Unbekannten nur Pairing. Berechtigte sehen den aktiven Agenten, Sessiontitel und Schnellzugriffe. Öffentlich sichtbare Menüs enthalten keine privaten Skill-Namen.
+**Entry and navigation.** Register the native menu per bot and language with `setMyCommands` at start. Order by optional, already registered local entries is `/new`, `/stop`, `/status`, `/model`, `/skill`, `/commands`, `/help`. In case of registration error diagnosis and limited retry, text input remains usable. `/start` only offers pairing to unknowns. Authorized users see the active agent, session title, and quick accesses, and publicly visible menus don't contain private skill names.
 
-- `/commands` zeigt durchsuchbare Kategorien mit Zurück, Weiter und Schließen. `/model` führt über Provider zu paginierten Modellen, markiert die Auswahl und bestätigt den Modellauswahl für die laufende Session. `/skill` bietet Suche und Auswahl, `/skills` zusätzlich Verwaltung. Ohne Buttons nummerierte Textlisten und äquivalente Befehle anbieten.
-- In Gruppen standardmäßig nur bei Erwähnung, adressiertem Befehl oder Antwort an den Bot reagieren. Gruppen-, Themen- und Absenderfreigabe getrennt prüfen. Antworten bleiben im Ursprungsthema, auch nach Neustart. Keine Ausweichzustellung in den Hauptchat. Private Bearbeitung über einen neuen autorisierten DM-Dialog ohne Weiterleitung vertraulicher Inhalte.
-- Während der Arbeit Tippindikator und eine editierbare Vorschau mit Stopp-Schaltfläche. Modi `off`, `partial` (Standard), `block` und `progress`. Bei `off` nur Schlussantwort, `/stop` bleibt verfügbar. Stoppen entfernt die Schaltfläche und bestätigt den Abbruch. Bei Edit-Fehler einmalig auf finale Nachricht wechseln. Markdown als sicheres Telegram-HTML rendern, lange Inhalte an Absatzgrenzen teilen, Codeblöcke schließen und wieder öffnen. Bei Formatfehler als Klartext zustellen.
-- Freigabekarte mit Tool, Risiko, gekürzter Vorschau, Ablauf und Entscheidungen. Nach Entscheidung oder Timeout Karte aktualisieren und Buttons entfernen. Bei fehlenden Buttons nur gebundene Freigabebefehle auf autorisierter interaktiver Route zulassen.
+- `/commands` shows searchable categories with Back, On and Close. `/model` leads to paginated models via providers, marks the selection and confirms the model selection for the current session. `/skill` offers search and selection, `/skills` additionally management. Without buttons, offer numbered text lists and equivalent commands.
+- In groups, by default, only respond to mention, addressed command, or response to the bot. Check group, theme and sender authorization separately. Answers remain in the original topic, even after restart. No dodge delivery to the main chat. Private processing via a new authorized DM dialog without forwarding confidential content.
+- Show a typing indicator and an editable preview with a Stop button. Support `off`, `partial` (default), `block` and `progress`. With `off`, send only the final reply and keep `/stop` available. Confirm cancellation and remove the button. On edit failure fall back once to the final message. Render Markdown as safe Telegram HTML. Split long output at paragraph boundaries, closing and reopening code blocks. Use plain text on formatting errors.
+- Show an approval card with tool, risk, abbreviated arguments, expiry and actions. Update the card and remove buttons after a decision or timeout. When buttons are unavailable, accept only bound approval commands from an authorized interactive route.
 
-- Nachrichten empfangen und beantworten; Session-Zuordnung pro Chat/Thread.
-- Sprach- und Audionachrichten über `STT` verstehen, Antworten optional über `TTS` ausgeben.
-- Unbekannte Absender werden per Pairing oder Allowlist freigegeben; Gruppennachrichten und Themen gelten als untrusted, bis Absender bzw. Gruppe/Thread explizit allowlistet sind.
-- Tool-Freigaben werden im auslösenden Chat mit Inline-Buttons eingeholt (Approve/Deny/Always, soweit erlaubt); Preview-Argumente sind auf `approval_preview_chars` gekürzt.
+- Receive and respond to messages; session allocation per chat/thread.
+- Understand voice and audio messages via `STT`, and optionally output responses via `TTS`.
+- Unknown senders are approved via pairing or allowlist; group messages and topics are considered untrusted until sender or allowlist. Group/Thread are explicitly allowedlisted.
+- Tool approvals are obtained in the triggering chat with inline buttons (Approve/Deny/Always, if allowed); preview arguments are shortened to `approval_preview_chars`.
 
 ### Signal
-- Nachrichten empfangen und beantworten; Session-Zuordnung pro Kontakt/Gruppe.
-- Sprach- und Audionachrichten über `STT` verstehen, Antworten optional über `TTS` ausgeben.
-- Unbekannte Kontakte werden per Pairing oder Allowlist freigegeben; Gruppennachrichten gelten als untrusted, bis Absender bzw. Gruppe explizit allowlistet sind.
-- Tool-Freigaben werden im auslösenden Chat per Token-Antwort eingeholt (`<token> approve|deny|always`); ein nicht beantworteter oder nicht zustellbarer Prompt gilt als Ablehnung.
+- Receive and respond to messages; session allocation per contact/group.
+- Understand voice and audio messages via `STT`, and optionally output responses via `TTS`.
+- Unknown contacts are approved via pairing or allowlist; group messages are considered untrusted until sender or sender is sent. The group is explicitly allowed.
+- Tool approvals are obtained in the triggering chat via token response (`<token> approve|deny|always`); an unanswered or undeliverable prompt is considered a rejection.
 
 ### WhatsApp
 
-Über die offizielle Business Platform einrichten. Direktnachrichten und freigegebene Medien im bestehenden Gespräch beantworten. Vor Versand geltende Nachrichtenfenster und Vorlagenpflicht prüfen. Wenn eine zulässige Vorlage fehlt, Versand blockieren und Grund anzeigen. Kein persönlicher WhatsApp-Web-Login.
+Set up through the official Business Platform. Respond to direct messages and shared media in the existing conversation. Check pre-shipped message windows and template requirements. If a permissible template is missing, block delivery and show reason. No personal WhatsApp web login.
 
 ### Slack
 
-Je Workspace eine App-Installation verbinden. Direktnachrichten und Erwähnungen in freigegebenen Channels unterstützen. Im Ursprungsthread antworten. Für Aktionen interaktive Schaltflächen verwenden. In gemeinsam genutzten Channels externe Mitglieder separat autorisieren.
+Connect one app installation per workspace. Support direct messages and mentions in shared channels. Respond in the original thread. Use interactive buttons for actions. In shared channels, authorize external members separately.
 
 ### Discord
 
-Bot je Server und Kanal freigeben. Direktnachrichten, Erwähnungen, Threads und native Slash-Befehle unterstützen. Ohne Zugriff auf freie Nachrichtentexte nur verfügbare Interaktionen anbieten. Antworten mit verzögerter Verarbeitung quittieren und anschließend im gleichen Kontext abschließen. Keine ungewollten Rollen- oder Massenmentions.
+Authorize the bot per server and channel. Support direct messages, mentions, threads, and native slash commands. Without access to free message texts, only offer available interactions. Receive responses with delayed processing and then complete them in the same context. No unwanted roles or mass mentions.
 
 ### XMPP
 
-Eigenes Konto und erlaubte Kontakte bzw. Konferenzräume konfigurieren. Direktchat und adressierte Raumbeiträge getrennt behandeln. Für Clients, die Slash-Eingaben selbst auswerten, den Textpräfix `!bc ` anbieten. Anonyme Raumteilnehmer dürfen keine Freigaben erteilen.
+Own account and allowed contacts or Configure conference rooms. Treat direct chat and addressed room contributions separately. For clients that evaluate slash inputs themselves, offer the text prefix `!bc `. Anonymous room participants may not grant approvals.
 
 ### Matrix
 
-Homeserver und dediziertes Gerät einrichten. Direktnachrichten, Räume und Threads unterstützen. Beitritte nur nach expliziter Freigabe. In verschlüsselten Räumen ausschließlich bei funktionsfähiger Ende-zu-Ende-Verschlüsselung und geprüftem Gerätevertrauen antworten. Fehlende Schlüssel sichtbar melden, niemals unverschlüsselt ausweichen.
+Set up home server and dedicated device. Support direct messages, rooms and threads. Join only after explicit approval. Respond in encrypted rooms only with functional end-to-end encryption and verified device trust. Report missing keys visibly, never avoid unencrypted.
 
 ### Threema
 
-Dedizierte Threema-Gateway-ID im Ende-zu-Ende-Modus einrichten. Direktnachrichten und unterstützte Medien zulassen. Bei geändertem Empfängerschlüssel bis zur erneuten Prüfung sperren. Fehlende Versandguthaben sichtbar melden. Keine automatische Zustellung über andere Kanäle.
+Set up Dedicated Threema Gateway ID in end-to-end mode. Allow direct messages and supported media. If the receiver key is changed, lock until the check is repeated. Visibly report missing delivery credits. No automatic delivery via other channels.
 
-### E-Mail über IMAP
+### Email via IMAP
 
-Konto, TLS-Server, Authentifizierungsreferenz und Ordner auswählen. Standardmäßig nur neue E-Mails lesen und in einer getrennten Postfachansicht bereitstellen. Unbekannte Absender quarantänisieren. Nur ausdrücklich erlaubte Inhalte für Zusammenfassungen oder Antwortentwürfe an freigegebene Modelle senden. E-Mail ist keine interaktive Freigabefläche. IMAP allein genügt für den Lesebetrieb.
+Select account, TLS server, authentication reference, and folder. By default, only read new emails and deploy them in a separate mailbox view. Quarantine unknown senders. Only send explicitly permitted content for summaries or draft responses to shared models. Email is not an interactive approval surface. IMAP alone is sufficient for reading.
 
-SMTP-Versand separat aktivieren und prüfen. Vor jeder Zustellung Entwurf mit Absender, An, CC, BCC, Betreff, Nachricht und Anhängen auf einer autorisierten interaktiven Oberfläche bestätigen. Abweichendes Reply-To hervorheben. Ohne SMTP bleibt der Entwurf lokal. Im Postfach nichts automatisch löschen, verschieben oder als gelesen markieren.
+Activate and check SMTP delivery separately. Confirm draft with sender, An, CC, BCC, Subject, Message and attachments on an authorized interactive interface before each delivery. Highlight different Reply-To. Without SMTP, the draft remains local. In the mailbox, nothing is automatically deleted, moved or marked as read.
 
-### Gemeinsame Kanalverwaltung
+### Common channel management
 
-In TUI und aktivierter Web-UI unter **Einstellungen → Kanäle** Konten hinzufügen, prüfen, aktivieren, pausieren und entfernen. Status zeigt Verbindung, letzte Synchronisation, verfügbare Funktionen, Zustellfehler und nächsten Versuch. Empfang und Versand getrennt prüfen. Testnachrichten nur nach ausdrücklicher Bestätigung. Pausieren stoppt Empfang, Versand und Wiederverbindung. Offene Aufträge und ausstehende Nachrichten vor Entfernen anzeigen.
+In TUI and enabled Web UI under **Settings → Channels** Add, check, activate, pause and remove accounts. Status shows connection, last synchronization, available functions, delivery error and next attempt. Check reception and delivery separately. Test messages only after explicit confirmation. Pause stops reception, delivery and reconnection. Show open orders and pending messages before removal.
 
-Für Telegram, Slack und Discord gebundene Buttons, für Signal, WhatsApp, XMPP, Matrix und Threema einmalige Token-Antworten in autorisierten privaten Chats anbieten. Fehlt eine sichere interaktive Antwortmöglichkeit, nur eine explizite Approver-Route zulassen, andernfalls ablehnen. Gruppenfreigabe ersetzt keine persönliche Berechtigung.
+For Telegram, Slack and Discord bound buttons, for Signal, WhatsApp, XMPP, Matrix and Threema offer one-time token responses in authorized private chats. If a secure interactive response option is missing, only allow an explicit Approver route, otherwise reject it. Group authorization does not replace personal permission.
 
-Alle Kanäle nutzen denselben Agentenkern. Ein Gespräch kann in der TUI begonnen und über einen Kanal fortgesetzt werden, sofern Sessions verknüpft sind. Ausgehende Kanalantworten durchlaufen den Leak-Detector, der Zugangsdaten vor Zustellung redigiert. Freigaben können über eine explizit konfigurierte Approver-Route an einen anderen Kanal/Empfänger geleitet werden (Details Abschnitt 6); ohne erreichbaren Approver wird abgelehnt. Hintergrund-Lernbenachrichtigungen in Kanälen sind standardmäßig aus und optional aktivierbar.
+All channels use the same agent core. A conversation can be started in the TUI and continued via a channel if sessions are linked. Outgoing channel responses pass through the leak detector, which edits access data before delivery. Approvals can be routed to another channel/receiver via an explicitly configured Approver route (details Section 6); no accessible Approver is rejected. Background learning notifications in channels are off by default and optionally activatable.
 
-## 4. Modellrollen und Bedienung
+## 4. Model roles and selection
 
-| Rolle | UX-Aufgabe |
+| Role | UX task |
 |---|---|
-| **Primary** | Standardantworten und Aufgaben. |
-| **Fallback** | Zeigt die geordnete Ersatzliste für Primary und den tatsächlich verwendeten Kandidaten. |
-| **Utility** | Hilfsaufgaben wie Zusammenfassen, Umformatieren sowie Review-/Curator-Hilfsläufe. |
-| **Embedding** | Semantische Suche in Memory und Skills. |
-| **Decision** | Klassifikation und Routingempfehlung ohne Freigaberecht. |
-| **Uncensored** | Nur nach `/uc` oder `/uncensored` in der Session aktiv. |
-| **STT** | Sprache zu Text. |
-| **TTS** | Text zu Sprache. |
+| **Primary** | Standard answers and tasks. |
+| **Fallback** | Shows the ordered replacement list for primary and the actual candidate used. |
+| **Utility** | Supporting tasks such as summarizing, reformatting and review and curation. |
+| **Embedding** | Semantic Search in Memory and Skills. |
+| **Decision** | Recommend classifications and routing without granting permission. |
+| **Uncensored** | Only active after `/uc` or `/uncensored` in the session. |
+| **STT** | Speech to text. |
+| **TTS** | Text to speech. |
 
-**Uncensored-Verhalten:**
-- Standardzustand: **aus**.
-- `/uc` oder `/uncensored` schaltet die Rolle für die aktuelle Session ein oder aus.
-- Der aktive Zustand wird in TUI und optionaler Web-UI klar angezeigt und im Audit-Log vermerkt.
-- Neue Sessions starten wieder im Standardzustand (aus).
-- Uncensored umgeht keine Tool-, Policy- oder Sicherheitsgrenzen.
+**Uncensored behavior:**
+- Standard state: **off**.
+- `/uc` or `/uncensored` turns the role on or off for the current session.
+- The active state is clearly displayed in TUI and optional Web UI and noted in the audit log.
+- New sessions start again in the standard state (off).
+- Uncensored does not bypass any tool, policy or security boundaries.
 
-**Provider-Routing und Transparenz:**
-- Provider sind als Profile mit Modell, deklarierten Capabilities (Tools, Vision, Reasoning-Stufen, Streaming, Kontextfenster, Embeddings), Limits und Credentials-Referenz konfiguriert. Nicht deklarierte/inkompatible Fähigkeiten werden nicht angenommen.
-- Jede Modellrolle nutzt eine geordnete Fallback-Kette. Ein Fallback wird im Status und in Logs sichtbar als solcher gekennzeichnet; angefragter und tatsächlich bedienender Provider/Modell erscheinen getrennt.
-- Abgebrochene Aufrufe werden nie wiederholt; nach sichtbarer Ausgabe oder ausgeführten Tool Calls wird kein Request erneut gesendet. Fehler werden nach Klasse behandelt (Auth, Rate-Limit, Timeout, Kontextüberlauf, Provider-/Policy-Fehler).
-- Kontextbudget und Trimmen richten sich nach dem tatsächlich gewählten Provider/Modell; passt ein Request trotz Trimmen nicht ins Kontextfenster, scheitert er vor dem Dispatch mit klarer Meldung.
-- Benannte Zusatzrouten (z. B. `light`) sind explizit deklariert; ein Modellwechsel dorthin braucht die Freigabe des Agentenprofils. Subagenten können optional auf einer deklarierten Route laufen, bleiben aber in Identität, Policy und Memory-Allowlist des Elternlaufs.
+**Provider routing and transparency:**
+- Providers are configured as profiles with model, declared capabilities (tools, vision, reasoning levels, streaming, context windows, embeddings), limits and credentials reference. Undeclared/incompatible skills are not accepted.
+- Each model role uses an ordered fallback chain and a fallback is visibly marked as such in the status and in logs; the requested and actually operating provider/model appears separately.
+- Cancelled calls are never repeated; after visible output or tool calls are executed, no request is sent again. Errors are handled by class (auth, rate limit, timeout, context overflow, provider/policy error).
+- Context budget and trims are based on the actually selected provider / model; if a request does not fit into the context window despite trims, it fails before the dispatch with a clear message.
+- Named additional routes (e.g. `light`) are explicitly declared; a model change to them requires the approval of the agent profile. Subagents can optionally run on a declared route, but remain in the identity, policy and memory-allowlist of the parent run.
 
-### 4.1 Modellverwaltung
+### 4.1 Model management
 
-In TUI und aktivierter Web-UI unter **Einstellungen → Modelle**. Die CLI bietet `bloodclaw models list`, `status`, `scan` und `test` mit denselben Berechtigungen. Der Katalog aus ARCHITECTURE.md §5 ist die gemeinsame Quelle.
+In TUI and activated Web UI under **Settings → Models**. The CLI offers `bloodclaw models list`, `status`, `scan` and `test` with the same permissions. The catalogue from ARCHITECTURE.md §5 is the common source.
 
-1. **Anbieter hinzufügen.** Vorlage oder eigenen Endpoint wählen, Region, Tarif, Protokoll und Authentifizierung festlegen. Eine bestehende Secret-Referenz auswählen oder lokal anlegen. Weitere Profile desselben Dienstes sind möglich. Eine verbundene GitHub-App oder eine vorhandene CLI-Anmeldung aktiviert kein Modell.
-2. **Modelle finden.** Profile, Modell-IDs und Aliase durchsuchen. Nach Rolle, lokal/API, Kontext, Preis, Tools, Vision, Thinking, Streaming und Verfügbarkeit filtern. Konfigurierte, noch nicht geprüfte und gesperrte Modelle mit Ursache unterscheiden. Manuelle IDs erlauben. Letzte Aktualisierung und Kosten eines optionalen Testaufrufs anzeigen.
-3. **Als Rolle verwenden.** Für jedes Modell alle kompatiblen Rollen und Hilfsaufgaben anzeigen. Erstes Modell und geordnete Ersatzliste festlegen. Vor dem Speichern Herkunft der Wahl, Datenziel, erwartete Kosten und inkompatible Funktionen anzeigen. Änderungen auf Session, Agent oder globalen Standard begrenzen. Separater Reset pro Ebene mit Vorschau der danach wirksamen Route.
-4. **Lokale Modelle.** Modellordner importieren oder Download bestätigen. Größe, Lizenz, Prüfergebnis, Laufzeit, CPU/GPU, Speicherbedarf und Zustand anzeigen. Laden, testen, entladen und nach Prüfung abhängiger Rollen entfernen. Pro Rolle rein lokalen Betrieb ohne Netzwerk erzwingen können.
-5. **Status.** Gewähltes und tatsächlich verwendetes Modell, Anbieterprofil, Laufzeit, Datenziel, Grund und Dauer des letzten Fallbacks, Kontingent soweit bekannt und Kosten anzeigen. Kontoidentitäten und Schlüssel bleiben verborgen. Bei Wechsel zum externen Dienst die betroffenen Datenarten benennen.
+1. **Add provider.** Select template or own endpoint, set region, rate, protocol and authentication. Select an existing Secret reference or create locally. More profiles of the same service are possible. A connected GitHub app or an existing CLI login does not activate a model.
+2. **Find models.** Browse profiles, model IDs and aliases. Filter by role, local/API, context, price, tools, vision, thinking, streaming and availability. Configured, not yet tested and locked models with cause distinguish. Allow manual IDs. View the latest update and cost of an optional test call.
+3. **Use as a role.** View all compatible roles and utilities for each model. Set first model and ordered replacement list. View choice origin, data destination, expected costs and incompatible features before saving. Changes to Session, Agent or global standard limit. Separate reset per level with preview of the effective route afterwards.
+4. **Local models.** Import or confirm model folders. View size, license, test result, runtime, CPU/GPU, memory requirements and state. Load, test, unload and remove dependent roles after testing. Per role can enforce purely local operation without network.
+5. **Status.** Selected and actually used model, provider profile, duration, data destination, reason and duration of the last fallback, quota as far as known and display costs. Account identities and keys remain hidden. When switching to the external service, name the data types affected.
 
-**Im Chat** führt die Auswahl von der Rolle über Anbieter zu paginierten Modellen. Telegram bietet Zurück, Weiter, Status und Default. Ohne Buttons funktioniert derselbe Ablauf per Text. Modellnamen und Aliase bleiben bei Katalogänderungen eindeutig. Eine alte Auswahlkarte darf keine geänderte Zuordnung aktivieren. Neue Sessions übernehmen den Agentenstandard. Ein Wechsel des Chatmodells lässt Spezialrollen und Websuche unverändert.
+**In the chat**, the selection leads from role to provider to paginated models. Telegram offers Back, Next, Status and Default. Without buttons, the same process works via text. Model names and aliases remain unique when catalog changes. An old selection card must not activate a changed assignment. New sessions adopt the agent standard. Changing the chat model leaves special roles and web search unchanged.
 
-### 4.2 Unabhängige lokale und entfernte Modelle
+### 4.2 Independent local and remote models
 
-Beispiel für einen Laptop mit externem Chatmodell und lokal verarbeiteten Hilfsaufgaben. Die Kombination ist frei wählbar und kein Installationsstandard.
+Example of a laptop with an external chat model and locally processed support tasks. The combination is freely selectable and not an installation standard.
 
-| Aufgabe | Beispielwahl | Optionale Alternative |
+| Task | Example selection | Optional alternative |
 |---|---|---|
-| Primary | OpenCode Go mit einem freigegebenen Chatmodell | DeepSeek API als expliziter Fallback |
-| Decision | Quantisierter ONNX-Klassifikator auf CPU | API-Modell mit festem Ausgabeschema |
-| Embedding | Lokaler mehrsprachiger ONNX-Encoder | DeepInfra mit eigenem kompatiblen Index |
-| STT | Lokales Whisper-Modell | Explizit erlaubte Transkriptions-API |
-| TTS | Lokale deutsche Piper-Stimme | Freigegebene Stimme über ElevenLabs |
+| Primary | OpenCode Go with a shared chat model | DeepSeek API as an explicit fallback |
+| Decision | Quantized ONNX classifier on CPU | API model with fixed output scheme |
+| Embedding | Local multilingual ONNX encoder | DeepInfra with its own compatible index |
+| SKD | Local Whisper Model | Explicitly allowed transcription API |
+| TTS | Local Piper voice | Approved ElevenLabs voice |
 
-Die Eingabe einer Sprachnachricht kann lokal transkribiert werden, während der Text anschließend an ein externes Chatmodell geht. Die Oberfläche zeigt beide Datenwege getrennt. Für vollständig lokalen Betrieb müssen auch Chat, Hilfsaufgaben und Fallbacks lokal gebunden sein. Bei ausgeschalteter TTS bleibt die Textantwort erhalten.
+The input of a voice message can be locally transcribed, while the text is then sent to an external chat model. The interface shows both data paths separately. For fully local operation, chat, ancillary tasks and fallbacks must also be locally bound. When the TTS is switched off, the text response is retained.
 
-## 5. Thinking Modes
+## 5. Thinking modes
 
-| Modus | Erwartetes Verhalten |
+| Mode | Expected behaviour |
 |---|---|
-| **Off** | Sofort antworten, kein zusätzlicher Denkaufwand, soweit Modell/Route dies zulassen. |
-| **Low** | Kurze Überlegung, schnelle Antwort, geringes Budget. |
-| **Moderate** | Ausgewogene Standardeinstellung für die meisten Aufgaben. |
-| **High** | Gründlichere Planung und Prüfung bei komplexen Aufgaben. |
-| **Max** | Maximale Sorgfalt, mehr Prüfschritte und höheres Zeit-/Kostenbudget. |
-| **Ultra** | Harness-Modus wie bei OpenClaw: höchster unterstützter Aufwand plus Plan-/Ausführungs-/Verifikationsschleife und optionale Subagenten-Orchestrierung. |
+| **Off** | Answer immediately, no additional thinking effort, as far as model/route allow. |
+| **Low** | Short thought, quick response, low budget. |
+| **Moderate** | Balanced default setting for most tasks. |
+| **High** | More thorough planning and testing of complex tasks. |
+| **Max** | Maximum care, more checking steps and a higher time/cost budget. |
+| **Ultra** | Harness mode as with OpenClaw: highest supported effort plus plan/execution/verification loop and optional sub-agent orchestration. |
 
-**Verhalten und Auflösung:**
-- Der Modus wird pro Nachricht (Inline-Direktive) oder pro Session gewählt und in der Oberfläche angezeigt.
-- Auflösungsreihenfolge: Inline-Direktive → Session-Override → Agent-Default → Modell-Default → globaler Default → Provider-Fallback.
-- Eine explizit angeforderte, nicht unterstützte Stufe wird mit einer klaren Meldung abgelehnt; eine geerbte/gespeicherte Stufe wird auf die nächste unterstützte Stufe begrenzt.
-- Ein Modellwechsel behält die gespeicherte Präferenz; die effektive Stufe wird passend zum neuen Modell gewählt. Bei Abweichung zeigt `/status` beide Stufen.
-- `Ultra` gewährt keine zusätzlichen Werkzeuge oder Rechte. Es macht Nicht-Reasoning-Modelle nicht zu Reasoning-Modellen.
-- Höhere Modi dürfen bei einfachen Aufgaben nicht unnötig Ressourcen verbrauchen; der Agent darf innerhalb des gewählten Modus sparsam arbeiten.
+**Behavior and precedence:**
+- The mode is selected per message (inline directive) or per session and displayed in the interface.
+- Resolution order: Inline directive → Session override → Agent default → Model default → Global default → Provider fallback.
+- An explicitly requested, unsupported level is rejected with a clear message; an inherited/stored level is limited to the next supported level.
+- A model change retains the stored preference; the effective level is chosen to match the new model. In the event of a deviation, `/status` shows both stages.
+- `Ultra` does not grant any additional tools or rights; it does not make non-reasoning models into reasoning models.
+- Higher modes must not use resources unnecessarily for simple tasks; the agent may be economical within the chosen mode.
 
-## 6. Autonomie, Freigaben und Sicherheit
+## 6. Autonomy, approvals and security
 
-### 6.1 Autonomiestufen (Risk-Profile)
+### 6.1 Autonomy levels (risk profiles)
 
-Jeder Agent nutzt ein benanntes Risk-Profil:
+Each agent uses a named risk profile:
 
-| Stufe | Was der Agent darf | Typische Nutzung |
+| Stage | What the agent is allowed | Typical use |
 |---|---|---|
-| **`readonly`** | Nur beobachtende Tools ohne Seiteneffekt: Dateien lesen/listen, Memory-/Web-Suche, `http GET`, Zeit. Schreiben/Shell/mutierende Aktionen werden abgelehnt. | Öffentliche Q&A, Analyse, Prüfung einer neuen Tool-Konfiguration |
-| **`supervised`** (Standard) | Low-Risk (Lesen, Suche, GET) läuft automatisch; Medium-Risk (`file_write` im Workspace, Shell mit erlaubten Befehlen, `http POST` auf erlaubte Domains) fragt den Bediener; High-Risk (unbekannte/verbotene Befehle, Schreiben außerhalb des Workspace, destruktive Muster) wird blockiert. | Normalbetrieb |
-| **`full`** | Nicht durch `always_ask` gedeckte Tools laufen ohne Rückfrage. `always_ask`, `forbidden_paths`, `forbidden_commands` und die Sandbox bleiben in Kraft. | Vertrauenswürdige lokale Entwicklungs-/SOP-Läufe |
+| **`readonly`** | Only observational tools with no side effect: Read/list files, memory/web search, `http GET`, time. Write/shell/mutating actions are rejected. | Public Q&A, analysis, testing of a new tool configuration |
+| **`supervised`** (default) | Low-risk (read, search, GET) runs automatically; medium-risk (`file_write` in the workspace, shell with allowed commands, `http POST` on allowed domains) asks the operator; high-risk (unknown/forbidden commands, writing outside the workspace, destructive patterns) is blocked. | Normal operation |
+| **`full`** | Tools not covered by `always_ask` run without prompting. `always_ask`, `forbidden_paths`, `forbidden_commands` and the sandbox remain in force. | Trustworthy local development/SOP runs |
 
-**Per-Tool-Overrides:**
-- `auto_approve`: Tools, die ohne Rückfrage laufen (auch unbeaufsichtigt).
-- `always_ask`: Tools, die immer freigabepflichtig sind; `always_ask` sticht `full`, `auto_approve` und Session-„Always“-Grants. `"*"` deckt alle Tools ab.
-- `excluded_tools`: Tools, die dem Modell auf dieser Fläche gar nicht angeboten werden. Ein Per-Channel-`excluded_tools` gilt nur für diese Oberfläche, auch unter `full`, und wird an kanalgestartete Delegationen/Subagenten vererbt; Arbeit, die den Ausschluss nicht tragen kann, wird dort abgelehnt (außer explizit erlaubt).
-- `allowed_tools`/`deny_all_tools` können die Tool-Fläche weiter verengen.
+**Per-tool overrides:**
+- `auto_approve`: Tools that run without prompting (also unsupervised).
+- `always_ask` requires approval on every call. `always_ask` overrides `full`, `auto_approve` and session-wide “Always” grants. `"*"` requires approval for all tools.
+- `excluded_tools`: Tools that are not offered to the model on this surface at all. A per-channel `excluded_tools` applies only to this surface, also under `full`, and is inherited to channel-started delegations/subagents; work that cannot bear the exclusion is rejected there (unless explicitly allowed).
+- `allowed_tools`/`deny_all_tools` can further narrow the tool surfaces.
 
-### 6.2 Freigaben in der Bedienung
+### 6.2 Requesting approval
 
-- Standardmäßig erscheint eine Freigabeanfrage im auslösenden Chat (Telegram-Buttons, Signal-Token, TUI-Dialog, optionale Web-UI) mit gekürzter Argumentvorschau (`approval_preview_chars`, Standard 80, max. 500).
-- Optional routet `approval_route` Freigaben an einen anderen Kanal/Empfänger (`approver_channel`, `approver_recipient`). Dann wird nur diese Route gefragt, nie der Ursprungskanal.
-- **Timeout = Ablehnung** (Standard 120 s). Bei fehlendem oder unerreichbarem Approver bzw. nicht interaktiver Zielroute wird abgelehnt. Kein automatischer Rückfall auf den Ursprungskanal.
-- **Unbeaufsichtigte Läufe** (Cron, Heartbeat, Headless-SOP, Subagenten/Delegation, Idle/Night Dreaming, Lernjobs) erteilen sich nie selbst Freigaben: Was nicht automatisch erlaubt ist, wird vor der Ausführung abgelehnt. Nur beaufsichtigte Delegation darf die Zielroute verwenden. Session-Grants werden nicht vererbt.
-- Blockierungen, Ablehnungen und Timeouts werden dem Modell als Tool-Fehler mit verständlichem Grund zurückgegeben und in TUI/Log sichtbar gemacht; sie sind keine Tool-Receipts.
+- By default, a approval request appears in the triggering chat (Telegram buttons, signal tokens, TUI dialogue, optional web UI) with shortened argument preview (`approval_preview_chars`, standard 80, max. 500).
+- If `approval_route` sets `approver_channel` and `approver_recipient`, ask only that route. Never fall back to the originating channel.
+- **Timeout = rejection** (default 120 s). In the event of missing or unreachable approver or non-interactive destination route, it is rejected. No automatic return to the source channel.
+- **Unattended runs** (Cron, Heartbeat, Headless-SOP, Subagents/Delegation, Idle/Night Dreaming, Learning Jobs) never give themselves approvals: what is not automatically allowed is rejected before execution. Only supervised delegation may use the destination route. Session grants are not inherited.
+- Blocks, rejections and timeouts are returned to the model as tool errors with understandable reason and made visible in TUI/Log; they are not tool receipts.
 
-### 6.3 Pfad-, Shell-, Sandbox- und Netzwerkregeln (nutzersichtbar)
+### 6.3 Path, shell, sandbox and network rules (user visible)
 
-- Der Agent arbeitet standardmäßig nur im Workspace (`workspace_only = true`) plus explizit erlaubten `allowed_roots`. Bestimmte System- und Credential-Pfade (z. B. `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config`) sind immer gesperrt; der spezifischste Pfad-Treffer gewinnt, Verbote gewinnen bei Gleichstand, Symlinks werden vor Prüfung aufgelöst.
-- Shell-Befehle müssen zur Allowlist passen (strikt, wenn nicht leer), dürfen nicht auf der Verbotsliste stehen und den Validator passen. Inline-Interpreter-Ausführung (`python -c`, `node -e` u. Ä.) ist blockiert; Skripte müssen reviewbare Dateien sein.
-- Der Tool-Prozess erhält eine minimale Umgebung; Geheimnis-Variablen werden nie automatisch durchgereicht.
-- Tool-Ausführung läuft standardmäßig in getrennter OS-Umgebung (eigener Benutzer/Container, z. B. Bubblewrap/Systemd-Service); optionale Sandbox-Backends (Landlock, Firejail, Bubblewrap, Seatbelt) sind Defense-in-Depth. Ist die konfigurierte Isolation nicht verfügbar, wird der Aufruf abgelehnt statt ungesandboxt ausgeführt.
-- Netzwerkzugriff ist standardmäßig aus; erlaubte Domains kommen aus Allowlists, private/Link-Local-/Metadaten-Ziele sind blockiert, sofern nicht ausdrücklich erlaubt.
+- The agent works by default only in the workspace (`workspace_only = true`) plus explicitly allowed `allowed_roots`. Certain system and credential paths (e.g., `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config`) are always locked; the most specific path hit wins, bans win on tie, symlinks are resolved before checking.
+- Shell commands must fit the Allowlist (strict, if not empty), must not be on the prohibition list and must fit the validator. Inline interpreter execution (`python -c`, `node -e`, etc.) is blocked; scripts must be reviewable files.
+- The tool process gets a minimal environment; secret variables are never automatically passed through.
+- By default, the tool runs in a separate OS environment (own user/container, e.g. Bubblewrap/Systemd service); optional sandbox backends (Landlock, Firejail, Bubblewrap, Seatbelt) are defense-in-depth. The call is rejected instead of executed unsandboxed.
+- Network access is off by default; allowed domains come from allowlists, private/link local/metadata destinations are blocked unless expressly allowed.
 
-### 6.4 Zusätzliche Schutzgates und Nachweise
+### 6.4 Additional protection gates and evidence
 
-- **OTP-Gating:** Für ausgewählte Aktionen kann ein kurzlebiger Einmalcode verlangt werden (ratenbegrenzt, nicht wiederverwendbar, fail closed).
-- **Prompt-Injection-Guard:** Prüft Modellausgaben vor Tool-Aufrufen auf bekannte Injektionsmuster und blockiert/eskaliert verdächtige Aufrufe.
-- **Leak-Detector:** Prüft ausgehende Kanalantworten auf Zugangsdaten (deterministische Muster, optional Hoch-Entropie-Heuristik mit `sensitivity`) und redigiert vor Zustellung.
-- **Tool-Receipts:** Erfolgreiche Tool-Aufrufe können mit einem HMAC-SHA256-Receipt (flüchtiger In-Memory-Key) an das Ergebnis angehängt werden, damit fabrizierte Tool-Behauptungen auffallen. Receipts entstehen nur bei Erfolg, sind kein Audit-Log, keine Freigabe und kein persistenter Beweis; sie ersetzen keine Verifikation.
-- **Device-/Pairing-Guard:** Kanal-Pairing und optionales Device-Pairing schützen vor gestohlenen Zugangsdaten.
+- **OTP-Gating:** For selected actions, a short-lived one-time code can be requested (rate-limited, non-reusable, fail closed).
+- **Prompt injection guard:** Checks model outputs for known injection patterns before tool calls and blocks/escalates suspicious calls.
+- **Leak-Detector:** Checks outgoing channel responses for access data (deterministic patterns, optional high-entropy heuristics with `sensitivity`) and edits before delivery.
+- **Tool receipts.** Attach an optional HMAC-SHA256 receipt with an ephemeral in-memory key only after successful execution. It helps identify fabricated claims but cannot grant approval, replace verification or serve as an audit log or durable proof.
+- **Device/Pairing Guard:** Channel pairing and optional device pairing protect against stolen access data.
 
-### 6.5 Geräte per SSH
+### 6.5 Devices via SSH
 
-Unter **Einstellungen → Geräte → SSH-Gerät hinzufügen** wählt der Betreiber Alias, Ziel, Konto und vorhandene Schlüsselreferenz. Die Oberfläche führt durch Hostschlüsselvergleich und Verbindungstest. Sie zeigt getrennt, ob der Host verifiziert, die Anmeldung möglich und der isolierte Worker einsatzbereit ist. Ein normales SSH-Ziel ohne Worker bleibt für Tools gesperrt.
+Under **Settings → Devices → Add SSH Device**, the operator selects aliases, destination, account and existing key reference. It shows separately whether the host is verified, whether login is possible and whether the isolated worker is ready for use. A normal SSH target without a worker remains locked for tools.
 
-- **Bei Bedarf** speichert das Gerät über Neustarts hinweg. **Dauerhaft verbunden** hält zusätzlich den Transport aktiv und verbindet nach Netzausfällen erneut. **Trennen** deaktiviert auch den automatischen Wiederanlauf. **Entfernen** zeigt abhängige Jobs und fragt vor dem Löschen nach. Betroffene Jobs bleiben blockiert, bis sie ausdrücklich neu zugeordnet werden.
-- Die Geräteansicht zeigt Alias, Modus, Verbindungszustand, letzte erfolgreiche Prüfung, nächsten Versuch und redigierten Sperrgrund. Geräteverwaltung und Hostschlüsselwechsel bleiben lokal.
-- **Einmalige Auswahl:** Im privaten Chat öffnet `/devices` eine gefilterte Liste. In der TUI wird der Alias als bearbeitbarer Zielhinweis eingefügt. Telegram zeigt nach Auswahl eine Vorschau mit Ziel, Aufgabe, Senden und Abbrechen. Ohne Buttons funktioniert `/devices use <alias> <Aufgabe>`. Abbruch, Ablauf oder Sessionwechsel verwerfen die Auswahl. Eine geänderte Auswahl muss erneut validiert werden. Keine Übernahme in die nächste Nachricht.
-- Beispiel mit dem Alias `labor` und der Aufgabe „Zeige den freien Speicherplatz“. Die Freigabekarte benennt Ziel, Operation, Arbeitsverzeichnis und Risiko. Das Ergebnis nennt das tatsächlich verwendete Gerät. Bei Nichterreichbarkeit gibt es eine Fehlermeldung. Der lokale Workspace und die Chat-Voreinstellungen bleiben unverändert.
+- **If necessary**, the device saves over restarts. **Permanently connected** also keeps the transport active and connects again after network outages. **Trace** also deactivates the automatic restart. **Remove** shows dependent jobs and asks before deletion. Affected jobs remain blocked until they are explicitly reassigned.
+- The device view shows aliases, mode, connection state, last successful check, next attempt, and redacted blocking reason. Device management and host key change remain local.
+- **One-time selection:** In private chat, `/devices` opens a filtered list. In the TUI, the alias is inserted as an editable target. Telegram shows a preview after selection with goal, task, send and cancel. Without buttons, `/devices use <alias> <task>` works. Termination, expiration or change of session discard the selection. A modified selection must be re-validated. No transfer to the next message.
+- Example with the alias `labor` and the task "Show the free space". The approval card identifies the target, operation, work directory and risk. The result indicates the device actually used. If unreachable, there is an error message. The local workspace and chat presets remain unchanged.
 
-### 6.6 Secret-Manager
+### 6.6 Secret Manager
 
-**Einstellungen → Secrets** in der lokalen TUI zeigt ausschließlich berechtigte Handles, Typ, Speicher, Verbraucher, Gültigkeit, letzte Prüfung und Rotationsbedarf. Aktionen sind Anlegen, Referenz verbinden, Testen, Rotieren, Sperren und Entfernen. Eingabe ausschließlich im geschützten lokalen Dialog ohne Echo, History oder Klartextvorschau bzw. direkt beim externen Anbieter. Kein Anzeigen oder Kopieren gespeicherter Werte.
+**Settings → Secrets** in the local TUI shows only authorized handles, type, memory, consumer, validity, last check and need for rotation. Actions are creating, connecting reference, testing, rotating, locking and removing. Enter only in the protected local dialog without echo, history or plaintext preview or directly at the external provider. No displaying or copying stored values.
 
-Vor Rotation oder Sperre betroffene Geräte, Kanäle und Provider anzeigen. Nach Sperre lokale Wirkung und Bestätigung des externen Widerrufs getrennt ausweisen. Bei gesperrtem Speicher gezielt zur Entsperrung am Betreibergerät führen. Chat, Telegram und Signal fordern niemals zur Eingabe von Zugangsdaten auf. Fehlgeleitete Eingaben vor Session-Speicherung und Modellaufruf abfangen und zur Rotation auffordern.
+Display devices, channels and providers affected by rotation or lock before rotation. After blocking, indicate local effect and confirmation of the external revocation separately. When the memory is blocked, it can lead to unblocking at the operator device in a targeted manner. Chat, Telegram and Signal never ask for access data. Intercept and request rotation of misguided inputs before session storage and model call.
 
-### 6.7 Websuche und Seitenabruf
+### 6.7 Web search and page access
 
-Unter **Einstellungen → Websuche** Profile für Tavily, Parallel, Brave, Context.dev und DeepSeek anlegen, testen und Primäranbieter sowie optionalen Ersatz wählen. Kein Anbieter ist vorgegeben. Die Standardkombination wird nur durch berechtigte Konfigurationsänderung geändert. Unter **Secrets** pro Profil eine native Bindung oder optional einen Bitwarden-Login per stabiler Eintragskennung wählen. Gesperrte Bindungen zeigen eine lokale Handlungsanweisung, niemals ein Eingabefeld für Schlüssel im Chat.
+In **Settings → Web search**, configure and test profiles for Tavily, Parallel, Brave, Context.dev and DeepSeek. Choose a primary provider and an optional fallback. No provider is preselected. Only an authorized configuration change updates the defaults. In **Secrets**, bind a native reference or optional Bitwarden item ID per profile. For locked bindings show local recovery instructions. Never request keys in chat.
 
-In TUI, autorisierten interaktiven Chats und optionaler Web-UI öffnet `/search` die Anbieterliste mit Profiltyp, Verfügbarkeit, Standard, aktueller Rolle und Cooldown. Alle für den Absender konfigurierten Profile einschließlich momentan nicht verfügbarer anzeigen, keine geheimen Details. Auswahl über Buttons oder Text. Telegram verwendet eine eigene Auswahlkarte mit Primär, Fallback und Default. Die Kurzmenüfolge bleibt erhalten. Wahl und Reset kosten keinen Suchaufruf. Default entfernt beide Sitzungswerte und folgt auch künftigen Änderungen des Standards. Im gemeinsamen Chat dürfen nur zur Sessionverwaltung Berechtigte die Auswahl ändern.
+In the TUI, authorized interactive chats and optional web UI, `/search` lists every configured profile available to the sender, including unavailable profiles, with type, status, defaults, current role and cooldown. Hide secret details. Support buttons and text. Keep Telegram’s short menu and provide a separate selection card for primary, fallback and default. Selection and reset make no search calls. Default removes both session overrides and follows future configuration changes. In shared chats require session management rights.
 
-Beispiel mit Brave als Standard und Tavily als Fallback. `/search use parallel` setzt für diesen Chat Parallel vor Tavily. `/search fallback deepseek` ersetzt das Fallback. `/search default` stellt Brave vor Tavily wieder her. `/search query Python asyncio` sucht nach Quellen. `/fetch https://example.com/` liest eine freigegebene Seite direkt. Ergebnis und Fehlermeldung unterscheiden Suche, Seitenabruf und Anbieterwechsel.
+With Brave as primary and Tavily as fallback, `/search use parallel` selects Parallel for this session and retains Tavily. `/search fallback deepseek` replaces the fallback. `/search default` restores Brave and Tavily. Use `/search query Python asyncio` to search for sources and `/fetch https://example.com/` to retrieve an allowed page directly. Results and errors distinguish search, fetch and provider switches.
 
-## 7. Automatisches Memory-Management
+## 7. Automatic memory management
 
-### 7.1 Tiers und Ablage
+### 7.1 Tiers and storage
 
-Bei der ersten privaten Einrichtung fragt der Assistent nach Name, Ton, Emoji und Nutzerpräferenzen. Vor dem Speichern zeigt er die Änderungen je Datei. Überspringen und späteres Fortsetzen sind möglich. Die Workspace-Ansicht zeigt für jede berechtigte Datei Zweck, Ladezustand, Kürzung und Revision gemäß ARCHITECTURE.md §14. Personaanpassungen gelten ab der nächsten Session. Private Core-Inhalte erscheinen ausschließlich im dafür freigegebenen privaten Hauptkontext.
+At the first private facility, the assistant asks for name, tone, emoji, and user preferences. Before saving, it shows the changes per file. Skip and resume later are possible. The Workspace view shows for each legitimate file purpose, load status, shortening and revision according to ARCHITECTURE.md §14. Persona adjustments apply from the next session. Private Core content appears exclusively in the main private context shared for it.
 
 
-| Tier | Datei/Quelle | Verhalten |
+| Animals | File/Source | Behaviour |
 |---|---|---|
-| **Instructions** | `AGENTS.md` u. a. | Immer gültige Regeln; vom Betreiber gepflegt |
-| **Curated Core** | `USER.md`, `MEMORY.md` | Klein, kuratiert, zu Sessionbeginn als Frozen Snapshot geladen |
-| **Episodic** | `memory/YYYY-MM-DD.md`, Session-Transkripte | Unbegrenzt durchsuchbar; Details und Rohkontext |
-| **Prospective** | Standing Intents, Cron-Jobs | Werden bei Auslöser/Fälligkeit aktiv |
+| **Instructions** | `AGENTS.md` and others | Always valid rules; maintained by the operator |
+| **Curated Core** | `USER.md`, `MEMORY.md` | Small, curated, loaded as Frozen snapshot at the beginning of the session |
+| **Episodic** | `memory/YYYY-MM-DD.md`, session transcripts | Unlimited searchable; details and raw context |
+| **Prospective** | Standing Intents, Cron Jobs | Become active at trigger/due |
 
-- `USER.md` enthält stabile Präferenzen als `Always`-/`Never`-/`Prefer`-Anweisungen; alte widersprüchliche Einträge werden ersetzt.
-- `MEMORY.md` enthält langlebige Fakten und Entscheidungen, keine Transkripte.
-- Tagesnotizen nehmen Details auf; nur Langlebiges wird in den Core verschoben.
-- Memory-Dateien sind editierbare Markdown-Dateien; der Agent kann sie über das Memory-Werkzeug (`add`, `patch`, `remove`) pflegen.
+- `USER.md` contains stable preferences as `Always`-/`Never`-/`Prefer` statements; old conflicting entries are replaced.
+- `MEMORY.md` contains long-lasting facts and decisions, not transcripts.
+- Daily notes record details; only long-lasting ones are moved to the core.
+- Memory files are editable markdown files; the agent can maintain them via the memory tool (`add`, `patch`, `remove`).
 
-### 7.2 Erfassen und Schreiben
-- Nach Gesprächen und Aufgaben werden potenziell relevante Fakten, Präferenzen, Entscheidungen und Erfahrungen automatisch extrahiert.
-- Vor einer Compaction läuft ein stiller Memory-Flush, der wichtige Inhalte in Tagesnotizen sichert; ein Fehlschlag blockiert die Compaction nicht.
-- Der Core wird zu Sessionbeginn eingefroren, damit der Prompt-Cache stabil bleibt. Änderungen werden sofort gespeichert und sind über Werkzeuge sichtbar, im Systemprompt aber erst nach neuer Session oder Compaction.
-- `/new` setzt eine natürliche Sessiongrenze: Der aktualisierte Core wird geladen, die Session wird kürzer und die Lernschleife aus Erinnern, Nachschlagen und Lernen greift.
-- **Core-Budgets (Startwerte, konfigurierbar):** `MEMORY.md` 2.200 Zeichen, `USER.md` 1.375 Zeichen. Läuft ein Schreibzugriff über das Budget, meldet das Werkzeug einen Fehler; der Agent muss selbst verdichten oder entfernen. Es werden nie still Einträge verworfen.
+### 7.2 Acquisition and writing
+- After conversations and tasks, potentially relevant facts, preferences, decisions and experiences are automatically extracted.
+- A silent memory flush runs before a compaction, which backs up important content in daily notes; a failure does not block the compaction.
+- The core is frozen at the beginning of the session so that the prompt cache remains stable. Changes are stored immediately and are visible via tools, but in the system prompt only after a new session or compaction.
+- `/new` sets a natural session limit: the updated core loads, the session becomes shorter and the learning loop of remembering, looking up and learning takes hold.
+- **Configurable core limits.** Start with 2,200 characters for `MEMORY.md` and 1,375 for `USER.md`. Return an error if a write exceeds the budget. The agent must consolidate or remove entries explicitly. Never silently drop them.
 
-### 7.3 Abruf
-- **Abruf:** Sessionstart lädt den Core ohne Modellaufruf. Die Volltextsuche funktioniert ohne Modell. Bei aktiver semantischer Suche wird der Query-Vektor über die konfigurierte Embedding-Route erzeugt. Das Ranking nutzt Relevanz, Alter (Halbwertszeit 30 Tage) und Wichtigkeit (1–10).
-- **Trigger:** Core-Einträge können Trigger-Begriffe tragen; passende Einträge werden als versteckter Kontext eingeblendet, maximal drei pro Turn.
-- **Aktives Nachschlagen:** Verweist die Nachricht auf Vergangenes und liefert die Standardsuche keinen starken Treffer, läuft eine tiefere Suche vor der Antwort (konfigurierbar `auto`/`always`/`off`).
-- **Projektbezug:** Erinnerungen werden mit dem aktuellen Git-Projekt getaggt und bei der Suche bevorzugt; projektübergreifend gelten `USER.md` und Standing Intents.
+### 7.3 Requests
+- **Retrieve:** Session startup loads the core without a model call. Full text search works without a model. Active semantic search generates the query vector via the configured embedding route. Ranking uses relevance, age (half-life 30 days) and importance (1–10).
+- **Trigger:** Core entries can carry trigger terms; matching entries are displayed as a hidden context, maximum three per turn.
+- **Active lookup:** If the message refers to the past and the default search does not provide a strong hit, a deeper search runs before the answer (configurable `auto`/`always`/`off`).
+- **Project reference:** Reminders are tagged with the current Git project and preferred in the search; `USER.md` and Standing Intents apply across projects.
 
 ### 7.4 Session Search
-- Nur persistente Sessions im autorisierten Scope werden per Volltextindex durchsucht. Inkognito bleibt ausgeschlossen.
-- Der Agent kann gezielt suchen (Discovery), um eine Fundstelle scrollen (Scroll) oder recent Sessions durchblättern (Browse).
-- Rückgaben enthalten echte Nachrichten statt LLM-Zusammenfassungen; standardmäßig werden Nutzer- und Assistentenrollen durchsucht, Tool-Ausgaben nur auf Wunsch.
-- Die Suche ist schnell, ohne Modellkosten und füllt die Lücke zwischen begrenztem Core und unbegrenzter Historie.
+- Only persistent sessions in the authorized scope are searched by full text index. Incognito is excluded.
+- The agent can search specifically (Discovery), scroll a site (Scroll) or browse through recent sessions (Browse).
+- Returns contain real messages instead of LLM summaries; by default, user and assistant roles are searched, tool outputs only on request.
+- The search is fast, with no model cost, and fills the gap between limited core and unlimited history.
 
-### 7.5 Herkunft, Vertrauen und Genehmigung
-- Jeder Eintrag trägt eine Herkunft: `owner`, `agent`, `untrusted` oder `system`.
-- `untrusted` (Web, Fremdinhalte, Tool-/Netzwerkausgaben) und `system` (Cron, Heartbeat) werden nie automatisch in den Curated Core befördert; Textinhalt kann die Herkunft nicht ändern.
-- Optionales `memory.write_approval` stagt Schreibzugriffe aus Vorder- und Hintergrundläufen zur Prüfung.
-- Nutzer können in TUI und optionaler Web-UI einsehen, was der Agent erinnert, Einträge korrigieren, löschen oder per `forget` entfernen. `forget` verhindert außerdem, dass vergessene Sessions erneut eingelesen werden, und invalidiert abgeleitete Evidenz sowie offene Lernjobs zu diesen Quellen.
-- Lernbenachrichtigungen (`off`/`on`/`verbose`) steuern, ob und wie ausführlich der Agent über automatische Memory-/Skill-Änderungen informiert.
-- Memory ist kein Policy-Mechanismus: Harte Grenzen werden durch Rollen, Freigaben und Sandbox durchgesetzt.
+### 7.5 Origin, trust and approval
+- Each entry has a source: `owner`, `agent`, `untrusted` or `system`.
+- `untrusted` (web, third-party content, tool/network output) and `system` (cron, heartbeat) are never automatically promoted to the curated core; text content cannot change the origin.
+- Optional `memory.write_approval` checks write accesses from foreground and background runs.
+- Users can see in TUI and optional Web UI what the agent remembers, corrects, deletes or removes by `forget`. `forget` also prevents forgotten sessions from being re-read, and disvalidates derived evidence and open learning jobs to these sources.
+- Learning notifications (`off`/`on`/`verbose`) control whether and in how detail the agent informs about automatic memory/skill changes.
+- Memory is not a policy mechanism: hard boundaries are enforced through roles, approvals and sandboxes.
 
-### 7.6 Payload-Grenzen und Relationship Memory
-- Nur eine explizite Memory-Schreiboperation erzeugt dauerhaftes Memory. Tool-Ergebnisse, Dateiinhalte, Medien, Logs, Kostenzeilen und History sind kein Memory; gespeicherte Nutzlasten sind begrenzt und Kürzungen sichtbar.
-- **Relationship Memory (Knowledge Graph)** ist ein optionales, standardmäßig deaktiviertes Modul für strukturiertes Beziehungswissen (Knoten und gerichtete Kanten, z. B. Workflows, Rollen, Systeme, Fähigkeiten). Erfassung nur explizit über das `knowledge`-Werkzeug (`capture`, `relate`); Aktivierung importiert nie automatisch Gespräche, Dateien oder Kanaldaten. Einträge sind agent-scoped, herkunftsmarkiert und über `forget` löschbar.
-- Sessions, History und Langzeit-Memory haben getrennte Eigentümer: Ein Session- oder Tool-Datensatz wird erst durch einen expliziten Memory-Schreibvorgang (oder autorisierten Dreaming-Pfad) zu Memory.
+### 7.6 Payload Limits and Relationship Memory
+- Only an explicit memory write operation generates permanent memory. Tool results, file contents, media, logs, cost lines and history are not memory; stored payloads are limited and cutbacks are visible.
+- **Relationship Memory (Knowledge Graph)** is an optional, standard disabled module for structured relationship knowledge (nodes and directed edges, e.g. workflows, roles, systems, capabilities). Capture only explicitly via the `knowledge` tool (`capture`, `relate`); activation never automatically imports conversations, files or channel data. Entries are agent-scoped, origin-marked and can be deleted via `forget`.
+- Sessions, History and Long-Term Memory have separate owners: A session or tool dataset becomes Memory only through an explicit memory writing process (or authorized dreaming path).
 
-### 7.7 Session-Historie und Compaction
-- **Whole-Turn-Retention:** Token-Budget und Turn-Limit kürzen nur ganze Nutzer-Turns; Tool-Aufruf und Tool-Ergebnis werden nie getrennt, der neueste vollständige Turn bleibt bei Limit 0 erhalten, führende Systemnachrichten bleiben bewahrt.
-- **Sichtbare Kürzung:** Beim Trimmen erscheint ein Breadcrumb-Hinweis im Kontext („frühere Nachrichten wurden gekürzt“) und ein `HistoryTrimmed`-Ereignis mit Anzahl verworfener Nachrichten, verbleibender Turns und Grund (Budget oder Turn-Limit) in UI/Logs. Kürzung ist nie still.
-- **Kontextbudget:** Das Budget richtet sich nach dem gewählten Provider/Modell (`max_context_tokens`/`context_compact_ratio`, gedeckelt durch die Modellkapazität). Passt ein Request trotz Trimmen nicht, scheitert er vor dem Dispatch mit klarer Meldung.
-- **Summary-Compaction:** Optional ersetzt eine token-begrenzte, abbrechbare und kostenattribuierte Zusammenfassung ältere Turns; sie zählt als Trim und tritt an die Stelle des Breadcrumbs. Schlägt sie fehl, wird sichtbar whole-turn-getrimmt.
-- **`keep_tool_context_turns` (Standard 2):** Ältere Tool-Ausgaben werden nur im Provider-Request durch kompakte Platzhalter kollabiert; das gespeicherte Transkript bleibt vollständig und durchsuchbar.
-- Vor jeder Compaction läuft der Memory-Flush; `/new` lädt den aktualisierten Memory-Snapshot.
+### 7.7 Session History and Compaction
+- **Whole turn retention:** Token budget and turn limit only cut entire user turns; tool call and tool result are never separated, the latest full turn remains at limit 0, leading system messages are preserved.
+- **Visible shortening:** When trimming, a breadcrumb note appears in context (“past messages have been shortened”) and a `HistoryTrimmed` event with number of discarded messages, remaining turns and reason (budget or turn limit) in UI/Logs. Cutting is never silent.
+- **Context budget:** The budget depends on the selected provider/model (`max_context_tokens`/`context_compact_ratio`, capped by the model capacity). If a request does not fit despite trimming, it fails before the dispatch with a clear message.
+- **Summary compaction.** Optionally replace older turns with a token-limited, cancellable, metered summary. Count it as trimming and use it in place of the breadcrumb. On failure visibly trim whole turns.
+- **`keep_tool_context_turns` (default 2):** Older tool outputs are only collapsed in the provider request by compact placeholders; the stored transcript remains complete and searchable.
+- Before each compaction, the memory flush runs; `/new` loads the updated memory snapshot.
 
-## 8. Skills: selbstlernend und selbstverwaltend
+## 8. Skill learning and maintenance
 
-### 8.1 Format und Progressive Disclosure
+### 8.1 Format and progressive disclosure
 
-**Manueller Editor.** In TUI und optionaler Web-UI unter Skills → Neu oder Bearbeiten. Im privaten Telegram-Dialog über `/skills create <slug>` oder `/skills edit <slug>`. Der Assistent fragt Beschreibung, Anweisungen und optionale Referenzen einzeln ab. Er zeigt vor Veröffentlichung den vollständigen Diff einschließlich entfernter Dateien, Prüfhinweise und Basisversion. Zur Auswahl stehen Entwurf speichern, veröffentlichen und abbrechen. Abbruch lässt die aktive Fassung unverändert. Entwürfe sind privat und nicht aufrufbar.
+**Manual editor.** Open Skills → New or Edit in the TUI or optional web UI. In a private Telegram chat use `/skills create <slug>` or `/skills edit <slug>`. Collect description, instructions and optional references separately. Show the complete diff including removed files, validation notes and base version. Offer Save draft, Publish and Cancel. Cancellation leaves the active version unchanged. Drafts remain private and cannot run.
 
-Eine Kennung bleibt beim Bearbeiten stabil. Für Umbenennungen Kopie mit neuer Kennung anlegen und alte Fassung separat archivieren. Fremde oder gebündelte Skills zuerst ausdrücklich adoptieren oder als eigenen Entwurf kopieren. Gesperrte Skills bleiben für Agenten schreibgeschützt. Skripte beim Speichern nie ausführen. Rollback zeigt einen Diff und veröffentlicht nach Prüfung eine neue Revision. Manuelle Pflege bleibt auch bei abgeschaltetem automatischem Lernen verfügbar.
+Keep IDs stable during editing. To rename a skill, copy it under a new ID and archive the previous version separately. Explicitly adopt third-party or bundled skills before editing or copy them to a private draft. Agents may only read locked skills. Never run scripts on save. Rollback shows a diff and publishes a new revision after review. Manual editing remains available when learning is disabled.
 
-- Skills sind Verzeichnisse mit `SKILL.md` (YAML-Frontmatter + Markdown) und optional `references/`, `templates/`, `scripts/`, `assets/`.
-- `name` ist ein eindeutiger Slug (1–63 Zeichen, Kleinbuchstaben/Ziffern/Bindestriche), `description` kurz (Ziel ~160 Zeichen, max. 1.024 Bytes).
-- **Stufe 0:** Index aus Name, Kurzbeschreibung und Ort; nur dieser Index steht im Prompt.
-- **Stufe 1:** `SKILL.md` wird bei Bedarf geladen.
-- **Stufe 2:** einzelne Referenzdatei wird bei Bedarf geladen.
-- So bleiben viele Skills token-effizient nutzbar; Support-Dateien kosten nichts, bis sie gebraucht werden.
+- Skills are directories with `SKILL.md` (YAML frontmatter + Markdown) and optional `references/`, `templates/`, `scripts/`, `assets/`.
+- Use a unique `name` slug (1–63 lowercase letters, digits or hyphens) and a short `description` (target 160 characters, maximum 1,024 bytes).
+- **Level 0:** Index of name, short description and location; only this index is in the prompt.
+- **Stage 1:** `SKILL.md` is loaded as required.
+- **Stage 2:** Individual reference file loaded as needed.
+- So many skills remain token-efficient usable; support files cost nothing until they are needed.
 
-### 8.2 Wann gelernt wird
-- Nach komplexen Aufgaben (Richtwert 5+ Tool-Aufrufe), nach Sackgassen mit gefundenem Ausweg, nach Nutzerkorrekturen und bei neuartigen Workflows.
-- **`/learn [Quelle|Fokus]`:** erstellt oder aktualisiert einen Skill aus Gespräch, Pfad, URL oder Notizen. Große Quellen werden als Knowledge-Base-Skill mit schlanker `SKILL.md` und thematischen `references/`-Dateien aufgebaut; erneutes `/learn` erweitert bestehende Skills statt Duplikate anzulegen.
-- **Idle-Dreaming-Session-Review:** prüft die Konversation im Leerlauf inkrementell nach und speichert, was im Turn nicht gelernt wurde.
-- **Curator (Night Dreaming, opt-in):** kann überlappende agent-erstellte Skills zu Umbrella-Skills konsolidieren.
+### 8.2 When to Learn
+- After complex tasks (indicative value 5+ tool calls), after dead ends with a found way out, after user corrections and in new workflows.
+- **`/learn [source|focus]`:** creates or updates a skill of conversation, path, URL or notes. Large sources are built as a knowledge base skill with slim `SKILL.md` and thematic `references/` files; new `/learn` expands existing skills instead of creating duplicates.
+- **Idle-Dreaming-Session-Review:** incrementally checks the idle conversation and saves what was not learned in the turn.
+- **Curator (Night Dreaming, opt-in):** can consolidate overlapping agent-created skills into Umbrella skills.
 
-### 8.3 Idle-Dreaming-Session-Review
-- Die Session-Review ist eine Unit des Idle Dreaming (Abschnitt 9.1) und prüft inkrementell nur das noch nicht reviewte Delta der aktuellen bzw. jüngsten Session seit dem letzten Cursor.
-- Sie wird nach einer Schwelle von Modellaufrufen (Startwert 10) und kurzem Leerlauf (Startwert 30 s) fällig; Antworten warten nie darauf.
-- Sie nutzt standardmäßig das `Utility`-Modell mit Thinking `Off`, hat eigenen Kontext und keine Chat-Antwort. Ist `Utility` nicht verfügbar, wird sie übersprungen (keine Eskalation auf `Primary`).
-- Sie darf nur Lernwerkzeuge für Memory und Skills nutzen: keine Shell, keine Dateischreibzugriffe, keine Nachrichten, kein Netzwerk.
-- Sie ändert höchstens eine Sache pro Unit; die meisten Läufe ändern nichts. Der Cursor wird erst nach erfolgreichem Commit fortgeschrieben.
-- Cron-, Heartbeat-, Hook-, Subagenten-, Memory- und Inkognito-Sessions sowie fehlerhafte Provider-/Prompt-Turns werden nicht reviewt.
-- Neue Nutzerarbeit unterbricht die Unit sofort; uncommittete Ergebnisse werden verworfen. Nach Rate-Limit-Fehlern pausiert das Idle Dreaming 15 Minuten, bei Wiederholung bis zu einer Stunde.
+### 8.3 Idle-dreaming session review
+- The session review is a unit of the Idle Dreaming (section 9.1) and incrementally checks only the not yet reviewed delta of the current or most recent session since the last cursor.
+- It becomes due after a threshold of model calls (starting value 10) and short idle (starting value 30 s); responses never wait for it.
+- By default, it uses the `Utility` model with Thinking `Off`, has its own context and no chat response. If `Utility` is not available, it is skipped (no escalation to `Primary`).
+- It must use only learning tools for memory and skills: no shell, no file-write access, no messages, no network.
+- It changes at most one thing per unit; most runs do not change anything. The cursor is only updated after successful commit.
+- Cron, Heartbeat, Hook, Subagent, Memory, and Incognito sessions, as well as faulty provider/prompt turns, will not be reviewed.
+- New user work interrupts the unit immediately; uncommitted results are discarded. After rate limit errors, the idle dreaming pauses for 15 minutes, if repeated up to an hour.
 
-### 8.4 Review-Modi, Drafts und Undo
-- **`auto`:** Die Idle-Session-Review wendet Änderungen an; Undo ist über die Änderungsanzeige, „undo“ oder `/learn undo <id>` möglich. Standardmäßig erscheint ein Hinweis in der UI, nicht im Kanal.
-- **`propose`:** Die Idle-Session-Review speichert vollständige Drafts mit Begründung; sie werden nicht geladen und nicht angekündigt. Prüfung per `/learn drafts`, `/learn drafts <skill>` oder in der Skill-Workshop-Ansicht; pro Agent maximal 50 Drafts. Automatische Bereinigung ist in diesem Modus aus.
-- **`off`:** Idle-Dreaming-Session-Review und automatische Bereinigung sind aus; manuelles `/learn` bleibt möglich.
-- **Approval-Gate:** `skills.write_approval` stagt jeden `skill_manage`-Schreibzugriff (create, patch/edit, delete, write_file, remove_file); gestagte Änderungen überleben Neustarts und werden per Diff genehmigt oder abgelehnt.
-- **Versionierung:** Pro Skill werden die letzten 10 Versionen, pro Agent 500 Historieneinträge gehalten. Restore speichert zuerst die aktuelle Kopie, sodass ein Undo selbst rückgängig gemacht werden kann. Neue Skills werden statt Restore archiviert.
+### 8.4 Review Modes, Drafts and Undo
+- **`auto`** applies idle session review changes. Undo through the change view, “undo” or `/learn undo <id>`. Show notices in the UI by default and keep them out of the channel.
+- **`propose`:** The Idle Session Review stores complete drafts with justification; they are not loaded and not announced. Review via `/learn drafts`, `/learn drafts <skill>` or in the skill workshop view; maximum 50 drafts per agent. Automatic cleanup is off in this mode.
+- **`off`:** Idle-dreaming session review and automatic cleanup are off; manual `/learn` remains possible.
+- **Approval gate:** `skills.write_approval` stages every `skill_manage` write access (create, patch/edit, delete, write_file, remove_file); staged changes survive restarts and are approved or rejected by diff.
+- **Versioning:** The last 10 versions are kept per skill, 500 history entries per agent. Restore saves the current copy first, so that an undo can be undone itself. New skills are archived instead of restores.
 
-### 8.5 Lifecycle und Curator
+### 8.5 Lifecycle and Curator
 
-| Zustand/Flag | Bedeutung |
+| Condition/flag | Significance |
 |---|---|
-| **Kandidat/Entwurf** | Vorgeschlagene oder gestagte Änderung; nicht aktiv geladen |
-| **Aktiv** | Nutzbar und im Index |
-| **Veraltet** | Länger ungenutzt, weiterhin nutzbar; Kandidat für Stilllegung |
-| **Stillgelegt/Archiviert** | Nicht mehr aktiv geladen, vollständig wiederherstellbar |
-| **Gepinnt** | Nie automatisch stillgelegt oder gelöscht; Agent darf Inhalt weiter verbessern |
-| **Gesperrt** | Agent darf den Skill weder ändern noch löschen; Lesen/Ausführen bleibt erlaubt; nur Betreiber hebt auf |
+| **Candidate/Draft** | Proposed or posted change; not actively loaded |
+| **Active** | Available for use and indexed |
+| **Stale** | Longer unused, still usable; candidate for decommissioning |
+| **Retired/archived** | No longer loaded automatically. Fully recoverable. |
+| **Pinned** | Never retire or delete automatically. The agent may continue to improve the content. |
+| **Locked** | Agent may not modify or delete the skill; read/run remains allowed; only operator cancels |
 
-**Curator-Startwerte (konfigurierbar):**
-- Intervall 7 Tage; Wartungsläufe sind Teil des Night Dreaming und laufen nur in dessen Nachtfenster. Kein Curator-Lauf im Idle Dreaming und keiner während eines aktiven Turns; bei Unterbrechung wird gecheckpointet und in der nächsten Nacht fortgesetzt.
-- Erster Lauf erst nach einem vollen Intervall, damit der Betreiber die Bibliothek prüfen kann.
-- `Aktiv → Veraltet` nach 14 Tagen ohne Nutzung; `Veraltet → Archiviert` nach 30 Tagen. Nie genutzte Skills erhalten eine Schonfrist bis Tag 14.
-- Gepinnte Skills und per Cron referenzierte Skills werden nie automatisch stillgelegt.
-- **Kein automatisches Hartlöschen:** Archiv ist wiederherstellbar; TTL-Purge ist explizit opt-in.
-- Nur agent-erstellte oder adoptierte Skills sind curator-verwaltet; handgeschriebene, gebündelte, Hub-/Third-Party- und projektlokale Skills bleiben unangetastet.
-- **Nutzungstelemetrie:** Aufrufe, Ansichten, Patches, letzte Nutzung, Herkunft, Status, Pin/Lock.
-- **LLM-Konsolidierung** ist standardmäßig aus und nutzt das `Utility`-Modell. Vor in-place-Änderungen wird ein Snapshot der Bibliothek angelegt; ein Rollback ist selbst rückrollbar.
-- **Audit-Ledger:** Jede Mutation wird mit Akteur, Aktion, Evidenz und Vorher/Nachher-Hashes protokolliert; Einzel-Rollback stellt exakt die betroffenen Dateien wieder her und schlägt bei fehlender Sicherung fehl. Dry-Run zeigt geplante Änderungen ohne Mutation.
+**Curator starting values (configurable):**
+- Interval 7 days; maintenance runs are part of the Night Dreaming and run only in its night window. No curator run in Idle Dreaming and none during an active turn; if interrupted, checkpointing is done and resuming the next night.
+- First run only after a full interval so that the operator can check the library.
+- Move from `Active → Stale` after 14 days of inactivity and `Stale → Archived` after 30 days. Allow never-used skills a grace period through day 14.
+- Pinned skills and cron-referenced skills are never automatically shut down.
+- **No automatic blanking:** Archive is recoverable; TTL-Purge is explicitly opt-in.
+- Only agent-created or adopted skills are curator-managed; handwritten, bundled, hub/third party and project-local skills remain untouched.
+- **Use telemetry:** Views, patches, last use, origin, status, pin/lock.
+- **LLM consolidation** is off by default and uses the `Utility` model. Before in-place changes, a snapshot of the library is created; a rollback is self-rollable.
+- **Audit ledger:** Each mutation is logged with actor, action, evidence, and before/after hashes; single rollback restores the affected files and fails if there is no backup. Dry-Run shows planned changes without mutation.
 
-### 8.6 Qualität und Sicherheit
-- Skills enthalten Lektionen, keine Logs: keine Incident-Erzählungen, PR-/Issue-Nummern, Daten oder Chat-Zitate. Regeln, die immer gelten, stehen in `SKILL.md`; seltene Details in `references/`.
-- Linter warnen bei Incident-Log-Form, übermäßigem Referenzwachstum (>60 Dateien) und überlangem Body (~24k Zeichen).
-- **Unbenutzte Skills:** nicht genutzte gelernte Skills werden nach 30 Tagen archiviert (Curator) und können wiederhergestellt werden.
-- **Skill Diet:** `SKILL.md` über 12 KB, die einen Tag unverändert ist, wird täglich in `SKILL.md` + `references/` aufgeteilt; ein zweiter Modellaufruf prüft, dass keine Regel verloren ging. Bei Fehlschlag bleibt der Skill unverändert.
-- Dateien nur in erlaubten Unterverzeichnissen; keine absoluten Pfade, kein Path Traversal, keine Symlinks; kritische Sicherheitsbefunde wie Secrets blockieren.
-- Skill-Skripte sind reviewbare Dateien mit deklariertem Zweck und laufen unter dem Risk-Profil und der Sandbox des Agenten; die Ausführungsumgebung erhält keine Secrets. Inline-Code in Aufrufen ist wie in der Shell-Policy blockiert.
-- Third-Party-Skills sind untrusted und werden vor Aktivierung gescannt; Agent-Allowlists begrenzen, welche Skills ein Agent nutzen darf.
+### 8.6 Quality and safety
+- Skills include lessons, no logs: no incident narratives, PR/issue numbers, data or chat quotes. rules that always apply are in `SKILL.md`; rare details in `references/`.
+- Linter warns of incident log form, excessive reference growth (>60 files) and overlong body (~24k characters).
+- **Unused skills.** Curator archives unused learned skills after 30 days. Operators can restore them.
+- **Skill Diet:** `SKILL.md` over 12 KB, which is unchanged one day, is divided into `SKILL.md` + `references/` daily; a second model call checks that no rule was lost. In the event of failure, the skill remains unchanged.
+- Files only in allowed subdirectories; no absolute paths, no path traversal, no symlinks; critical security findings such as secrets block.
+- Skill scripts are reviewable files with a declared purpose and run under the agent's risk profile and sandbox; the execution environment does not receive secrets. Inline code in calls is blocked as in the shell policy.
+- Third-party skills are untrusted and scanned before activation; agent-allowlists limit which skills an agent may use.
 
 ## 9. Dreaming
 
-Dreaming ist die automatische Hintergrundpflege von Memory und Skills. Es ist zweistufig, inspiriert von OpenClaw (Night Dreaming; Referenz: letzte dokumentierte Spezifikation `v2026.12.15`):
+Dreaming is the automatic background maintenance of memory and skills. It is two-stage, inspired by OpenClaw (Night Dreaming; reference: last documented specification `v2026.12.15`):
 
-- **Idle Dreaming** — kleine, jederzeit unterbrechbare Mikroläufe im echten Leerlauf.
-- **Night Dreaming (großes Dreaming)** — der große Konsolidierungslauf nachts.
+- **Idle Dreaming** — small, always interruptible micro runs in real idle.
+- **Night Dreaming** — the big consolidation run at night.
 
 ### 9.1 Idle Dreaming
 
-**Wann es läuft:**
-- Nur bei echtem Leerlauf: kein aktiver Nutzer-Turn, keine wartende Nachricht oder Aufgabe, keine offene Freigabe, kein laufender Job mit höherer Priorität und kein aktives Night-Dreaming-Fenster.
-- Session-Review wird fällig nach 10 Modellaufrufen seit dem letzten Review und 30 s Leerlauf.
-- Memory-/Skill-Mikropflege wird fällig nach 60 s Leerlauf und abgelaufenem Cooldown (Startwert 5 Minuten).
-- Jede Nutzeraktivität (Nachricht, TUI-Eingabe, Sprache, Freigabe) unterbricht sofort; der Agent steht jederzeit für Aufgaben zur Verfügung.
+**When it runs:**
+- Only in real idle: no active user turn, no waiting message or task, no open approval, no ongoing job with higher priority and no active night-dreaming window.
+- Session review is due after 10 model calls since the last review and 30 s idle.
+- Memory/Skill microcare is due after 60 s of idle and cooldown (starting value 5 minutes).
+- Any user activity (message, TUI input, voice, approval) immediately interrupts; the agent is available for tasks at any time.
 
-**Was es tut — genau eine Mikroarbeit pro Lauf:**
-1. **Session-Review:** prüft nur den noch nicht reviewten Abschnitt der aktuellen bzw. jüngsten Session auf Lernbares (Fakten, Präferenzen, Entscheidungen, Skill-Verbesserungen). Daraus entsteht höchstens eine kleine Änderung: ein Memory-Eintrag (Tagesnotiz, oder bei klarer Eigentümeraussage und Budget ein kleiner Core-Patch) oder ein kleiner Skill-Patch/Draft.
-2. **Memory-Mikropflege:** ein kleiner Patch an einer Tagesnotiz oder einem Core-Eintrag — z. B. Dublette zusammenführen, Trigger-Begriffe ergänzen, kaputte Quelle reparieren, Formulierung verdichten.
-3. **Skill-Mikropflege:** ein kleiner `skill_manage`-Patch an einem kürzlich genutzten/erstellten, nicht gesperrten Skill — z. B. Tippfehler, Klarheit, kaputter Verweis, kleine Referenzauslagerung.
+**What it does — exactly one micro work per run:**
+1. **Session Review:** only checks the not yet reviewed section of the current or most recent session for learnables (facts, preferences, decisions, skills improvements). At most, this results in a small change: a memory entry (daily note, or a small core patch if the owner is clear and budgeted) or a small skill patch/draft.
+2. **Memory microcare:** a small patch on a daily note or core entry — e.g. merge duplicates, add trigger terms, repair broken source, condense formulation.
+3. **Minor skill maintenance.** Apply one small `skill_manage` patch to a recently used or created unlocked skill. Fix a typo, clarify wording, repair a reference or move a short passage into a reference file.
 
-Nicht im Idle Dreaming: Deep-Promotion, große Konsolidierung, Skill Diet, Archivierung, Löschen, Curator-Läufe, Backfill alter Sessions.
+Not in Idle Dreaming: Deep promotion, big consolidation, skill diet, archiving, deletion, curator runs, backfill of old sessions.
 
-**Tokensparen und Limits (Startwerte, konfigurierbar):**
-- Vor jeder Unit prüft ein modellfreier Check, ob Arbeit existiert. Gibt es nichts zu tun oder ist das Budget erschöpft, wird **kein Modellaufruf** gemacht.
-- Modell ist `Utility` mit Thinking Mode `Off`; keine Eskalation auf `Primary`, kein `Uncensored`. Ist `Utility` nicht verfügbar, wird die Unit übersprungen.
-- Pro Unit maximal 1–2 `Utility`-Aufrufe, ca. 4.000 Eingabe- und 800 Ausgabe-Tokens, 30 s weich / 60 s hart.
-- Höchstens 10 Units pro Stunde und 60 Units bzw. 50.000 Tokens pro Tag.
+**Token savings and limits (starting values, configurable):**
+- Before each unit, a model-free check checks whether work exists. If there is nothing to do or the budget is exhausted, **no model call** is made.
+- Model is `Utility` with Thinking Mode `Off`; no escalation to `Primary`, no `Uncensored`. If `Utility` is not available, the unit is skipped.
+- Allow at most 1–2 `Utility` calls per unit, about 4,000 input and 800 output tokens, with a 30-second soft and 60-second hard deadline.
+- Limit activity to 10 units per hour, 60 units per day and 50,000 tokens per day.
 
-**Unterbrechbarkeit:**
-- Neue Nutzerarbeit bricht den Lauf sofort ab; laufende Modellaufrufe werden kooperativ gecancelt, späte Ergebnisse verworfen.
-- Jede Unit arbeitet in einem Staging-Buffer und wird nur bei unverändertem Preemption-Stand atomar commitet. Bei Unterbrechung wird nichts halb geschrieben; der Review-Cursor bleibt stehen und wird erst nach erfolgreichem Commit fortgeschrieben.
-- Hintergrundarbeit hält keine Sperren, die eine Nutzerantwort blockieren; es gibt keine langen Läufe und keine sichtbare Wartezeit für den Nutzer.
+**Interruptibility:**
+- New user work immediately stops the run; ongoing model calls are cancelled cooperatively, late results are discarded.
+- Each unit works in a staging buffer and is committed atomically only if the Preemption status remains unchanged. When interrupted, nothing is half-written; the review cursor stops and is only updated after successful commit.
+- Background work does not hold any locks that block a user response; there are no long runs and no visible waiting time for the user.
 
-**Sicherheit und Sichtbarkeit:**
-- Es gelten Provenance-, Approval- und Undo-Regeln: `untrusted`/`system` gelangen nicht in den Curated Core; gesperrte Skills werden nie geändert; jede Änderung ist versioniert und rückrollbar.
-- Cron-, Heartbeat-, Hook-, Subagenten-, Memory- und Inkognito-Sessions sowie fehlerhafte Turns werden nicht reviewt.
-- In der TUI zeigt die Dreaming-Ansicht, ob Idle Dreaming aktiv ist, welche Unit zuletzt lief, wie viel Budget verbraucht wurde und wann die nächste Unit fällig ist.
+**Security and Visibility:**
+- Provenance, Approval and Undo rules apply: `untrusted`/`system` does not enter the Curated Core; locked skills are never changed; every change is versioned and rollable.
+- Cron, Heartbeat, Hook, Subagent, Memory, and Incognito sessions, as well as faulty turns, are not reviewed.
+- In the TUI, the Dreaming view shows whether Idle Dreaming is active, which unit was last running, how much budget was used and when the next unit is due.
 
-### 9.2 Night Dreaming (großes Dreaming)
+### 9.2 Night Dreaming (overnight consolidation)
 
-Night Dreaming ist die große, nachts geplante Konsolidierung. Es umfasst die drei Phasen **Light → REM → Deep**, führt fällige Curator-Läufe (Konsolidierung, Skill Diet, Cleanup) aus und verarbeitet Sessions, die im Alltag nicht reviewt wurden (Session-Backfill).
+Night Dreaming is the large, night-planned consolidation. It covers the three phases **Light → REM → Deep**, executes due curator runs (consolidation, skill diet, cleanup) and processes sessions that have not been reviewed in everyday life (session backfill).
 
-| Phase | Was passiert | Schreibt dauerhaft? |
+| Phase | What happens | Writing permanently? |
 |---|---|---|
-| **Light** | Jüngste Kurzzeitsignale, Tagesnotizen und Transkripte sortieren, deduplizieren, Kandidaten stagen, Verstärkungssignale sammeln | Nein |
-| **REM** | Themen und wiederkehrende Ideen reflektieren, Zusammenfassungen und REM-Signale erzeugen | Nein |
-| **Deep** | Kandidaten gewichtet bewerten, Schwellen prüfen, mit `MEMORY.md` abgleichen, promoten | Ja, nur `MEMORY.md` |
+| **Light** | Recent short-term signals, daily notes and transcripts sort, deduplicate, stage candidates, collect amplification signals | No |
+| **REM** | Reflecting themes and recurring ideas, generating summaries and REM signals | No |
+| **Deep** | Evaluate candidates weighted, check thresholds, compare with `MEMORY.md`, promote | Yes, only `MEMORY.md` |
 
-Night Dreaming läuft gechunkt und gecheckpointet; die nächste Nacht setzt an der letzten Position fort. Bei Nutzerarbeit bricht es sofort ab.
+Process Night Dreaming in chunks with checkpoints. Resume from the last checkpoint the next night. Interrupt immediately on user activity.
 
-### 9.3 Bewertung und Gates (Night Dreaming)
+### 9.3 Rating and Gates (Night Dreaming)
 
-- Gewichtete Signale: Relevanz 0,30, Frequenz 0,24, Query-Diversität 0,15, Aktualität 0,15, Konsolidierung 0,10, Konzeptreichtum 0,06; Light-/REM-Treffer geben einen kleinen Frischebonus.
-- Mindestscore, Mindestanzahl Recalls und Mindestanzahl unterschiedlicher Queries müssen alle erfüllt sein.
-- `untrusted`- und `system`-Kandidaten werden vor der Deep-Konsolidierung ausgeschlossen.
-- Nur interaktive Sessions werden für Transkript-Ingestion berücksichtigt; Cron, Heartbeat, Subagenten und unbekannte Sessions bleiben draußen.
-- Vor dem Schreiben werden Quellen aus Live-Tagesdateien rehydriert; gelöschte oder veraltete Snippets werden übersprungen.
-- Eine Promotion erhält Quellenangaben; bestehende Einträge werden innerhalb der Verlustgrenze (Standard max. 25 %) erhalten und das Core-Budget wird eingehalten.
-- Das vorherige `MEMORY.md` wird vor jeder Änderung gesichert. Fällt das Modell aus oder scheitert die Validierung, greift ein append-only-Fallback mit sichtbarer Degradierung.
+- Weight relevance at 0.30, frequency at 0.24, query diversity at 0.15, recency at 0.15, consolidation at 0.10 and conceptual richness at 0.06. Light and REM hits add a small freshness bonus.
+- Minimum score, minimum number of recalls and minimum number of different queries must all be met.
+- `untrusted` and `system` candidates are excluded before deep consolidation.
+- Only interactive sessions are considered for transcript ingestion; cron, heartbeat, subagents and unknown sessions remain outside.
+- Before writing, sources from live day files are rehydrated; deleted or obsolete snippets are skipped.
+- A promotion receives references; existing entries are received within the loss limit (default max. 25 %) and the core budget is adhered to.
+- The previous `MEMORY.md` is backed up before any change. If the model fails or the validation fails, an append-only fallback with visible degradation takes effect.
 
 ### 9.4 Dream Diary
 
-- `DREAMS.md` fasst Light-, REM- und Deep-Ergebnisse jedes Night-Dreaming-Sweeps als kurzen narrativen Eintrag zusammen, auch wenn nichts promotet wurde.
-- Das Diary dient der menschlichen Ansicht und ist keine Promotions- oder Suchquelle; Phasen-Reports werden nicht indexiert.
-- Fehlende Modellausgaben erzeugen einen lokalen Fallback-Eintrag.
+- `DREAMS.md` summarizes light, REM and deep results of each night-dreaming sweep as a short narrative entry, even if nothing was promoted.
+- The diary serves the human view and is not a promotional or search source; phase reports are not indexed.
+- Missing model outputs create a local fallback entry.
 
-### 9.5 Planung und Transparenz
+### 9.5 Planning and Transparency
 
-- Night Dreaming: Standard täglich 03:00 Uhr in konfigurierter IANA-Zeitzone; ein verwalteter, deduplizierter Sweep; im Hintergrund mit Parallelitätslimit. Night Dreaming verdrängt Idle Dreaming. Die Planung nutzt eine persistierte lokale Nacht-ID: nicht existierende Frühjahrszeiten werden übersprungen, doppelte Herbststunden teilen sich eine Nacht und ein Budget, verpasste Fenster werden nicht außerhalb des Fensters nachgeholt.
-- Idle Dreaming: nicht starr geplant, sondern leerlauf- und ereignisgetrieben.
-- Nutzer sehen in TUI und optionaler Web-UI den Status beider Stufen, Idle-Budget und letzte Unit, Night-Kandidaten, Promotion-Entscheidungen und Ablehnungsgründe; Dry-Run/Vorschau ist möglich.
-- Dreaming blockiert keine Dialoge und verändert keine kritischen Daten ohne Sicherung und Journal.
+- Night Dreaming: Standard daily 03:00 in configured IANA time zone; a managed, deduplicated sweep; in the background with parallelism limit. Night Dreaming displaces Idle Dreaming. Planning uses a persistent local night ID: Non-existent springtimes are skipped, double autumn hours share a night and a budget, missed windows are not made up outside the window.
+- Idle Dreaming: not rigidly planned, but idle-wheeled and event-driven.
+- Users see the status of both levels in TUI and optional Web UI, idle budget and last unit, night candidates, promotional decisions and rejection reasons; Dry-Run/Preview is possible.
+- Dreaming does not block dialogues and does not change critical data without backup and journaling.
 
-### 9.6 Evidenz und Lernjobs
+### 9.6 Evidence and learning jobs
 
-- Abgeschlossene, autorisierte Aufgaben erzeugen redigierte, deduplizierte Evidenz (Outcome `verified_success`/`unverified`/`failure`/`correction`, Tool-/Skill-/Memory-Referenzen, Summary, Hash). Der Outcome wird aus tatsächlicher Tool-Evidenz abgeleitet, nicht aus Modelltext; fehlt Evidenz, gilt `unverified`. Learner-generierte Evidenz wird für weiteres Lernen ausgeschlossen (kein rekursives Lernen).
-- Evidenz treibt Skill-/Memory-Lernjobs, die als persistente SQLite-State-Machine (`pending`, `running`, `deferred`, `succeeded`, `failed`, `cancelled`) mit Lease, Cursor und Fehlercode laufen.
-- Vor jedem Lernjob-Aufruf wird Budget atomar reserviert und danach anhand der tatsächlichen Usage abgeglichen; abgebrochene/unbekannte Aufrufe werden konservativ belastet.
-- Mutationen laufen über typisierte Adapter mit striktem Schema, Revisionsprüfung und erneuter Autorisierungs-/Abbruchprüfung am Commit. Ohne Änderung endet ein Job als erfolgreicher `NOOP`. `forget` invalidiert Evidenz und offene Jobs.
-- In der TUI sind Evidenz-/Job-Status, Fehlercodes und ausstehende Läufe sichtbar; technische Details bleiben in Logs, nicht im Nutzerchat.
+- Completed, Authorized Tasks Generate Redacted, deduplicated Evidence (Outcome) `verified_success` / `unverified` / `failure` / `correction`, Tool/Skill/Memory references, Summary, Hash. The outcome is derived from actual tool evidence, not model text; if evidence is missing, then the following applies: `unverified` Learner-generated evidence is excluded for further learning (no recursive learning).
+- Evidence drives skill/memory learning jobs that run as a persistent SQLite state machine (`pending`, `running`, `deferred`, `succeeded`, `failed`, `cancelled`) with lease, cursor, and error code.
+- Before each learning job call, budget is reserved atomically and then matched based on actual usage; cancelled/unknown calls are loaded conservatively.
+- Mutations run via typed adapters with strict scheme, revision check and re-authorization/delet check on the commit. Without change, a job ends as a successful `NOOP`. `forget` disables evidence and open jobs.
+- In the TUI, evidence/job status, error codes and pending runs are visible; technical details remain in logs, not in user chat.
 
-## 10. Hintergrundarbeit, Goals und Erweiterbarkeit
+## 10. Background work, goals and extensibility
 
-Hintergrundarbeit läuft dauerhaft und neustartfest, hat aber je Arbeitsart einen kanonischen Lebenszyklus-Owner und persistenten Store. Jede Arbeit hat Besitzer, Status, Abbruchpfad und Timeout; Nutzerarbeit hat Vorrang, und unbeaufsichtigte Läufe sind fail closed (Abschnitt 6).
+Background work runs permanently and persistent, but has a canonical lifecycle owner and persistent store per type of work. Each work has owner, status, cancellation path and timeout; user work has priority, and unsupervised runs are fail closed (Section 6).
 
-### 10.1 Cron und geplante Jobs
-- Cron-Jobs werden deklarativ oder zur Laufzeit angelegt und in SQLite gespeichert; jeder Job gehört einem Agenten/Besitzer und läuft unter dessen Risk-Profil.
-- Ausführung mit Parallelitätslimit (`max_concurrent`), Claims gegen Doppelausführung, optionalem Catch-up, Jitter, One-Shot-Auto-Delete und Rescheduling wiederkehrender Jobs.
-- Überfällige One-Shots werden ohne Catch-up als übersprungen deaktiviert; wiederkehrende Jobs rücken auf den nächsten Termin.
-- Geplante Agentenjobs sind unbeaufsichtigt: approval-pflichtige Tools werden abgelehnt; sie dürfen sich nicht selbst neu planen, sofern nicht ausdrücklich erlaubt.
-- TUI/Status zeigen nächsten Lauf, letzten Status, Fehler und übersprungene Läufe; Abbruch verhindert neue Starts und wartet innerhalb einer Grace-Time.
+### 10.1 Cron and planned jobs
+- Cron jobs are created declaratively or at runtime and stored in SQLite; each job belongs to an agent/owner and runs under their risk profile.
+- Execution with parallelism limit (`max_concurrent`), claims against double execution, optional catch-up, jitter, one-shot auto delete and rescheduling of recurring jobs.
+- Overdue one-shots are deactivated as skipped without catch-up; recurring jobs move to the next appointment.
+- Scheduled agent jobs are unsupervised: tools subject to approval are rejected; they may not re-plan themselves unless expressly permitted.
+- TUI/status show next run, last status, errors and skipped runs; cancellation prevents new starts and waits within a grace time.
 
-#### Regelmäßige Prüfungen
+#### Periodic checks
 
-In der Jobansicht einen Heartbeat mit Prüfliste, Zeitfenster, Zeitzone, Ziel und Ruhezeiten anlegen. Ein Probelauf zeigt den geplanten Versand ohne Zustellung. Beispiel: Ein lokaler Dienst wechselt von bereit zu gestört. Der erste Befund erzeugt eine Meldung, identische Folgeläufe bleiben still und die Wiederherstellung erzeugt eine Entwarnung. Der Jobverlauf unterscheidet übersprungen, unverändert, gemeldet und Zustellung fehlgeschlagen. Keine zweite Planung neben Cron.
+In the job view, create a heartbeat with checklist, time window, time zone, destination and rest periods. A trial run shows the planned delivery without delivery. Example: A local service changes from ready to disrupted. Identical follow-up runs remain silent and recovery creates an all-clear. Job history varies by skipping, unchanged, reported and failed delivery. No second planning next to Cron.
 
-Ereignisauslöser unter Automationen mit festem Workflow und erlaubten Ereignistypen konfigurieren. Die Vorschau zeigt nur redigierte Felder. Ein Testereignis prüft Zuordnung und Schema ohne Nebenwirkungen.
+Configure event triggers under fixed workflow automations and allowed event types. The preview shows only redacted fields. A test event checks assignment and schema without side effects.
 
-### 10.2 SOP-Läufe
-- SOPs sind versionierte Abläufe aus Manifest und Markdown-Schritten mit Triggern (z. B. authentifiziertes Webhook-/Datei-/Queue-Ereignis, Cron-Takt oder Agentenwerkzeug `sop_execute`) und deklarativen Entscheidungen/Verzweigungen.
-- Runtime-SOPs sind standardmäßig deaktiviert, bis ein `sops_dir` konfiguriert ist. CLI-Werkzeuge listen, validieren, zeigen und verwalten Definitionen offline.
-- Ein Lauf wird über `sop_status`, `sop_approve` und `sop_advance` fortgeschrieben; jede Änderung ist autorisiert und revisionsgeprüft.
-- Aktive SOPs benötigen SQLite. Vor dem ersten Schritt müssen Lauf, Revision und Claim dauerhaft gespeichert sein. Bei Store-Ausfall bleibt die Ausführung gesperrt.
-- Approval-Timeouts sind fail closed; Headless-Schritte erteilen sich keine Freigaben.
+### 10.2 SOP runs
+- SOPs are versioned sequences of manifest and markdown steps with triggers (e.g. authenticated webhook/file/queue event, cron clock or agent tool `sop_execute`) and declarative decisions/branches.
+- Runtime SOPs are disabled by default until a `sops_dir` is configured. CLI tools list, validate, show, and manage definitions offline.
+- A run is updated via `sop_status`, `sop_approve` and `sop_advance`; each change is authorized and audited.
+- Active SOPs require SQLite. Persist the run, revision and claim before the first step. Block execution if storage is unavailable.
+- Approval timeouts are fail closed; headless steps do not grant any approvals.
 
-### 10.3 Delegation und Subagenten
-- **Subagent (`spawn_subagent`):** führt denselben Agenten synchron für eine fokussierte Teilaufgabe aus, mit frischem Tool-Set, Tiefenlimit 1 und geerbter, nur verengbarer Identität/Policy/Memory-Allowlist/Provider-Allowlist. Nur die finale Antwort kehrt in den Elternkontext zurück; Zwischenschritte bleiben in Logs/Debugansicht.
-- **Delegation (`delegate`):** übergibt an einen anderen konfigurierten Agenten. Standard ist **verboten**; der Betreiber erlaubt sie explizit pro Risikoprofil und Ziel (gleiches Profil oder expliziter Eintrag `bounded`/`independent`). `independent` nutzt das Profil des Ziels und einen frischen Approval-Manager ohne geerbte Session-Grants; die Approval-Route des Zielprofils muss erreichbar sein (sonst deny).
-- **Hintergrund-Delegation:** erhält eine Task-Zeile im Control Plane, die den Lebenszyklus besitzt; das Ergebnis wird als Artefakt mit Digest atomar veröffentlicht und idempotent ausgeliefert. Abbruch, Abschluss und Recovery konkurrieren über atomare Statusübergänge; nur nachweislich besitzerlose Arbeit wird als verloren markiert.
-- Kindarbeit kann Rechte, Tools, Provider-Allowlist und Budgets nie erweitern; ihre Aktionen werden dem Elternbudget zugerechnet. Autoritätsnahe MCP-Server werden nicht vererbt.
+### 10.3 Delegation and subagents
+- **Subagent (`spawn_subagent`):** runs the same agent synchronously for a focused subtask, with fresh tool set, depth limit 1 and inherited narrow-only identity/policy/memory-allowlist/provider-allowlist. Only the final answer returns to the parental context; intermediate steps remain in logs/debug view.
+- **Delegation (`delegate`):** passes to another configured agent. Standard is **forbidden**; the operator explicitly allows it per risk profile and target (same profile or explicit entry `bounded`/`independent`). `independent` uses the profile of the target and a fresh approval manager without inherited session grants; the approval route of the target profile must be reachable (otherwise deny).
+- **Background delegation:** receives a task line in the control plane that has the life cycle; the result is published as an artifact with Digest atomic and delivered idempotent. Abortion, completion, and recovery compete over nuclear status transitions; only demonstrably ownerless work is marked as lost.
+- Child labor can never expand rights, tools, provider-allowlist and budgets; their actions are counted towards the parent budget. Authority-oriented MCP servers are not inherited.
 
-### 10.4 Goal Mode
-- **`/goal <Ziel>`** startet (mit passender Rolle) autonome Arbeit an einem längerfristigen Ziel; `/goal status`, `/goal pause`, `/goal resume`, `/goal cancel` steuern es. Modellvorschläge für ein Goal laufen durch dasselbe Admission-Gate; Modellargumente können Identität/Route/Principal nicht selbst bestimmen.
-- Goals leben im persistenten Control Plane (aktiv, pausiert, wartend, abgeschlossen, abgebrochen) und überleben Neustarts. Ein Goal gilt nur nach **expliziter Abschlussentscheidung** als abgeschlossen – nicht bei Stille oder einer abschließend wirkenden Antwort.
-- Das Goal-Budget ist ein Limit über dem Usage-Ledger; verbrauchte Kosten bleiben dort attribuiert, der Rest wird abgeleitet. Hintergrundarbeit, Delegationen und Subagenten melden Status und Usage an das besitzende Goal zurück.
-- In der TUI sind Ziel, Status, Fortschritt, letzte Aktion, Budget und Abbruchmöglichkeit sichtbar.
+### 10.4 Goal mode
+- **`/goal <goal>`** starts (with a suitable role) autonomous work on a longer-term goal; `/goal status`, `/goal pause`, `/goal resume`, `/goal cancel` control it. Model proposals for a goal run through the same admission gate; model arguments cannot determine identity/route/principal themselves.
+- Persist goals in the control plane across restarts with active, paused, waiting, completed and cancelled states. Only an **explicit completion decision** can finish a goal. Silence or a final-sounding response cannot close it.
+- The goal budget is a limit above the usage ledger; used costs remain attributed there, the rest is derived. Background work, delegations and subagents report status and usage back to the owning goal.
+- In the TUI, the goal, status, progress, last action, budget and cancellation are visible.
 
-### 10.5 MCP, Plugins und Erweiterbarkeit
-- **MCP-Server** werden definiert und über explizite `mcp_bundles` pro Agent freigegeben; ohne Bundle verbindet der Agent keinen Server. Tools sind namensraumpräfixiert (`<server>__<tool>`), deny gewinnt, unbekannte Namen verengen. MCP-Aufrufe sind untrusted und unterliegen Pfad-/Netzwerkregeln.
-- **Plugins** (Tools, Kanäle, Memory, Provider) sind standardmäßig nicht geladen; Aktivierung nur mit Manifest-/Freigabeprüfung (Signatur/Allowlist). Drittcode läuft nie im Gateway-Prozess, sondern als isolierter Worker mit minimalen Capabilities, Zeit-/Speicherlimits und ohne Umgebungs-Credentials. Fehler führen zu Ablehnung (fail closed).
-- **Skill-Bundles** sind reine Datei-Bundles und laufen durch denselben Manifest-/Installationspfad; Third-Party-Inhalte gelten als untrusted.
-- Alle Erweiterungen sind optional; ohne Konfiguration entsteht keine zusätzliche Angriffsfläche. Erweiterbarkeit darf Kern-Sicherheitsgrenzen nicht umgehen.
+### 10.5 MCP, plugins and extensibility
+- **MCP servers** are defined and approved via explicit `mcp_bundles` per agent; without a bundle, the agent does not connect a server. Tools are namespace prefixed (`<server>__<tool>`), deny wins, constrict unknown names. MCP calls are untrusted and are subject to path/network rules.
+- **Plugins** (tools, channels, memory, providers) are not loaded by default; activation only with manifest/approval check (signature/allowlist). Third-party code never runs in the gateway process, but as an isolated worker with minimal capabilities, time/storage limits and no environmental credentials. Mistakes lead to rejection (fail closed).
+- **Skill bundles** are pure file bundles and run through the same manifest/installation path; third-party content is considered untrusted.
+- All extensions are optional; no additional attack surface is created without configuration. Extensibility must not bypass core security limits.
 
-#### 10.5.1 MCP-Manager in TUI und Web-UI
+#### 10.5.1 MCP Manager in TUI and Web UI
 
-Unter **Einstellungen → Integrationen → MCP-Server** bieten beide Oberflächen dieselben Aktionen. In der TUI führt zusätzlich `/mcp` direkt zum Manager. Die Web-UI bleibt standardmäßig deaktiviert. Alle Dialoge sind per Tastatur bedienbar, Status und Fehler auch ohne Farben verständlich.
+Under **Settings → Integrations → MCP servers**, both interfaces offer the same actions. In TUI, `/mcp` also leads directly to the manager. The Web UI remains deactivated by default. All dialogs can be operated by keyboard, status and errors can be understood even without colors.
 
-1. **Übersicht:** Nach Name, Transport, Agent und Status filtern. Zeilen zeigen Aktivierung, Verbindungszustand, freigegebene gegenüber gefundenen Tools, letzte Prüfung und redigierten Fehler. In schmalen Terminals Details auf einer eigenen Seite anzeigen.
-2. **Hinzufügen oder Bearbeiten:** Transport wählen, passende Felder aus ARCHITECTURE.md §12.1.1 einblenden, Limits und vorhandene Secret-Referenz auswählen. Neue Definitionen sind deaktiviert. Ohne Verbindung speichern oder ausdrücklich testen. Keine freie Eingabe von Zugangsdaten.
-3. **Prüfen:** Prozessstart oder externes Ziel vorab anzeigen. Nach Test angebotene Tools mit Parametern, Risikoklasse, Ressourcen und Prompts getrennt auflisten. Neue, geänderte und entfernte Einträge hervorheben. Testen erteilt keine Nutzungserlaubnis.
-4. **Freigeben:** Einzelne geprüfte Tools einem benannten Bundle zuordnen und dieses gezielt Agenten zuweisen. Vorschau zeigt je Agent die effektiv verfügbaren und blockierten Werkzeuge mit Grund. Erst nach Diff-Bestätigung speichern und aktivieren.
-5. **Betreiben:** Katalog aktualisieren, neu verbinden, deaktivieren oder entfernen. Vor Entfernen abhängige Bundles und Agenten anzeigen. Referenzen nur zusammen mit der bestätigten Änderung entfernen. Bei konkurrierender Änderung lokalen Entwurf behalten und Vergleich anbieten.
+1. **Overview.** Filter by name, transport, agent and status. Show activation, connection state, approved and discovered tools, the last check and redacted errors. Use a separate detail view in narrow terminals.
+2. **Add or edit:** Select transport, display suitable fields from ARCHITECTURE.md §12.1.1, select limits and existing secret reference. New definitions are deactivated. Save without connection or expressly test. No free input of access data.
+3. **Check:** Show process start or external destination in advance. List tools offered after testing with parameters, risk class, resources and prompts separately. Highlight new, modified and removed entries. Testing does not grant permission to use.
+4. **Approval:** Assign individual tested tools to a named bundle and assign them to agents. Preview shows the effectively available and blocked tools for each agent with reason. Save and activate only after diff confirmation.
+5. **Operate:** Update, reconnect, deactivate or remove catalog. View dependent bundles and agents before removal. Remove references only together with the confirmed change. When changing competitively, keep local design and offer comparison.
 
 #### 10.5.2 GitHub
 
-Unter **Einstellungen → Integrationen → GitHub** Verbindung über GitHub App oder fein abgestuftes Token einrichten. Bereits angelegte Secret-Referenz wählen, Verbindung testen, erreichbare Repositories auswählen und Lesebereiche zuweisen. Fehlende Remote-Rechte und lokale Verbote getrennt zeigen. Schreiboperationen bleiben einzeln ausgeschaltet, bis der Betreiber sie aktiviert. Optionalen GitHub-MCP-Zugang separat im MCP-Manager freigeben.
+Under **Settings → Integrations → GitHub** Set up connection via GitHub app or finely graduated token. Select already created secret reference, test connection, select reachable repositories and assign reading ranges. Show missing remote rights and local prohibitions separately. Write operations remain turned off individually until the operator activates them. Optional GitHub MCP access separately in the MCP Manager.
 
-Die Projektansicht bietet Repository-Auswahl, Branches, Dateien, Issues, Pull Requests, Checks und Actions. PR-Details zeigen Basis, Head, Diff, Review- und Prüfstatus. Vor einer Aktion erscheint die Vorschau aus ARCHITECTURE.md §12.1.2. Nach Erfolg den von GitHub bestätigten Link oder Status ausgeben. Bei unklarem Ausgang einen Abgleich anbieten. Ein Repository-Wechsel verändert weder lokalen Worktree noch andere Chats.
+The Project View offers repository selection, branches, files, issues, pull requests, checks, and actions. PR details show base, head, diff, review and review status. Before an action, the preview from ARCHITECTURE.md §12.1.2 appears. After success, issue the link or status confirmed by GitHub. In the event of an unclear outcome, offer an adjustment. A repository change does not change local worktree or other chats.
 
-#### 10.5.3 Plugin-Manager und Begleit-Skills
+#### 10.5.3 Plugin Manager and Accompanying Skills
 
-In TUI und aktivierter Web-UI unter **Einstellungen → Integrationen → Plugins** werden lokale Ordner, Agentenentwürfe und aktive Revisionen unterschieden. Pro Paket sind Herkunft, Agentenzuordnung, Version, Werkzeuge, Begleit-Skill, benötigte Rechte, Teststatus und letzte Änderung sichtbar. Aktiv und zur Prüfung vorgelegt können gleichzeitig unterschiedliche Revisionen sein.
+In TUI and enabled Web UI under **Settings → Integrations → Plugins**, local folders, agent designs and active revisions are distinguished. For each package, the origin, agent assignment, version, tools, companion skill, required rights, test status and last change are visible. Active and submitted for examination can be different revisions at the same time.
 
-- **Erstellen:** Der Betreiber beschreibt die fehlende Fähigkeit. Der Agent prüft zuerst, ob eine bessere Anleitung für ein vorhandenes Werkzeug reicht. Erst mit Entwicklungsberechtigung erstellt er im Entwurfsbereich Code, Manifest, Tests und Nutzungsskill. Fehlende SDK-Fähigkeiten meldet er ausdrücklich.
-- **Prüfen:** Die Ansicht zeigt die Änderungen an Code und Anleitung nebeneinander, Beispielaufruf und erwartete Antwort, zusätzliche Datenziele und Rechte sowie echte Testresultate. Fehlende Ergebnisse sind als ungeprüft gekennzeichnet. Änderungen anfordern, ablehnen oder für ausgewählte Agenten freigeben.
-- **Benutzen:** Beispiel `/skill word-count eins zwei drei`. Der Skill erklärt die Zählregel und den Aufruf von `word-count__count_words`. Der Agent meldet erst nach erfolgreichem Tool-Aufruf die Zahl. Ein deaktiviertes Plugin taucht weder im Skill-Picker noch im Tool-Angebot auf.
-- **Aktualisieren:** Dateiänderungen erzeugen eine neue prüfbare Revision. Die bisherige zulässige Version bleibt bis zum bestätigten Wechsel aktiv. Hot-Reload und Rollback wechseln Plugin und Anleitung gemeinsam. Entfernen zeigt abhängige Jobs und archiviert über die Verwaltung, ohne Nutzerdaten automatisch zu löschen.
+- **Create.** Ask what capability is missing and check whether better guidance for existing tools would suffice. Only after development authorization may the agent draft code, a manifest, tests and a usage skill. Report unsupported SDK requirements explicitly.
+- **Check:** The view shows the code and manual changes side by side, sample call and expected response, additional data destinations and rights, and real test results. Missing results are marked as unchecked. Request, reject, or approve changes for selected agents.
+- **Use.** Try `/skill word-count one two three`. The skill describes the counting rule and how to call `word-count__count_words`. Report a count only after a successful call. Hide disabled plugins from the skill picker and tool list.
+- **Update:** File changes create a new auditable revision. The previous version allowed remains active until the confirmed change. Hot reload and rollback change plugin and guide together. Remove shows dependent jobs and archives through the administration, without automatically deleting user data.
 
-**Stand:** Entwurfsgenerator, statische Prüfung und ein ausführbares SDK-Beispiel sind vorhanden. Diese Managerabläufe einschließlich Dreaming, Sandbox-Worker, Freigaben und Hot-Reload beschreiben die geplante Laufzeit.
+**Current status.** The SDK includes a draft generator, static checks and a working example. Companion skills require the English headings Usage, Invocation, Example, Limits and Errors. See the [migration guide](bloodclaw_plugin_sdk/README.md). Manager flows, Dreaming, isolated workers, approvals and hot reload describe the planned runtime.
 
-#### 10.5.4 Entwicklungsmodus
+#### 10.5.4 Development mode
 
-Unter **Einstellungen → Integrationen → Plugins → Entwicklung** wählt der Betreiber zwischen **Auto**, **Approval** (Standard) und **Off**. Die Ansicht zeigt die konfigurierte und die effektiv erlaubte Einstellung. Eine deaktivierte Plugin-Laufzeit hat Vorrang. Der vorhandene Skill-Review-Modus bleibt unabhängig.
+Under **Settings → Integrations → Plugins → Development**, the operator chooses between **Auto**, **Approval** (default) and **Off**. The view shows the configured and effectively allowed setting. A deactivated plugin runtime takes precedence. The existing skill review mode remains independent.
 
-- **Auto:** Der Agent erstellt zulässige Entwürfe innerhalb der verfügbaren Budgets selbstständig. Aktivierung separat bestätigen.
-- **Approval:** Unter **Vorschläge** und in `PLUGIN_PROPOSALS.md` erscheinen Kennung, Revision, kurzer Nutzen, benötigte Rechte und Tokenobergrenze. Der redigierte Kurztext enthält den Nutzen und die Rechte. Erst **Entwicklung starten** oder das passende Go gibt den Aufwand frei. Ohne Antwort bleibt der Vorschlag dauerhaft im Buch. Die Ansicht zeigt zuerst offene, danach verschobene Einträge. **Später** erlaubt eine Anzahl Tage, vorbelegt mit sieben. Auch währenddessen kann der Betreiber die Entwicklung freigeben. **Endgültig ablehnen** entfernt den Eintrag und unterbindet weitere Hinweise für diese Kennung. Ein erneuter Hinweis enthält einen konkreten neuen Anlass und dieselben drei Aktionen. Kein wiederkehrendes Nachfragen allein wegen Zeitablaufs.
-- **Buch vollständig löschen** – Nur der Eigentümer kann über `/ideas reset` oder die Buchverwaltung alle Einträge einschließlich Zurückstellungen, Erinnerungen, Ablehnungssperren und abgeschlossener Vorgänge löschen. Vorschau mit Gesamtzahl, Sperren und aktiven Freigaben anzeigen. Standardaktion **Abbrechen**. Separate Bestätigung innerhalb von 120 Sekunden widerruft auch laufende Entwicklungsfreigaben. Kein Sofortschalter. Plugins, Skills, Modus und Kostenhistorie bleiben unverändert.
-- **Off:** Nur eigenständige Skills lernen oder vorschlagen. Keine neuen Pluginideen, Benachrichtigungen oder Entwicklungsjobs. Vor dem Wechsel anzeigen, welche laufenden Vorhaben gestoppt werden. Vorhandene Installationen, der manuelle SDK-Generator und normale Skill-Einstellungen bleiben unverändert.
+- **Auto:** The agent creates permissible drafts within the available budgets independently. Confirm activation separately.
+- **Approval.** Show each ID, revision, redacted benefit and required permissions, and token limit in **Proposals** and `PLUGIN_PROPOSALS.md`. Only **Start development** or the matching approval authorizes work. Keep unanswered proposals indefinitely. Show open items before deferred items. **Later** defaults to seven days. The operator can approve during deferral. **Reject permanently** removes the entry and blocks reminders for its ID. Require new evidence for reminders and offer the same three actions. Elapsed time alone cannot trigger a reminder.
+- **Delete entire book** — Only the owner may reset all entries, deferrals, reminders, rejection blocks and completed decisions via `/ideas reset` or the manager. Default to **Cancel**. Require a separate confirmation within 120 seconds. Revoke ongoing development approvals. Provide no instant reset. Preserve installed plugins, skills, mode and cost history.
+- **Off:** Only learn or propose independent skills. No new plugin ideas, notifications or development jobs. Before the change, indicate which ongoing projects are stopped. Existing installations, the manual SDK generator and normal skill settings remain unchanged.
 
 ### 10.6 Eval-Harness
-- **`bloodclaw eval run [--suite <dir>] [--mode replay|live] [--format json]`** führt JSON-Trace-Fixtures durch den echten Agent-Loop und echte Tools mit Mock-Provider aus und prüft deklarative Erwartungen.
-- `replay` ist deterministisch, kostenlos und das CI-Gate (`tests/fixtures/traces`, Exit-Code `0` nur bei 100 % Erfolg, sonst `1`). `live` läuft nur opt-in mit `BLOODCLAW_TEST_*`-Credentials und nie in CI.
-- Fixtures enthalten `model_name`, `turns[]` (`user_input`, gescriptete `steps[]`) und `expects` (u. a. `response_contains`, `response_not_contains`, `response_matches`, `tools_used`, `tools_not_used`, `max_tool_calls`, `all_tools_succeeded`, Dispatch-Erwartungen wie `tool_arguments_contain`, `tool_results_contain`, `exact_tool_calls`). Ungültige, leere oder vakuöse Fixtures werden fail closed abgelehnt; Fixtures nutzen nur Platzhalter-Identitäten.
+- **`bloodclaw eval run [--suite <dir>] [--mode replay|live] [--format json]`** runs JSON Trace fixtures through the real agent loop and real tools with mock provider and checks declarative expectations.
+- `replay` is deterministic, free and the CI gate (`tests/fixtures/traces`, exit code `0` only at 100% success, otherwise `1`). `live` only runs opt-in with `BLOODCLAW_TEST_*` credentials and never in CI.
+- Fixtures include `model_name`, `turns[]` (`user_input`, scripted `steps[]`) and `expects` (including `response_contains`, `response_not_contains`, `response_matches`, `tools_used`, `tools_not_used`, `max_tool_calls`, `all_tools_succeeded`, dispatch expectations such as `tool_arguments_contain`, `tool_results_contain`, `exact_tool_calls`). Invalid, empty or vacuous fixtures are rejected fail closed; fixtures only use placeholder identities.
 
-## 11. Kosten, Budgets und Beobachtbarkeit
+## 11. Costs, budgets and observability
 
-### 11.1 Kosten und Budgets
-- **Jeder** token-tragende Modellaufruf wird append-only protokolliert: Provider, Modell, Rolle, Agent/Besitzer, Job/Task/Goal-Referenz, Token-Dimensionen, `cost_usd`, `pricing_available`, `unpriced_tokens`. Das Ledger wird nie rückwirkend umgeschrieben.
-- Preise werden pro Provider-Typ und Upstream-Modell-ID konfiguriert; optionale Live-Preise ergänzen nur fehlende Dimensionen, Konfiguration gewinnt. Preisänderungen gelten nur für künftige Aufrufe. Ungültige Raten gelten als nicht verfügbar.
-- Tages- (UTC) und Monatsbudgets werden **vor** jedem Modellaufruf geprüft. Standard ist `block`; `warn` protokolliert nur; `warn_at_percent` (Startwert 80 %) warnt vorab. Ein Override ist nur explizit und sichtbar.
-- Teilweise/unvollständig bepreiste Aufrufe werden mit bekanntem Anteil bepreist und mit `unpriced_tokens` ausgewiesen. Ein Limit unterhalb unpriced Nutzung ist keine Kostengarantie.
-- Hintergrund-, Cron-, Subagenten-, Goal- und Lernjobarbeit teilt das Budget des Eigentümers; optionale per-Agent-Aufschlüsselung zeigt Verbrauch.
-- TUI/Status zeigen Tages-/Monatsverbrauch, verbleibendes Budget, Vorwarnungen, `unpriced_tokens` und Kosten pro Agent/Job. Verbleibendes Budget ist stets eine abgeleitete Sicht aus Ledger und Limit, kein separater Zähler.
+### 11.1 Costs and Budgets
+- **Usage ledger.** Append every token-bearing model call with provider, model, role, agent, owner, job, task or goal reference, token dimensions, `cost_usd`, `pricing_available` and `unpriced_tokens`. Never rewrite historical entries.
+- Prices are configured per provider type and upstream model ID; optional live prices only add missing dimensions, configuration wins. Price changes are only applicable to future views. Invalid rates are considered unavailable.
+- Daily (UTC) and monthly budgets are checked **before** every model call. Standard is `block`; `warn` only logs; `warn_at_percent` (starting value 80%) warns in advance. An override is only explicit and visible.
+- Partially/incompletely priced calls are priced with known share and shown as `unpriced_tokens`. A limit below unpriced use is not a cost guarantee.
+- Background, cron, sub-agent, goal and learning job work divides the owner’s budget; optional per-agent breakdown shows consumption.
+- TUI/status shows daily/monthly consumption, remaining budget, advance warnings, `unpriced_tokens` and costs per agent/job. Remaining budget is always a derived view of ledger and limit, not a separate meter.
 
-### 11.2 Beobachtbarkeit und Logs
-- Alle Ereignisse nutzen ein einheitliches JSONL-Schema (Version 2): UTC-Zeit, Severity, Kategorie/Aktion/Outcome, Service-Version, Attribution (Agent/Besitzer/Session/Task/Goal/Route), Attribute sowie `trace_id` pro Turn und `span_id` pro Unterschritt. Tool-I/O wird standardmäßig redigiert und gekürzt; vollständige LLM-Payloads sind standardmäßig aus.
-- Persistenzmodi: `none`, `rolling` (Standard, begrenzte Anzahl), `rotating` (Archivrotation nach Größe/Tag/Segmenten, Retention nach Anzahl/Alter) und `full`. Broadcast/Streaming und optionale OTLP-Exporte bleiben nutzbar, auch wenn Persistenz aus ist.
-- Tool-I/O-Detailgrad ist konfigurierbar (`off`, `redacted` mit Truncation, `full` ohne Kürzung, aber weiter redigiert) inklusive Tool-Denylist; LLM-Payloads sind opt-in. Bei unsicherer Redaktion den Inhalt vollständig verwerfen.
-- **OTLP-Export** ist optional und additiv; Credentials/Header erscheinen nie in exportierten Datensätzen. Export läuft gepuffert, ohne den Aufrufer zu blockieren.
-- Logs sind Diagnose, **kein Memory** und **keine transaktionale Audit-Garantie**: bei Schreibfehlern/Prozessabbruch können Ereignisse fehlen; das wird sichtbar gezählt/protokolliert.
-- TUI/Logs-Ansicht filtert nach `trace_id`, Kategorie, Agent/Task, Zeit und Severity und zeigt Policy-/Approval-/Budget-/Fallback-/HistoryTrimmed-/Dreaming-Ereignisse.
+### 11.2 Observability and Logs
+- All events use a uniform JSONL scheme (version 2): UTC time, severity, category/action/outcome, service version, attribution (agent/owner/session/task/goal/route), attributes and `trace_id` per turn and `span_id` per substep. Tool-I/O is redacted and shortened by default; full LLM payloads are off by default.
+- Persistence modes: `none`, `rolling` (default, limited number), `rotating` (archive rotation by size/tag/segments, retention by number/age) and `full`. Broadcast/streaming and optional OTLP exports remain usable even when persistence is out.
+- Configure tool I/O as `off`, `redacted` with truncation or `full` without truncation. Redaction still applies in full mode. Support a tool denylist. Require opt-in for LLM payloads. Discard content whenever redaction is uncertain.
+- **OTLP export** is optional and additive; credentials/headers never appear in exported records. Export runs buffered without blocking the caller.
+- Logs are diagnostic, **no memory** and **no transactional audit guarantee**: in the event of misspelling errors / process termination, events may be missing; this is counted/recorded visibly.
+- TUI/Logs view filters by `trace_id`, category, agent/task, time and severity, and shows policy/approval/budget/fallback/historytrimmed/dreaming events.
 
-## 12. Steuerbefehle
+## 12. Commands
 
-Der [vollständige Befehlskatalog](COMMANDS.md) ergänzt die folgenden BloodClaw-Kernoperationen. Bei mehreren Vorbildern gelten die dort angegebenen Auflösungsregeln.
+See the [complete command catalog](COMMANDS.md) for aliases and precedence rules. The table below summarizes the core operations.
 
 
-| Befehl | Wirkung |
+| Command | Effect |
 |---|---|
-| `/uc`, `/uncensored` | Uncensored-Rolle für die aktuelle Session ein-/ausschalten |
-| `/think <off\|low\|moderate\|high\|max\|ultra>` | Thinking Mode für die Session setzen; `/think default` hebt den Override auf |
-| `/status` | Modellrollen, angefragter/tatsächlicher Provider, Thinking Mode (gespeichert/effektiv), Autonomie, Budgetlage und Uncensored-Status anzeigen |
-| `/new` | Sessiongrenze: neue Session mit aktualisiertem Memory-Snapshot |
-| `/learn [Quelle\|Fokus]` | Skill aus Gespräch, Pfad, URL oder Notizen lernen |
-| `/learn drafts [skill]` | Vorgeschlagene Skill-Drafts prüfen |
-| `/learn undo <id>` | Von der Idle-Session-Review vorgenommene Änderungen zurücknehmen |
-| `/memory pending`, `/memory approve <id\|all>`, `/memory reject <id\|all>` | Gestagte Memory-Schreibzugriffe prüfen |
-| `/memory forget <id>` | Erinnerung bzw. Session-Herkunft löschen, Wiederaufnahme verhindern und abgeleitete Evidenz/Lernjobs invalidieren |
-| `/skills pending`, `/skills diff <id>`, `/skills approve <id\|all>`, `/skills reject <id\|all>` | Gestagte Skill-Schreibzugriffe prüfen |
-| `/dreaming status` | Status von Idle- und Night-Dreaming abfragen (läuft, letzte Unit, Budget, nächster Lauf) |
-| `/dreaming on\|off` | Night Dreaming für Eigentümer/Admin ein-/ausschalten |
-| `/dreaming idle on\|off` | Idle Dreaming für Eigentümer/Admin ein-/ausschalten |
-| `/goal <Ziel>` | Autonomes Goal starten (berechtigte Rolle); `/goal status\|pause\|resume\|cancel` steuert es |
-| `/cost [agent\|job]` | Kosten-/Budgetübersicht inkl. `unpriced_tokens` und Aufschlüsselung anzeigen |
-| `/approvals pending` | Offene Tool-Freigaben anzeigen (sofern die Fläche interaktiv ist); Freigabe nur auf der gebundenen Route über Prompt oder validierten Freigabebefehl |
+| `/uc`, `/uncensored` | Toggle Uncensored for the current session. |
+| `/think <off\|low\|moderate\|high\|max\|ultra>` | Set session effort. `/think default` removes the override. |
+| `/status` | Show roles, requested and actual provider, stored and effective thinking effort, autonomy, budget and Uncensored status. |
+| `/new` | Start a session with a fresh memory snapshot. |
+| `/learn [source\|focus]` | Learn a skill from a conversation, path, URL or notes. |
+| `/learn drafts [skill]` | Review proposed skill drafts. |
+| `/learn undo <id>` | Undo changes from idle session review. |
+| `/memory pending`, `/memory approve <id\|all>`, `/memory reject <id\|all>` | Review staged memory writes. |
+| `/memory forget <id>` | Delete a memory or session source, prevent reingestion and invalidate derived evidence and jobs. |
+| `/skills pending`, `/skills diff <id>`, `/skills approve <id\|all>`, `/skills reject <id\|all>` | Review staged skill writes. |
+| `/dreaming status` | Show current activity, last unit, budget and next run for both Dreaming modes. |
+| `/dreaming on\|off` | Enable or disable Night Dreaming as owner or administrator. |
+| `/dreaming idle on\|off` | Enable or disable Idle Dreaming as owner or administrator. |
+| `/goal <goal>` | Start an autonomous goal with the required role. Manage it with `/goal status\|pause\|resume\|cancel`. |
+| `/cost [agent\|job]` | Show costs and budget breakdown including `unpriced_tokens`. |
+| `/approvals pending` | List pending tool approvals on interactive surfaces. Accept decisions only on the bound route via prompt or validated approval command. |
 
-## 13. Konfigurationsbereiche
+## 13. Configuration
 
-Die Konfiguration ist typisiert, wird beim Laden validiert und ist die einzige Quelle der Wahrheit. Sie umfasst mindestens:
+The configuration is typed, validated at load and is the only source of truth. It shall include at least:
 
-- Agentenbindungen, Queue-Grenzen, optionaler Browser, Extraktionslimits und Datei-Checkpoints gemäß ARCHITECTURE.md §4. Profile dürfen Tool-, Netz- und Budgetregeln nur verengen.
-- Heartbeats als bestehende Cron-Definitionen, Ereignisquellen als bestehende SOP-Trigger. Keine zweite Zeitplanung. Externe Trigger und Browser standardmäßig aus.
+- Agent bindings, queue limits, optional browsers, extraction limits and file checkpoints according to ARCHITECTURE.md §4. Profiles may only constrict tool, network and budget rules.
+- Heartbeats as existing cron definitions, event sources as existing SOP triggers. No second scheduling. External triggers and browsers by default.
 
-- `gateway`: Bindung (Standard Loopback), Authentifizierung, Rollen/Grants, erlaubte Methoden
-- `providers` / `models`: Profile, Katalog, Aliase, Rollen, Hilfsaufgaben und lokale Laufzeiten nach ARCHITECTURE.md §5.2–5.4 mit geordneter Fallback-Kette; Rollen `primary`, `fallback`, `utility`, `embedding`, `decision`, `uncensored`, `stt`, `tts`; optionale deklarierte `model_routes` (z. B. `light`)
-- `thinking`: Standardmodus, erlaubte Modi (`off`, `low`, `moderate`, `high`, `max`, `ultra`), Defaults pro Agent/Modell
-- `channels`: `telegram`, `signal`, `whatsapp`, `slack`, `discord`, `xmpp`, `matrix`, `threema`, `email` mit Konten gemäß ARCHITECTURE.md §4, Pairing/Allowlist, Zugriffsrechten, Approval-Timeout und optionalem Per-Channel-`excluded_tools`
-- `risk_profiles`: Autonomiestufe (`readonly`/`supervised`/`full`), `auto_approve`, `always_ask`, `excluded_tools`, `allowed_tools`, `deny_all_tools`, `approval_preview_chars` (80), `approval_route` (`approver_channel`, `approver_recipient`, `timeout_secs` 120), `workspace_only` (true), `allowed_roots`, `forbidden_paths`, Shell-Policy (`allowed_commands`, `forbidden_commands`, Validator), `env_passthrough`, Sandbox (`sandbox_enabled`, `sandbox_backend = "auto"`), Netzwerk-Allowlist, OTP-Gating; Agenten verweisen per `risk_profile` darauf
-- `web.search.enabled`, `web.search.profiles`, `web.search.primary`, `web.search.fallback` und `web.fetch.enabled`. Beide Tools standardmäßig aus, bestehende Netzwerkregeln gelten zusätzlich. Konkrete Grenzen in ARCHITECTURE.md §4.
+- `gateway`: Binding (default loopback), authentication, roles/grants, permitted methods
+- `providers` / `models`: Profiles, catalogue, aliases, roles, auxiliary tasks and local runtimes according to ARCHITECTURE.md §5.2–5.4 with an ordered fallback chain; roles `primary`, `fallback`, `utility`, `embedding`, `decision`, `uncensored`, `stt`, `tts`; optional declared `model_routes` (e.g. `light`)
+- `thinking`: Standard mode, allowed modes (`off`, `low`, `moderate`, `high`, `max`, `ultra`), defaults per agent/model
+- `channels`: `telegram`, `signal`, `whatsapp`, `slack`, `discord`, `xmpp`, `matrix`, `threema`, `email` with accounts according to ARCHITECTURE.md §4, Pairing/Allowlist, Access Rights, Approval Timeout and optional Per-Channel-`excluded_tools`
+- `risk_profiles`: level of autonomy (`readonly`/`supervised`/`full`), `auto_approve`, `always_ask`, `excluded_tools`, `allowed_tools`, `deny_all_tools`, `approval_preview_chars` (80), `approval_route` (`approver_channel`, `approver_recipient`, `timeout_secs` 120), `workspace_only` (true), `allowed_roots`, `forbidden_paths`, shell policy (`allowed_commands`, `forbidden_commands`, validator), `env_passthrough`, sandbox (`sandbox_enabled`, `sandbox_backend = "auto"`), network allowlist, OTP gating; agents refer to it via `risk_profile`
+- `web.search.enabled`, `web.search.profiles`, `web.search.primary`, `web.search.fallback` and `web.fetch.enabled`. Both tools are available by default, and existing network rules apply additionally. Concrete limits in ARCHITECTURE.md §4.
 
-- `devices.ssh` und `secrets` gemäß ARCHITECTURE.md §§3.9–3.10. Standardmäßig keine Remote-Ziele oder Secret-Freigaben. Die Felder beschreiben die geplante Laufzeit.
+- `devices.ssh` and `secrets` according to ARCHITECTURE.md §§3.9–3.10. By default, no remote destinations or secret grants. The fields shall describe the planned maturity.
 
-- `security`: optionale OTP-Regeln (`gated_actions`), `leak_detection` (`enabled`, `sensitivity` 0.0–1.0, `high_entropy_tokens`), Prompt-Injection-Guard; Secrets nur als Referenz/Handle
-- `ui`: Terminal-UI aktiv; Web-UI mit `enabled: false` als Standard
-- `memory`: Core-Budgets, Herkunftsregeln, Suche, `write_approval`, `memory_flush` vor Compaction, Session Search, Benachrichtigungen, optionales `knowledge` (Relationship Memory, `enabled: false`)
-- `history` / `sessions`: `max_history_turns` (Standard 50; neuester Turn bleibt immer), `max_context_tokens`, `context_compact_ratio`, `keep_tool_context_turns` (Standard 2), Summary-Compaction (opt-in), Retention
-- `skills`: `write_approval`, Review-Modus (`auto`/`propose`/`off`), Schwellen, Limits, Allowlists, Draft-Limit, Skill-Skript-Sandbox (erbt Risk-Profil)
-- `curator`: `enabled`, Intervall, `stale_after_days`, `archive_after_days`, `consolidate` (Standard aus), `prune_builtins` (Standard aus), Backup-Anzahl, Ledger-Limit; läuft im Night Dreaming
-- `dreaming.idle`: `enabled`, Leerlaufschwelle, Session-Review-Schwelle (Standard 10 Aufrufe / 30 s), Cooldown, Units/Stunde, Tagesbudget (Tokens/Units), Zeitlimit, Modell (`Utility`), Thinking (`off`)
-- `dreaming.night`: `enabled`, IANA-Zeitzone, Zeitplan, Modell, Schwellen, maximale Verlustquote, Session-Backfill, Diary/Reports, persistierte lokale Nacht-ID/DST-Verhalten
-- `learning`: Evidenz-/Lernjob-Budgets, Lease-/Heartbeat-Dauer, Job-Parallelität, Freigabeschwellen, `forget`-Invalidierung
-- `scheduler` / `cron`: `max_concurrent`, Catch-up, Jitter, Auto-Delete für One-Shots, Selbstplanungs-Erlaubnis (Standard aus), Shutdown-Grace
-- `sop`: `sops_dir` (Standard ungesetzt = Runtime aus), `run_state_dir`, Trigger-Fan-in und Approval-Timeout-Policy (fail closed)
-- `delegation`: Standard `forbidden`; explizite `delegates`-Einträge (`bounded`/`independent`), Tiefenlimit 1, Hintergrund-/Subagenten-Limits, Provider-Allowlist-Vererbung
-- `goals`: `enabled`, erlaubte Rollen/Principals, Standardbudget, maximale aktive Goals, Admission-Regeln
-- `cost`: `enabled`, `rates` pro Provider-Typ/Upstream-Modell-ID (Eingabe/Ausgabe/gecachte Eingabe), `daily_limit_usd` (UTC), `monthly_limit_usd`, `enforcement.mode` (`block` Standard oder `warn`), `warn_at_percent` (80), `track_per_agent`, `live_pricing`
-- `observability`: `log_persistence` (`none`/`rolling` Standard/`rotating`/`full`), Retention (Einträge/Bytes/Tage), `log_tool_io` (`redacted` Standard, `off`, `full`), `log_tool_io_truncate_bytes` (40 960), Tool-Denylist, `log_llm_request_payload` (Standard `off`), optionales OTLP (Endpoint, Service-Name, Header als Secrets)
-- `mcp`: `enabled`, `servers`, `mcp_bundles` gemäß ARCHITECTURE.md §12.1.1. Standardmäßig aus, keine Zuweisungen.
-- `github.connections`: Profile gemäß ARCHITECTURE.md §12.1.2. Standardmäßig leer.
-- `plugins`: `enabled` (Standard aus), `development.mode` (`auto`, `approval` als Standard, `off`), Vertrauens-/Signatur- und Allowlist-Regeln, Worker-Limits
-- `eval`: `suite_dir` (`tests/fixtures/traces`), `mode` (`replay` Standard, `live` nur opt-in)
+- `security`: optional OTP rules (`gated_actions`), `leak_detection` (`enabled`, `sensitivity` 0.0–1.0, `high_entropy_tokens`), prompt injection guard; secrets only as reference/handle
+- `ui`: Terminal UI active; Web UI with `enabled: false` by default
+- `memory`: Core budgets, rules of origin, search, `write_approval`, `memory_flush` before compaction, session search, notifications, optional `knowledge` (Relationship Memory, `enabled: false`)
+- `history` / `sessions`: `max_history_turns` (default 50; latest turn always remains), `max_context_tokens`, `context_compact_ratio`, `keep_tool_context_turns` (default 2), Summary-Compaction (opt-in), Retention
+- `skills`: `write_approval`, review mode (`auto`/`propose`/`off`), thresholds, limits, allowlists, draft limit, skill script sandbox (inherits risk profile)
+- `curator`: `enabled`, interval, `stale_after_days`, `archive_after_days`, `consolidate` (default off), `prune_builtins` (default off), backup number, ledger limit; runs in night dreaming
+- `dreaming.idle`: `enabled`, idle threshold, session review threshold (default 10 calls / 30 s), cooldown, units/hour, daily budget (tokens/units), time limit, model (`Utility`), thinking (`off`)
+- `dreaming.night`: `enabled`, IANA time zone, schedule, model, thresholds, maximum loss rate, session backfill, diary/reports, persistent local night ID/DST behavior
+- `learning`: Evidence/Learning Job Budgets, Lease/Heartbeat Duration, Job Parallelity, Approval Thresholds, `forget` Disability
+- `scheduler` / `cron`: `max_concurrent`, catch-up, jitter, auto-delete for one-shots, self-planning permission (default off), shutdown grace
+- `sop`: `sops_dir` (default unset = runtime off), `run_state_dir`, trigger fan-in and approval timeout policy (fail closed)
+- `delegation`: Standard `forbidden`; explicit `delegates` entries (`bounded`/`independent`), depth limit 1, background/subagent limits, provider-allowlist inheritance
+- `goals`: `enabled`, allowed roles/principals, standard budget, maximum active goals, admission rules
+- `cost`: `enabled`, `rates` per provider type/upstream model ID (input/output/cached input), `daily_limit_usd` (UTC), `monthly_limit_usd`, `enforcement.mode` (`block` standard or `warn`), `warn_at_percent` (80), `track_per_agent`, `live_pricing`
+- `observability`: `log_persistence` (`none`/`rolling` standard/`rotating`/`full`), retention (entries/bytes/days), `log_tool_io` (`redacted` standard, `off`, `full`), `log_tool_io_truncate_bytes` (40 960), tool-denylist, `log_llm_request_payload` (default `off`), optional OTLP (endpoint, service name, header as secrets)
+- `mcp`: `enabled`, `servers`, `mcp_bundles` according to ARCHITECTURE.md §12.1.1. By default, no assignments.
+- `github.connections`: Profiles according to ARCHITECTURE.md §12.1.2. By default, empty.
+- `plugins`: `enabled` (default off), `development.mode` (`auto`, `approval` by default, `off`), trust/signature and allowlist rules, worker limits
+- `eval`: `suite_dir` (`tests/fixtures/traces`), `mode` (`replay` standard, `live` only opt-in)
 
-**Startwerte für neue Installationen:** Autonomie `supervised`, `workspace_only = true`, OS-Sandbox erforderlich (fail closed), Netzwerk aus, OTP aus, `approval_preview_chars` 80, Approval-Timeout 120 s; History 50 Turns, `keep_tool_context_turns` 2; Idle Dreaming: Session-Review nach 10 Modellaufrufen und 30 s Leerlauf, Mikropflege-Cooldown 5 Minuten, 10 Units/h, 60 Units und 50.000 Tokens/Tag, 30 s weich/60 s hart, `Utility` mit Thinking `Off`; Night Dreaming täglich 03:00; Curator-Intervall 7 Tage, `stale` nach 14 Tagen, `archived` nach 30 Tagen; `MEMORY.md` 2.200 Zeichen; `USER.md` 1.375 Zeichen; Kostenwarnung 80 %, Enforcement `block`; Logging `rolling` mit 200 Ereignissen, Tool-I/O `redacted`/40 960 Bytes, LLM-Payloads `off`; Delegation verboten; SOP-Runtime aus; MCP/Plugins/Relationship Memory/Web-UI aus. Alle Werte sind konfigurierbar.
+**Configurable defaults for new installations.** Use `supervised`, `workspace_only = true`, mandatory OS isolation (fail closed), network and OTP off, `approval_preview_chars` 80 and a 120-second approval timeout. Keep 50 turns with `keep_tool_context_turns` 2. Schedule Idle Dreaming session review after 10 model calls and 30 idle seconds. Set a 5-minute maintenance cooldown, 10 units per hour, 60 units and 50,000 tokens per day, 30/60-second soft/hard deadlines and `Utility` thinking `Off`. Schedule Night Dreaming daily at 03:00. Run Curator every 7 days, mark `stale` after 14 days and `archived` after 30. Allow 2,200 characters in `MEMORY.md` and 1,375 in `USER.md`. Warn at 80% of the cost limit and enforce `block`. Use `rolling` logs of 200 events, `redacted` tool I/O capped at 40,960 bytes and LLM payloads `off`. Forbid delegation and disable the SOP runtime, MCP, plugins, relationship memory and web UI.
 
-Die Konfiguration wird atomar und owner-only geschrieben; Environment-Overrides gelten nur beim Laden und werden nie zurückgeschrieben. Sicherheitsfehler blockieren den Start. Schema-sichtbare Felder ohne Laufzeitwirkung sind ausdrücklich als reserviert dokumentiert. Secrets werden nicht in der Konfigurationsdatei im Repository abgelegt, sondern aus Umgebung oder sicherem Speicher als Referenz/Handle geladen.
+The configuration is written atomically and owner-only; environment overrides apply only when loaded and are never written back. Security errors block the start. Schema-visible fields with no maturity effect are explicitly documented as reserved. Secrets are not stored in the configuration file in the repository, but are loaded from the environment or secure memory as a reference/handle.
 
-## 14. Akzeptanzkriterien
+## 14. Acceptance criteria
 
-Die [ergänzenden Abnahmeszenarien](first_build/coverage.md) konkretisieren die folgenden Prüfungen. Nach dem Restore eines vor dem Vorschlagsbuch-Reset erzeugten Archivs dürfen weder frühere Ideen noch Entwicklungsrechte wieder erscheinen.
+The [additional acceptance scenarios](first_build/coverage.md) expand these checks. Restoring an archive created before a proposal book reset must never restore old ideas or development permissions.
 
-### Betriebs- und Wiederherstellungsprüfungen
+### Operational and restoration tests
 
-| Nachweis | Aktion und erwartetes Ergebnis |
+| Demonstration of evidence | Action and expected outcome |
 |---|---|
-| Installation und Update | Zweitinstallation erhält Bestand. Defektes Bundle stoppt keinen Dienst. Nach einem unterbrochenen Wechsel bleibt höchstens eine Generation schreibend. |
-| Doctor | Veralteten FTS-Index trotz gleicher Zeilenzahl erkennen. Bei fehlender Bestätigung oder gescheiterter Sicherung keine Reparatur. |
-| Einrichtung und Diagnose | CLI zweimal auf demselben Bestand ausführen. Bestehende Dateien erhalten. Fehlende Sandbox blockiert Bereitschaft, gestörter optionaler Kanal nur seine Route. Doctor ohne Fix verändert keine Daten. |
-| Dienstwechsel | Nativ und in Kiri Neustart während Tool-Aufruf simulieren. Kein zweiter Besitzer, keine automatische Wiederholung einer ungeklärten Wirkung. Pause überlebt Neustart. |
-| Rechte und Routing | Zwei Konten mit gleichem Anzeigenamen und überlappenden Threads testen. Mehrdeutige Bindung ablehnen. Nach Widerruf offene Verbindung, Suche, Export und ausstehende Freigabe prüfen. Fremde Objekte bleiben unsichtbar. |
-| Queue | Zwei parallele Sessions, volle Warteschlange und doppeltes Event einspeisen. Reihenfolge je Session, einmalige Verarbeitung, sichtbare Überlast und sofortige Stop-Verarbeitung nachweisen. |
-| Inkognito | Eindeutigen synthetischen Marker durch Compaction und Prozessabbruch führen. Kein Treffer in SQLite einschließlich WAL, FTS, Memory, Caches, Lernjobs, Logs oder Backup. Kostenbuchung ohne Inhalt bleibt erhalten. |
-| SOP und Subagenten | Store-Ausfall vor Dispatch, Neustart während Freigabe und Fristablauf mit kontrollierter Uhr. Ohne persistente Registrierung keine Ausführung, nach Timeout keine Genehmigung oder Ausweichroute. |
-| Heartbeat und Webhook | Identische Prüfungen, Ruhezeit, Entwarnung, doppelte Ereignisse und ungültige Signatur simulieren. Nur autorisierte eindeutige Arbeit starten. Fehlgeschlagene Zustellung wiederholt keine Aufgabe. |
-| Projektdateien | Nach Agentenänderung eine Nutzeränderung ergänzen. Rollback verweigert Überschreiben und hält Staging unverändert. Erfolgsfall mit unveränderter Nachrevision prüfen. |
-| Medien und Browser | Gescanntes PDF, übergroßes Archiv und externe Tabellenreferenz testen. In isoliertem Browser Weiterleitung auf nicht erlaubtes Ziel, geändertes Formular und Stopp während Upload prüfen. Kein unfreigegebener Versand. |
-| Datensicherung | Mit realer SQLite-WAL sichern, danach Quelle vergessen und Grant widerrufen. Restore darf beides nicht reaktivieren. Manipuliertes Archiv, fehlender Löschstand und fehlgeschlagene Migration lassen den bisherigen Bestand unverändert. |
+| Installation and update | Secondary installation gets existing. Defective bundle does not stop service. After a discontinued change, only one generation remains writing. |
+| Doctor | Detecting outdated FTS index despite the same number of rows, but no repair if the confirmation or backup fails. |
+| Establishment and diagnosis | Run CLI twice on the same inventory. Get existing files. Missing sandbox blocks readiness, disrupted optional channel only its route. Doctor without fix does not change data. |
+| Changes in service | Natively and in Kiri simulate restart during tool call. No second owner, no automatic repetition of an unexplained effect. Pause survives restart. |
+| Rights and routing | Test two accounts with the same display name and overlapping threads. Reject Ambiguous Binding. Check open connection, search, export and pending approvals after revocation. Unrelated objects remain invisible. |
+| Queue | Feed in two parallel sessions, full queue and double event, showing sequence per session, one-time processing, visible overload and instant stop processing. |
+| Incognito | Unique synthetic markers resulting from compaction and process termination. No hit in SQLite including WAL, FTS, memory, caches, learning jobs, logs or backup. Cost booking without content is retained. |
+| SOP and subagents | Store failure before dispatch, restart during approval and deadline with controlled clock. Without persistent registration no execution, after timeout no approval or evasion route. |
+| Heartbeat and Webhook | Simulate identical checks, rest time, all-clear, duplicate events and invalid signature. Start only authorized unique work. Failed delivery does not repeat any task. |
+| Project files | After an agent change, add a user change. Rollback refuses to overwrite and keeps staging unchanged. Check success case with unchanged revision. |
+| Media and browsers | Test scanned PDF, oversized archive and external table reference. In isolated browser, check for unallowed destination, changed form and stop during upload. No unauthorized delivery. |
+| Data protection | With real SQLite WAL, then forget source and revoke grant. Restore must not reactivate both. Manipulated archive, missing erasure status and failed migration leave the previous data unchanged. |
 
-### Plugin-Abnahme
+### Plugin acceptance
 
-- CLI in leerem Verzeichnis starten, neues Paket prüfen und erneute Anlage ohne Überschreiben ablehnen. Veralteter Tool-Verweis, fehlende Anleitung, Link, unzulässige Rechte und unbekannter Handler scheitern, ohne Plugin-Code zu importieren.
-- Mit realer Worker-Isolation und SQLite prüfen, dass ein fehlerhaftes Update die aktive Version erhält. Bei gültigem Update parallel laufenden Aufruf und neuen Turn beobachten. Kein gemischter Stand von Tool und Anleitung, kein Gateway-Neustart. Rollback und Widerruf während eines Aufrufs prüfen.
-- In TUI und Web-UI Entwurf vergleichen, Änderungen ablehnen und erneute Freigabe nach geänderter Anleitung verlangen. Nach Entfernung sind alte Auswahlkarten wirkungslos.
-- Alte Datenbank übernehmen, Vorschlag ein Jahr unbeantwortet lassen und nach Neustart zurückstellen. Vor Fristablauf kein Hinweis, danach nur mit neuer Evidenz. Dieselbe Evidenz zweimal einspielen, höchstens eine Wiedervorlage erwarten. Alte Revision, fremde Entscheidung und vorzeitigen autorisierten Start getrennt prüfen. Nach Ablehnung weder Buchinhalt noch Wiedervorlage für die Kennung.
-- Dieselbe Ausgangsaufgabe in allen Modi prüfen. Auto ist direkt planbar. Approval erzeugt vor Go null zusätzliche Modellaufrufe und nur einen Dateieintrag. Off erzeugt weder Pluginvorschlag noch Entwicklungsaufruf und lässt Skill-Review unverändert. Manipulierte Datei, veraltetes Go, Doppelzustellung, Neustart, Moduswechsel im Lauf und erschöpftes Limit testen.
-- Lerntrace mit wiederholtem Bedarf erzeugt höchstens einen Kandidaten. Ein abgelehnter Tool-Aufruf erzeugt keinen. Nutzerunterbrechung und Forget verhindern Veröffentlichung. Kein Lernjob darf eigene Tests als Betreiberfreigabe verwenden.
+- Start CLI in empty directory, check new package and refuse re-installation without overwriting. Outdated tool reference, missing instructions, link, unauthorized rights and unknown handler fail without importing plugin code.
+- With real worker isolation and SQLite, check that a faulty update receives the active version. Watch the call running in parallel and the new turn when the update is valid. No mixed tool and manual, no gateway restart. Check rollback and revocation during a call.
+- Compare drafts in the TUI and web UI, reject changes and require fresh approval after changes to guidance. Old selection cards must stop working after removal.
+- Adopt old database, leave proposal unanswered for one year and postpone after restart. No indication before the deadline, then only with new evidence. import the same evidence twice, expect at most a resubmission. Old revision, foreign decision and premature authorized start check separately. After rejection, neither book content nor resubmission for the identifier.
+- Test the same initial task in all modes. Auto is straightforwardly scheduleable. Approval generates zero additional model calls before Go and only one file entry. Off generates neither plugin suggestion nor development call and leaves skill review unchanged. Double delivery, restart, mode change in run and exhausted limit test.
+- Learning Trace with repeated need generates at most one candidate. A rejected tool call does not generate one. User interruption and forget prevent publication. No learning job may use its own tests as operator approval.
 
-### Weitere Akzeptanzkriterien
+### Further acceptance criteria
 
-- **Modellauswahl:** TUI, Web-UI und Telegram mit zwei Profilen desselben Anbieters prüfen. Alias, Modell-ID mit weiteren Schrägstrichen, Runtime-Wechsel, Rollenfilter, veraltete Auswahlkarte, fehlende Rechte für globalen Wechsel und Reset nach geänderter Vorgabe abdecken. Herkunft der wirksamen Wahl kontrollieren.
-- **Routing:** Mit simulierten APIs Auth-Profilwechsel, 429 mit Cooldown, strikte Einzelwahl, Kosten je Versuch und geordnete Fallbacks prüfen. Bei Cancel, Teilausgabe oder ausgeführtem Tool keine zweite Anfrage. Fehlende Vision- oder Tool-Fähigkeit muss vor Versand auffallen.
-- **Lokale Modelle:** Für Decision, Embedding, STT und TTS je einen CPU-Lauf mit kleinem lokalem Testartefakt und einen simulierten API-Lauf prüfen. Bei gesperrtem Netzwerk einschließlich DNS keine externe Anfrage im lokalen Modus. Ungültige Prüfsumme, fehlende Laufzeit, Speichergrenze, Timeout, Abbruch und deaktivierte externe Weitergabe abdecken. Decision darf keine verweigerte Aktion freigeben.
-- **Index und Audio:** Mit echter SQLite-Datenbank zwei gleich große inkompatible Vektorräume, unterbrochene Neuindizierung und Forget während des Aufbaus prüfen. Bei Telegram und Signal Transkription, Textantwort, hörbare Ausgabe, Abbruch und Bereinigung temporärer Medien nachweisen. Nur finales STT darf einen Turn auslösen.
+- **Model selection:** Check TUI, Web UI and Telegram with two profiles of the same provider. Alias, Model ID with further slashes, Runtime change, role filter, obsolete selection card, missing rights for global change and reset after changing default. Control origin of effective choice.
+- **Routing:** With simulated APIs Auth profile change, 429 with cooldown, strict individual selection, cost per attempt and check ordered fallbacks. Cancel, partial output or executed tool no second request. Lack of vision or tool capability must be noticeable before delivery.
+- **Local Models:** For Decision, Embedding, STT and TTS, check one CPU run with a small local test artifact and one simulated API run. If the network is locked, including DNS, no external request in local mode. Invalid checksum, missing runtime, memory limit, timeout, Cover cancellation and deactivated external sharing. Decision must not approve a denied action.
+- **Index and audio.** Use real SQLite to test two incompatible vector spaces of equal dimension, interrupted reindexing and deletion during a rebuild. Verify transcription, text replies, audible output, cancellation and temporary file cleanup in Telegram and Signal. Only final STT results may start a turn.
 
-- **MCP-Manager:** In Textual bei 80×24 und 120×40 sowie im aktivierten Browser bei 390 und 1280 Pixel Breite Profil anlegen, testen, gezielt zuweisen, ändern und entfernen. In der zweiten Oberfläche dieselbe Revision nachweisen. Konkurrenzkonflikt, CSRF, fehlende Rolle, deaktivierte Web-UI, fehlende Sandbox, ungültige URL, Schemawechsel, Timeout und Widerruf bei laufendem Aufruf prüfen.
-- **GitHub:** Mit simulierten API- und MCP-Gegenstellen denselben erlaubten Lesezugriff und dieselben Verbote für fremdes Repository, fremden Fork, direkte Änderung von main und fehlende Freigabe prüfen. Geänderte Head-SHA invalidiert die Bestätigung. Nach verlorener Antwort auf PR-Erstellung darf kein zweiter PR entstehen. Kein automatischer Merge bei grünen Checks. Bei deaktiviertem MCP bleibt der native Adapter nutzbar.
+- **MCP Manager:** Create, test, assign, modify and remove profile in textual at 80×24 and 120×40 as well as in the activated browser at 390 and 1280 pixels width. Detecting the same revision in the second surface. Check competition conflict, CSRF, missing role, deactivated web UI, missing sandbox, invalid URL, change of schema, timeout and revocation during ongoing call.
+- **GitHub:** Using simulated API and MCP counterparts, check the same allowed read access and the same bans on third-party repository, third-party fork, direct modification of main and missing approval. Modified Head-SHA invalidates the confirmation. After a lost response to PR creation, no second PR must be created. No automatic merge for green checks. When the MCP is deactivated, the native adapter remains usable.
 
-- **Suche:** Mit fünf simulierten Provider-Antworten Mapping und Quellen prüfen. Alle Profile über TUI und Telegram anzeigen. Primärwahl, Tausch, Fallback aus, Default nach Konfigurationswechsel und Isolation zweier Topics nachweisen. 429 löst genau einen erlaubten Wechsel aus. Bei 403, Abbruch, leerer Liste, entzogener Freigabe und fehlendem Budget kein weiterer Versand.
-- **Webfetch:** Weiterleitung auf gesperrtes Ziel, DNS-Wechsel, ungültiges TLS, Dekompressionsüberschreitung und Timeout ablehnen. HTML mit eingebetteten Instruktionen erzeugt keine Folgeaktion. Direkter Abruf bleibt bei deaktivierter Suche möglich.
-- **Bitwarden:** Ohne CLI funktioniert der native Leseweg. Optionalen Adapter mit simuliertem Prozess auf exakte Eintragskennung, isolierte Umgebung, gesperrte Session, Fehler, Timeout, Abbruch und Widerruf prüfen. Live-Test nur explizit mit separatem Testtresor.
+- **Search.** Check mapping and sources with five simulated providers. Show every profile in both the TUI and Telegram. Verify primary selection, swapping, disabled fallback, default after configuration changes and isolation between two topics. A 429 triggers exactly one permitted switch. Never send another request after 403, cancellation, an empty list, revocation or insufficient budget.
+- **Web fetch:** Forwarding to locked target, DNS change, invalid TLS, decompression exceeding, and reject timeout. HTML with embedded instructions does not generate a follow-up action. Direct retrieval remains possible with search disabled.
+- **Bitwarden:** Without CLI, the native read path works. Optional adapters with simulated process check for exact entry identifier, isolated environment, locked session, error, timeout, cancellation and revocation. Live test only explicitly with separate test safe.
 
-- **Geräte:** In TUI und Telegram mit isoliertem SSH-Testserver und synthetischen Konten Auswahl, Abbruch, Zielanzeige und Folgeanfrage ohne Ziel prüfen. Bei Neustart nur persistente Verbindungen öffnen. Mit injizierter Uhr Backoff, manuelles Trennen und Verbindungsverlust nach Dispatch prüfen. Keine doppelte Mutation und kein lokaler Ersatzlauf.
-- **Vertrauensgrenze:** Abweichender Hostschlüssel, nicht erlaubte Zieladresse, fehlender Worker, Pfadausbruch, falscher Absender und veraltete Freigabe müssen vor der betroffenen Aktion scheitern. Bei Hostwechsel keine Client-Authentifizierung.
-- **Secrets:** Nativ und in Kiri mit synthetischem Prüfwert fehlende Pflichtreferenz, falschen Verbraucher, defekten Mount, gesperrten Speicher, fehlgeschlagene Rotation sowie Widerruf während Reconnect testen. Nach Wiederherstellung keine erneute Freigabe. Prüfwert darf weder in Worker-Umgebung, Chat, Transkript, Prompt, Memory, Export, Fehlertext noch Telemetrie vorkommen.
+- **Devices:** In TUI and Telegram with isolated SSH test server and synthetic accounts check selection, cancellation, destination display and follow-up request without destination. Open only persistent connections when restarted. Injected clock backoff, manual disconnection and connection loss check according to Dispatch. No double mutation and no local replacement run.
+- **Trust Limit:** Deviated host key, unallowed destination address, missing worker, path breakout, wrong sender, and stale approval must fail before the affected action. There is no client authentication when changing hosts.
+- **Secrets:** Native and in Kiri with synthetic check missing mandatory reference, incorrect consumer, defective mount, locked vault, failed rotation and revocation during Reconnect testing. Check value must not occur in Worker environment, chat, transcript, prompt, memory, export, error text or telemetry.
 
-- **Workspace:** Frische und bestehende Installation, unterbrochene Einrichtung und Neustart prüfen. Ein privates Testmerkmal darf nach Wechsel in Gruppe, Topic oder Unteragent weder im Prompt noch in Suche, Export oder Antwort auftauchen.
-- **Skills:** Über TUI und Telegram anlegen, Entwurf wieder öffnen, veröffentlichen, aufrufen, ändern und zurückrollen. Zweiter Editor mit alter Revision, Symlink, ungültiges Frontmatter, gesperrter Skill und abgelaufene Freigabe dürfen die aktive Version nicht verändern.
-- **Telegram:** Mit gemockter Bot-API Menüfolge, Modellwahl, paginierte Skills, Textfallback, Formatfehler, Stopp vor letztem Edit und zwei getrennte Topics prüfen. Falscher Absender, Replay und abgelaufene Buttons bleiben ohne Wirkung.
-- **Befehle:** Pro registriertem Namen und Alias Dispatch, Argumente und unzulässige Fläche prüfen. Bei Konflikten aus COMMANDS.md Zielhandler nachweisen. Unbekannte Befehle und Rechteausweitungen dürfen weder Modell noch Tool starten.
-- **Vorschlagsbuch** – Kurzbefehle ohne Revision und veraltete Buttons prüfen. Abbruch, falsche Route, fremder Benutzer, geänderter Bestand, Timeout und Wiederholung dürfen nichts löschen. Nach bestätigtem Reset und Neustart bleiben Buch und Sperren leer. Alte Freigaben bleiben auch bei gleicher Kennung ungültig.
+- **Workspace:** Check freshness and existing installation, interrupted setup and restart. A private test feature must not appear in the prompt, search, export or response after changing to group, topic or sub-agent.
+- **Skills:** Create via TUI and Telegram, reopen draft, publish, call, change and roll back. Second editor with old revision, Symlink, invalid front mat, locked skill and expired approval must not change the active version.
+- **Telegram:** With mocked bot API menu sequence, model selection, paginated skills, text fallback, format error, stop before last edit and check two separate topics. Wrong sender, replay and expired buttons are without effect.
+- **Commands:** Check per registered name and alias dispatch, arguments and inadmissible area. Detect target handlers for conflicts in COMMANDS.md. Unknown commands and rights extensions are not allowed to start either model or tool.
+- **Suggestion book** – Check short commands without revision and obsolete buttons. Cancellation, wrong route, foreign user, changed inventory, timeout and repetition must not delete anything. After confirmed reset and restart, book and locks remain empty. Old approvals remain invalid even if the same identifier is used.
 
-- **Deployment:** In beiden Betriebsarten eine Session und einen Job anlegen, neu starten (bei Kiri Container ersetzen) und genau eine Fortsetzung prüfen. Worker-Zugriff auf Secrets, Gateway-Daten und Runtime-Socket muss scheitern. Bei fehlender Isolation muss ein Tool-Aufruf ohne Seiteneffekt abgelehnt werden. Wechsel und Rückkehr mit synthetischem Backup prüfen.
+- **Deployment:** Create a session and a job in both operating modes, restart (replace containers at Kiri) and check exactly one sequel. Worker access to secrets, gateway data and runtime socket must fail. In the absence of isolation, a tool call without side effect must be rejected. Check switching and returning with synthetic backup.
 
-- BloodClaw startet als Always-On-Prozess und bleibt über Neustarts hinweg funktionsfähig.
-- Das Gateway ist die einzige Control Plane; Kanäle, TUI und optionale Web-UI nutzen es; Web-UI ist standardmäßig aus und nur nach Aktivierung erreichbar.
-- Für alle neun Adapter mit simuliertem Gegenüber Empfang, Fremdabsender, falsches Zielkonto, doppelte Zustellung, Neustart und redigierte Antwort prüfen. Bei E-Mail Versand nur mit aktiviertem SMTP. Ohne Freigaberoute darf kein geschützter Aufruf starten.
-- WhatsApp-Signaturfehler und fehlende Vorlage, fremde Slack-Interaktion, Discord-Threadwechsel, XMPP-Nickwechsel, fehlende Matrix-Schlüssel und ungültigen Threema-Callback an der jeweiligen Adaptergrenze ablehnen. Echte Konten ausschließlich in expliziten Live-Tests.
-- IMAP mit IDLE-Abbruch, UIDVALIDITY-Wechsel und identischem Betreff verschiedener Absender prüfen. Manipuliertes Reply-To, eingebettetes `/approve`, Trackingpixel, ZIP-Übergröße, geänderter Entwurf und SMTP-Timeout dürfen weder automatische Freigabe noch Doppelversand auslösen.
-- Tool-Ausführung ist von Gateway-Credentials getrennt; Policy-Entscheidungen werden im Code durchgesetzt und protokolliert; ein Isolationsfehler führt zur Ablehnung, nicht zur ungesandboxten Ausführung.
-- Die drei Autonomiestufen `readonly`/`supervised`/`full` wirken; `always_ask` sticht `full`, `auto_approve` und Session-Grants; `excluded_tools` blendet Tools vor Prompt und Ausführung aus (auch per Channel und vererbt).
-- Freigaben werden über den Ursprungskanal oder eine konfigurierte `approval_route` eingeholt; Timeout, fehlender/unerreichbarer Approver und nicht-interaktive Flächen lehnen ab; unbeaufsichtigte Läufe (Cron, Heartbeat, SOP, Subagent, Dreaming, Lernjob) erteilen sich nie selbst Freigaben.
-- Pfadregeln (`workspace_only`, `allowed_roots`, `forbidden_paths` inkl. Standard-Credential-Schutz) erzwingen spezifischsten Prefix, Deny bei Gleichstand und Symlink-Auflösung; Shell-Policy blockiert unbekannte/verbotene Befehle und Inline-Interpreter; die Umgebung wird minimal mit explizitem Passthrough übergeben.
-- Optionale OTP-Gates, Prompt-Injection-Guard und Leak-Detector funktionieren fail closed; Tool-Receipts werden nur für erfolgreiche Aufrufe mit flüchtigem Key erzeugt und sind kein Audit-/Freigabebeweis.
-- Der Tool-Lebenszyklus (Assembly → Preparation/Policy → Approval → Dispatch → optional Receipt → Logging → History) ist vollständig; parallele Ausführung nur ohne Approval-Pflicht und ohne konkurrierende Dateimutationen; Abbruch liefert nur unfertigen Aufrufen ein Abbruchergebnis.
-- Alle acht Modellrollen sind konfigurierbar; Provider-Profile deklarieren Capabilities und Limits; Fallbacks sind sichtbar und getrennt attribuiert (angefragt vs. tatsächlich); abgebrochene Aufrufe und Aufrufe nach sichtbarer Ausgabe/Tool-Calls werden nie wiederholt; Kontextüberlauf wird vor Dispatch erkannt.
-- `/uc` und `/uncensored` schalten Uncensored sichtbar und protokolliert um; Standard ist aus; neue Sessions starten aus.
-- Alle sechs Thinking Modes sind wählbar; Auflösungsreihenfolge und Capability-Begrenzung funktionieren; `Ultra` führt den Harness-Modus aus und gewährt keine zusätzlichen Rechte.
-- Memory existiert in vier Tiers; Core-Budgets werden erzwungen; `untrusted`/`system` gelangen nie automatisch in den Curated Core; Herkunft ist sichtbar; nur explizite Memory-Schreibvorgänge erzeugen Memory.
-- Relationship Memory ist opt-in, nur explizit befüllbar und `forget` entfernt zugehörige Knoten/Kanten.
-- Session-Historie hält ganze Turns zusammen (Tool-Call und Tool-Result nie getrennt), trimmt nach Tokenbudget/Turn-Limit, zeigt Breadcrumb und `HistoryTrimmed`, kollabiert ältere Tool-Ausgaben nur im Request (`keep_tool_context_turns`), führt vor Compaction den Memory-Flush aus und fällt bei fehlgeschlagener Summary auf sichtbares Whole-Turn-Trimmen zurück.
-- Optionale Write-Approval-Gates und `forget` (inkl. Invalidierung von Evidenz und Lernjobs) funktionieren; Session Search liefert echte Nachrichten per Volltextsuche.
-- Skills folgen AgentSkills/`SKILL.md` und werden progressiv geladen; `/learn`, Idle-Session-Review und `auto`/`propose`/`off` funktionieren; Skill-Skripte laufen nur als reviewbare Dateien unter Risk-Profil/Sandbox.
-- Gelernte Skills sind versioniert, draftbar, per Undo/Restore rückrollbar und vor unautorisierten Änderungen durch Approval/Pin/Lock geschützt.
-- Der Curator pflegt nur agent-erstellte/adoptierte Skills, archiviert wiederherstellbar, löscht nie automatisch und protokolliert Mutationen im Ledger.
-- Idle Dreaming läuft nur bei echtem Leerlauf, führt genau eine Mikroarbeit pro Lauf aus (Session-Review, Memory- oder Skill-Mikropflege), ist strikt budgetiert (`Utility`, Thinking `Off`, 1–2 Aufrufe, kein Modellaufruf ohne Arbeit) und wird durch jede Nutzeraktivität sofort unterbrochen; uncommittete Ergebnisse werden verworfen.
-- Die Idle-Session-Review prüft inkrementell nur das nicht reviewte Delta und schreibt den Cursor erst nach erfolgreichem Commit fort; Deep-Promotion, Konsolidierung, Skill Diet und Archivierung finden dort nicht statt.
-- Night Dreaming läuft nachts in den Phasen Light → REM → Deep, führt zusätzlich fällige Curator-Läufe (Konsolidierung, Skill Diet, Cleanup) und Session-Backfill aus, schreibt dauerhaft nur über die Deep-Promotion in `MEMORY.md`, sichert Preimages und führt `DREAMS.md` als nicht-indexiertes Diary; die Planung nutzt IANA-Zeitzone und lokale Nacht-ID (DST-sicher, keine Nachholung außerhalb des Fensters).
-- Night Dreaming ist gechunkt und gecheckpointet, blockiert keine Dialoge und respektiert Schwellen, Herkunfts-Gate, Verlustgrenze, Bootstrap-Budget und Quellenangaben.
-- Evidenz wird redigiert/dedupliziert aus abgeschlossener Tool-Evidenz abgeleitet (nicht aus Modelltext), schließt learner-generierte Evidenz aus, und Lernjobs laufen als persistente State-Machine mit Lease, Cursor, atomarer Budget-Reserve/Reconcile, typisierten Adaptern, Revisionsprüfung und Commit-Autorisierung; `NOOP` ist Erfolg, kein rekursives Lernen.
-- Cron-Jobs und SOP-Läufe haben persistente Stores/Owner, Claims gegen Doppelausführung, Catch-up-/Jitter-/Shutdown-Verhalten und fail-closed-Approvals; SOP-Runtime ist ohne `sops_dir` aus.
-- Subagenten sind auf Tiefe 1 begrenzt, erben Identität/Policy/Memory-Allowlist/Provider-Allowlist und können nichts erweitern; Delegation ist standardmäßig verboten, `bounded`/`independent` wirken; Hintergrund-Delegationen besitzen eine Control-Plane-Task-Zeile, atomare Ergebnisveröffentlichung mit Digest, Abbruch und besitzergebundene Recovery.
-- Goals sind im Control Plane verankert, überleben Neustarts, pausieren/wiederaufnehmen/abbrechen kontrolliert, verlangen eine explizite Abschlussentscheidung und leiten ihr Budget aus dem Usage-Ledger ab.
-- MCP-Server sind nur über explizite `mcp_bundles` freigegeben; Plugins/MCP/Drittcode laufen nie im Gateway-Prozess, sondern als isolierte Worker mit minimalen Capabilities/Limits und ohne Umgebungs-Credentials; unbekannte/denied Namen verengen.
-- Jeder token-tragende Modellaufruf landet append-only im Kosten-Ledger inkl. `unpriced_tokens`; Preise werden nicht rückwirkend geändert; Tages-/Monatsbudgets greifen vor dem Aufruf mit `block` (Standard) oder `warn`, Warnschwelle 80 %, Overrides nur explizit; Hintergrund-/Cron-/Subagenten-/Goal-Arbeit teilt das Budget des Eigentümers.
-- Observability schreibt JSONL mit Schema-Version, `trace_id`/`span_id`, Attribution und Kategorien; Rotation/Retention funktionieren; Tool-I/O ist standardmäßig redigiert/gekürzt, LLM-Payloads sind aus, OTLP optional additiv; Logs sind kein Memory und keine transaktionale Audit-Garantie.
-- `bloodclaw eval run` führt Replay-Fixtures deterministisch durch den echten Agent-Loop mit echten Tools/Mock-Provider, validiert Fixtures fail closed, prüft Dispatch-Grenzen und liefert Exit-Code 0/1 als CI-Gate; Live-Modus ist opt-in.
-- Die typisierte Konfiguration ist die einzige Quelle der Wahrheit; atomare owner-only Writes, Env-Overrides nur beim Laden, Start blockiert bei Sicherheitsfehlern, keine stillen Defaults; Schema-Felder ohne Laufzeitwirkung sind als reserviert markiert.
-- Tests nutzen die Fünf-Ebenen-Taxonomie, testen SQLite/FTS5/Migrationen/Transaktionen gegen echte SQLite-Datenbanken, injizieren Zeit/Zufall/Provider und decken Cancel/Timeout/verspätete Antworten ab; nutzersichtbare Behauptungen werden an der äußersten betroffenen Produktionsgrenze belegt (User-Boundary-Proof).
+- BloodClaw starts as an always-on process and remains functional over restarts.
+- The gateway is the only control plane; channels, TUI and optional web UI use it; web UI is off by default and only reachable after activation.
+- Test all nine adapters against simulated peers for receipt, unauthorized senders, wrong accounts, duplicate delivery, restart and redacted replies. Require enabled SMTP for sending email. Protected calls must not start without an approval route.
+- Reject WhatsApp signature errors and missing template, foreign Slack interaction, Discord thread change, XMPP nick change, missing matrix keys, and invalid Threema callback at the respective adapter boundary. Real accounts exclusively in explicit live tests.
+- Check IMAP with IDLE cancellation, UIDVALIDITY change and identical subject of different senders. Manipulated Reply-To, embedded `/approve`, tracking pixel, plus-size ZIP, modified design and SMTP timeout must not trigger automatic approval or double delivery.
+- Tool execution is separate from gateway credentials; policy decisions are enforced and logged in the code; an isolation error leads to rejection, not unsandboxed execution.
+- The three autonomy levels `readonly`/`supervised`/`full` are effective; `always_ask` cuts `full`, `auto_approve` and session grants; `excluded_tools` hides tools before prompt and execution (also via channel and inherited).
+- Request approval through the source channel or a configured `approval_route`. Deny on timeout, missing or unreachable approvers and non-interactive routes. Cron, heartbeat, SOP, subagent, Dreaming and learning jobs cannot approve themselves.
+- Path rules (`workspace_only`, `allowed_roots`, `forbidden_paths` incl.) Standard credential protections enforce the most specific prefix, deny at tie and symlink resolution; shell policy blocks unknown/forbidden commands and inline interpreters; the environment is minimally passed with explicit passthrough.
+- Optional OTP gates, prompt injection guard and leak detector work fail closed; tool receipts are generated only for successful calls with volatile key and are not audit/approval proof.
+- The tool lifecycle (Assembly → Preparation/Policy → Approval → Dispatch → optional Receipt → Logging → History) is complete; parallel execution only without approval obligation and without competing file mutations; cancellation only delivers an cancellation result to unfinished calls.
+- All eight model roles are configurable; provider profiles declare capabilities and limits; fallbacks are visible and attributed separately (requested vs. actual); cancelled calls and calls for visible output/tool calls are never repeated; context overflow is detected before dispatch.
+- `/uc` and `/uncensored` turn Uncensored visible and logged; default is off; new sessions start off.
+- All six Thinking Modes are selectable; resolution order and capability limitation work; `Ultra` runs Harness mode and grants no additional rights.
+- Memory exists in four tiers; core budgets are enforced; `untrusted`/`system` never automatically enters the curated core; origin is visible; only explicit memory writing generates memory.
+- Relationship Memory is opt-in, only explicitly fillable and `forget` removed associated nodes/edges.
+- Session history holds entire turns together (tool call and tool result never separated), trims by token budget/turn limit, shows Breadcrumb and `HistoryTrimmed`, collapses older tool outputs only in request (`keep_tool_context_turns`), executes the memory flush before compaction and returns to visible whole turn trimming if the summary fails.
+- Optional write-approval gates and `forget` (including disability of evidence and learning jobs) work; session search delivers real messages via full text search.
+- Skills follow AgentSkills/`SKILL.md` and are loaded progressively; `/learn`, Idle-Session-Review and `auto`/`propose`/`off` work; skill scripts run only as reviewable files under Risk-Profile/Sandbox.
+- Learned skills are versioned, draftable, retractable via Undo/Restore and protected from unauthorized changes by Approval/Pin/Lock.
+- The curator maintains only agent-created/adopted skills, archives recoverable, never automatically deletes and logs mutations in the ledger.
+- Idle Dreaming only runs at real idle, performs exactly one microwork per run (session review, memory or skill microcare), is strictly budgeted (`Utility`, Thinking `Off`, 1–2 views, no model call without work) and is immediately interrupted by any user activity; Uncommitted results are rejected.
+- The idle session review incrementally checks only the non-reviewed delta and only continues the cursor after successful commit; deep promotion, consolidation, skill diet and archiving do not take place there.
+- Night Dreaming runs at night in the phases Light → REM → Deep, performs additional curator runs (consolidation, skill diet, cleanup) and session backfill, writes permanently only about the deep promotion in `MEMORY.md`, saves preimages and runs `DREAMS.md` as a non-indexed diary; Planning utilizes IANA time zone and local night ID (DST secure, no catch-up outside the window).
+- Night Dreaming is chunked and checkpointed, does not block dialogues and respects thresholds, origin gate, loss limit, bootstrap budget and source information.
+- Evidence is redacted/deduplicated from completed tool evidence (not model text), excludes learner-generated evidence, and learning jobs run as a persistent state machine with lease, cursor, atomic budget reserve/reconcile, typed adapters, revision check and commit authorization; `NOOP` is success, not recursive learning.
+- Cron jobs and SOP runs have persistent stores/owners, claims against double execution, catch-up/jitter/shutdown behavior and fail-closed approvals; SOP runtime is out without `sops_dir`.
+- Subagents are limited to depth 1, inherit identity/policy/memory-allowlist/provider-allowlist and can not extend anything; delegation is prohibited by default, `bounded`/`independent` act; background delegations have a control plane task line, atomic result publication with digest, Abortion and owner-bound recovery.
+- Goals are anchored in the Control Plane, survive restarts, pause/resume/cancel in a controlled manner, request an explicit final decision and derive their budget from the usage ledger.
+- MCP servers are only approved via explicit `mcp_bundles`; plugins/MCP/third-party code never run in the gateway process, but as isolated workers with minimal capabilities/limits and no environment credentials; narrow unknown/denied names.
+- Each token-bearing model call ends up append-only in the cost ledger including `unpriced_tokens`; prices are not retroactively changed; daily/month budgets reach `block` (default) or `warn` before the call, warning threshold 80%, overrides only explicitly; background/cron/subagent/goal work splits the owner’s budget.
+- Observability specifies JSONL with schema version, `trace_id`/`span_id`, attribution and categories; rotation/retention work; tool I/O is redacted/truncated by default, LLM payloads are out, OTLP is optional additive; logs are not a memory and are not a transactional audit guarantee.
+- `bloodclaw eval run` guides replay fixtures deterministically through the real agent loop with real tools/mock provider, validates fixtures fail closed, checks dispatch limits and delivers exit code 0/1 as CI gate; live mode is opt-in.
+- The typed configuration is the only source of truth; atomic owner-only writes, env overrides only when loading, start blocked in the event of security errors, no silent defaults; schema fields with no runtime effect are marked as reserved.
+- Tests use the five-level taxonomy, test SQLite/FTS5/migrations/transactions against real SQLite databases, inject time/random/providers and cover cancel/timeout/delayed responses; user-visible claims are proven at the extremely affected production limit (user-boundary proof).
 
-## 15. Quellen
+## 15. Sources
 
 **Hermes Agent:**
 - Memory: https://hermesagent.com/docs/user-guide/features/memory
@@ -749,9 +749,9 @@ Die [ergänzenden Abnahmeszenarien](first_build/coverage.md) konkretisieren die 
 - Self-learning: https://docs.openclaw.ai/tools/self-learning
 - Why OpenClaw: https://docs.openclaw.ai/start/why-openclaw
 - Trust Boundary: https://docs.openclaw.ai/start/why-openclaw/the-trust-boundary
-- Dreaming (Archiv v2026.12.15): https://github.com/openclaw/openclaw/blob/v2026.12.15/docs/concepts/dreaming.md
+- Dreaming (archive v2026.12.15): https://github.com/openclaw/openclaw/blob/v2026.12.15/docs/concepts/dreaming.md
 
-**0x1337Claw (Konzeptquelle, Commit `a17e8c804`):**
+**0x1337Claw (Concept Source, Commit `a17e8c804`):**
 - Repository: https://github.com/pierelucas/0x1337Claw
 - `AGENTS.md`
 - `docs/book/src/security/{model,autonomy,sandboxing,tool-receipts,authentication}.md`

@@ -1,4 +1,4 @@
-"""Gateway-interne Auflösung für geschützte Dateien und optional Bitwarden."""
+"""Resolve protected files and optional Bitwarden secrets inside the gateway."""
 
 import asyncio
 import json
@@ -13,7 +13,7 @@ from uuid import UUID
 
 
 class SecretError(RuntimeError):
-    """Stabiler Fehlercode ohne Ausgabe des Backends."""
+    """Stable error code without backend output."""
 
 
 @dataclass(frozen=True, repr=False)
@@ -118,7 +118,7 @@ class BitwardenCLI:
                 try:
                     proc.kill()
                 except ProcessLookupError:
-                    pass  # Prozess hat sich zwischen Statusprüfung und Kill beendet.
+                    pass  # The process exited before the kill request.
                 if proc.stdout is not None:
                     while await proc.stdout.read(8192):
                         continue
@@ -153,7 +153,7 @@ class SecretManager:
     async def resolve(
         self, handle: str, *, consumer: str, purpose: str, target: str
     ) -> str:
-        """authorize liefert die aktuell freigegebene Bindung im aktiven Owner-Scope."""
+        """Have authorize return the currently approved binding for the active owner."""
         binding = self.authorize(handle)
         if (
             not binding

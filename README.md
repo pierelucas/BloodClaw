@@ -1,61 +1,56 @@
 <div align="center">
   <img src="assets/bloodclaw.png" width="154" alt="BloodClaw — a crimson B shaped by three claws">
   <h1>BloodClaw</h1>
-  <p><strong>An always-on agent that learns between conversations.</strong></p>
-  <p><a href="ARCHITECTURE.md">Architecture</a> · <a href="DESIGN.md">Product design</a> · <a href="BUILD_PLAN.md">Implementation plan</a> · <a href="CONTRIBUTING.md">Contributing</a></p>
+  <p><strong>A Python agent designed to learn between conversations.</strong></p>
+  <p><a href="#try-the-offline-prototype">Quick start</a> · <a href="DESIGN.md">Design</a> · <a href="ARCHITECTURE.md">Architecture</a> · <a href="COMMANDS.md">Commands</a> · <a href="CONTRIBUTING.md">Contributing</a></p>
 </div>
 
-> **Design stage** · This repository contains the specification, project checks, a plugin SDK preview and a standalone [secret manager adapter](integrations/secret_manager.py) for protected files and optional Bitwarden CLI reads. There is no runnable agent, installation package or container image yet.
+**Early development · Python 3.12+ · SQLite with FTS5**
 
-## What happens between messages?
+You can run the agent loop against scripted conversations, inspect gateway state and create plugin drafts today. The always-on service, live chat channels, learning pipeline and deployment tooling are still in development.
 
-Imagine correcting the way your agent prepares a weekly report. BloodClaw is designed to keep the correction connected to its source, propose a reusable skill change and let you roll it back.
+## Try the offline prototype
 
-| When | What BloodClaw is designed to do |
+From a checkout with [uv](https://docs.astral.sh/uv/) installed, run these commands at the repository root.
+
+```bash
+uv sync --locked
+uv run --locked bloodclaw eval run
+uv run --locked bloodclaw gateway --help
+```
+
+The [three trace fixtures](https://github.com/pierelucas/BloodClaw/tree/main/tests/fixtures/traces) cover a runtime query, a blocked file read and two tool calls. The replay uses the real turn loop with a scripted model and a single local tool. It needs no API key. Expect `3/3 fixtures passed`. Add `--format json` to the evaluation command for a machine-readable report.
+
+## What works today
+
+| Component | What you can inspect or run |
 | --- | --- |
-| During a conversation | Use a bounded memory snapshot, retrieve relevant sessions and ask before sensitive actions. |
-| While idle | Review one small piece of recent work within a token budget. A new message interrupts the review and invalidates late results. |
-| At night | Consolidate evidence, review aging skills and promote eligible memories during the Deep phase. Keep a recoverable copy before changes. |
+| [Gateway CLI](src/bloodclaw/cli.py) | Initialize a configuration, inspect readiness, pause, resume and run read-only diagnostics. |
+| [Tool dispatcher](src/bloodclaw/tools/dispatcher.py) | Follow policy checks and approval decisions through the tool lifecycle. |
+| [Model catalog](src/bloodclaw/models/catalog.py) | Explore roles and thinking levels alongside [routing](src/bloodclaw/providers/router.py) and [budget accounting](src/bloodclaw/usage/budget.py). |
+| [Secret manager](integrations/secret_manager.py) | Inspect the standalone adapter for protected files and optional Bitwarden CLI reads. |
+| [Plugin SDK preview](bloodclaw_plugin_sdk/README.md) | Create a draft and validate its manifest, handlers, tests and companion skill without loading the plugin. |
 
-## Who controls the tools?
+### Inspect a plugin
 
-A trusted gateway owns identity, policy, approvals and budgets. Isolated workers receive only the access needed for an approved task. A webpage cannot grant permission or promote its own text into trusted memory.
+```bash
+uv run --locked python -B -m bloodclaw_plugin_sdk check examples/plugins/word-count
+```
 
-The planned Textual terminal and optional web interface share that gateway with nine channels.
+Compare the [word counter](examples/plugins/word-count/main.py) with its [usage skill](examples/plugins/word-count/skills/word-count/SKILL.md). The check returns a content digest. Activating a plugin will require a separate review of the exact revision.
 
-- **Messaging** — Telegram, Signal, WhatsApp Business and Threema Gateway
-- **Team chat** — Slack and Discord
-- **Federated chat** — XMPP and Matrix
-- **Email** — IMAP for reading, with optional SMTP submission for approved replies
+The [proposal queue](integrations/plugin_development.py) supports three development modes. **Approval** keeps ideas in a private `PLUGIN_PROPOSALS.md` until the owner decides. **Auto** allows budgeted drafts. **Off** disables plugin suggestions and development while leaving skill learning independent. The [authoring guide](skills/plugin-author/SKILL.md) explains the workflow.
 
-Each account is enabled separately. Background jobs cannot approve their own requests.
+## Where BloodClaw is headed
 
-## Choose where each task runs
+Imagine correcting a weekly report. During the conversation, BloodClaw should record the source of the correction. **Idle Dreaming** can then propose a small skill update and yield immediately when you return. **Night Dreaming** reviews the evidence, consolidates eligible memories and keeps a copy for rollback.
 
-The design lets you pair a hosted chat model with a local ONNX classifier, a multilingual embedding model and offline speech recognition and synthesis. Each role can also use its own API. Local-only routes stay offline if a model fails. The [model catalog and routing specification](ARCHITECTURE.md) covers provider profiles, aliases, task overrides and ordered fallbacks.
+- **Workspace and skills.** Each owner and agent gets a private workspace, versioned skills and searchable history. Each plugin lives in one folder. Approved updates should reload code and guidance together without restarting the agent.
+- **Models and voice.** Choose separate local, self-hosted or API models for decisions, embeddings, transcription and speech. Local-only routes must stay local when a worker fails.
+- **Interfaces.** A Textual terminal and optional web UI share the gateway with Telegram, Signal, WhatsApp, Slack, Discord, XMPP, Matrix, Threema and email. IMAP reading and SMTP sending have separate permissions.
+- **Integrations.** Manage MCP servers, GitHub access and persistent SSH device profiles. Choose primary and fallback search providers separately from page retrieval.
+- **Operations.** Native and [Kiri](https://docs.runkiri.com/kiri-runtime/) deployments will separate the trusted gateway from isolated tool workers. Installation, updates, rollback and BloodClaw Doctor are [planned](first_build/tooling.md).
 
-## Plugin SDK preview
+## Project guide
 
-Each plugin ships with a companion skill explaining when to use its tools, how to call them and what to do if they fail. Explore the [word counter](examples/plugins/word-count/main.py), its [usage skill](examples/plugins/word-count/skills/word-count/SKILL.md) and the [authoring workflow](skills/plugin-author/SKILL.md). The [Python SDK preview](bloodclaw_plugin_sdk/README.md) creates and checks drafts. The [development policy](integrations/plugin_development.py) supports three modes. **Approval** queues a short proposal in `PLUGIN_PROPOSALS.md` before development, **Auto** allows budgeted drafts and **Off** keeps ordinary skill learning available without plugin suggestions. Approval is the default when plugins are enabled. Unanswered proposals stay in the book. You can defer them, approve them later or reject them permanently. A new reminder requires fresh evidence of need. The gateway, proactive delivery, model budget enforcement and live activation are still at the design stage.
-
-## Integrations
-
-The planned MCP manager in the terminal and optional web interface lets you test local or remote servers, inspect their tools and grant access per agent. A native GitHub connector covers repositories, issues, pull requests and Actions. It works independently of MCP. Both integrations start disabled.
-
-## Operating an always-on agent
-
-The [operations design](ARCHITECTURE.md#vergleich-der-betriebsfunktionen) covers account isolation, scheduled checks, read-only diagnostics and recovery after an interrupted task. File checkpoints protect project edits. A separate backup and restore process covers the agent’s persistent state.
-
-## Deployment targets
-
-| Native | [Kiri](https://docs.runkiri.com/kiri-runtime/) |
-| --- | --- |
-| Run the gateway as an unprivileged host service. A separate OS identity runs sandboxed tools. | Run the gateway and workers in separate containers. Only the gateway mounts persistent agent state. |
-
-Both paths target Python 3.12+, uv and SQLite with FTS5. If isolation fails, tool execution stops.
-
-## Explore the design
-
-The detailed specifications are in German. Start with [product behavior and acceptance criteria](DESIGN.md) and the [slash command catalog](COMMANDS.md), then follow the [data flows and trust boundaries](ARCHITECTURE.md). The design draws on OpenClaw, Hermes Agent and 0x1337Claw. Each specification lists its sources.
-
-For changes, read the [project rules](AGENTS.md) and [branch and worktree guide](CONTRIBUTING.md). Run `python3 .github/scripts/check.py` to check the documentation locally.
+Read the [product specification](DESIGN.md), [trust boundaries](ARCHITECTURE.md) and [command catalog](COMMANDS.md) for target behavior. The [project rules](AGENTS.md) and [contribution guide](CONTRIBUTING.md) apply to every change. English is the repository language. Only the temporary [roadmap](BUILD_PLAN.md) and [detailed build plan](first_build/README.md) remain in German.

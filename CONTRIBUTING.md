@@ -1,29 +1,29 @@
-# An BloodClaw mitarbeiten
+# Contributing to BloodClaw
 
-Vor Änderungen [AGENTS.md](AGENTS.md) lesen. Nach der Ersteinrichtung ist `main` der Integrationsbranch. Änderungen gehen per Pull Request nach `main`. Kein direkter Push, kein eigenmächtiger Merge.
+Read [AGENTS.md](AGENTS.md) first. Use English throughout the repository, including code comments, docstrings, examples, tests and pull requests. Only `BUILD_PLAN.md` and `first_build/` remain in German. Submit every change to `main` through a pull request. Never push directly or merge without authorization.
 
-## Branch-Namen
+## Branch names
 
-Pro Aufgabe einen Branch nach dem Muster `typ/kurze-beschreibung` verwenden. Englische Kleinbuchstaben, Ziffern und einzelne Bindestriche sind erlaubt. Genau ein Schrägstrich trennt Typ und Beschreibung. Die CI liest die gültigen Präfixe aus dieser Tabelle.
+Use one branch per task in the form `type/short-description`. Use lowercase English letters, digits and single hyphens with exactly one slash. CI reads the allowed prefixes from this table.
 
-| Präfix | Zweck | Beispiel |
+| Prefix | Purpose | Example |
 |---|---|---|
-| `feat/` | Funktion | `feat/idle-review` |
-| `fix/` | Fehlerbehebung | `fix/job-recovery` |
-| `security/` | Sicherheitskorrektur | `security/isolate-workers` |
-| `docs/` | Dokumentation | `docs/kiri-setup` |
-| `chore/` | Wartung | `chore/clean-assets` |
-| `refactor/` | Umbau ohne Verhaltensänderung | `refactor/tool-dispatch` |
-| `perf/` | Leistung | `perf/fts5-search` |
-| `test/` | Tests und Fixtures | `test/approval-timeout` |
+| `feat/` | New feature | `feat/idle-review` |
+| `fix/` | Bug fix | `fix/job-recovery` |
+| `security/` | Security fix | `security/isolate-workers` |
+| `docs/` | Documentation | `docs/kiri-setup` |
+| `chore/` | Maintenance | `chore/clean-assets` |
+| `refactor/` | Refactoring without behavior changes | `refactor/tool-dispatch` |
+| `perf/` | Performance | `perf/fts5-search` |
+| `test/` | Tests and fixtures | `test/approval-timeout` |
 | `ci/` | GitHub Actions | `ci/check-links` |
-| `build/` | Paketierung und Build | `build/python-wheel` |
+| `build/` | Packaging and builds | `build/python-wheel` |
 
-Vorbild sind die [Beitragsregeln von 0x1337Claw](https://github.com/pierelucas/0x1337Claw/blob/master/CONTRIBUTING.md). BloodClaw ist eigenständig und übernimmt keinen Fork-Synchronisationsprozess.
+These conventions draw on [0x1337Claw](https://github.com/pierelucas/0x1337Claw/blob/master/CONTRIBUTING.md). BloodClaw is independent and has no fork synchronization process.
 
 ## Worktrees
 
-Vor Beginn Branch, Worktrees, Remotes, Index und lokale Änderungen prüfen. Jede parallele Sitzung erhält einen eigenen Worktree außerhalb des Projektordners. Beispiel für eine neue Aufgabe aus dem Hauptverzeichnis des Klons
+Inspect your branch, worktrees, remotes, index and local edits first. Give each parallel session a separate worktree outside the project directory. Start from the root of your clone.
 
 ```bash
 git status --short --branch
@@ -34,7 +34,7 @@ git worktree add -b feat/idle-review ../BloodClaw-feat-idle-review origin/main
 cd ../BloodClaw-feat-idle-review
 ```
 
-Fremde Änderungen und Staging erhalten. Bestehende Branches nur mit Zustimmung umbenennen. Keine fremden Änderungen stashen, zurücksetzen oder veröffentlichen. Vor dem Commit konkrete Pfade stagen und mit `git diff --cached` prüfen. Vor dem Push den vollständigen Branch prüfen
+Preserve other contributors' edits and staging. Obtain permission before renaming branches. Never stash, discard or publish someone else's work. Stage specific paths and review `git diff --cached` before committing. Inspect the entire branch before pushing.
 
 ```bash
 git branch --show-current
@@ -44,16 +44,17 @@ git diff origin/main...HEAD
 git push -u origin HEAD
 ```
 
-Im PR Verhalten, Tests, Risiken und Rollback dokumentieren. Nach dem Merge nur den eigenen sauberen Worktree aus dem Hauptverzeichnis mit `git worktree remove ../BloodClaw-feat-idle-review` entfernen. Kein `--force`.
+Document behavior, tests, risks and rollback in the PR. After merging, remove only your own clean worktree from the main checkout with `git worktree remove ../BloodClaw-feat-idle-review`. Never force removal.
 
-## Automatische Prüfungen
+## Automated checks
 
-Bei Push, Pull Request und manuellem Start laufen die folgenden Prüfungen mit Leserechten.
+Pushes, pull requests and manual runs trigger read-only checks.
 
-- **Repository** prüft Dokumentationsziele und Branch-Namen.
-- **Lint** prüft Python mit Ruff und Workflows mit actionlint.
-- **Testing** testet die Branch-Regeln. Ab `pyproject.toml` sind Lockfile, Typprüfung, Offline-Tests und Eval-Replay erforderlich. Live-Tests bleiben ausgeschlossen.
-- **Security** prüft Python mit den Sicherheitsregeln von Ruff und bei vorhandenem `uv.lock` die exportierten Abhängigkeiten mit pip-audit.
-- **Containers** prüft Dockerfiles und Containerfiles mit Hadolint sowie Compose-Dateien mit dem Compose-Parser. Jede Datei wird einzeln ohne Variablenauflösung, Dienststart oder projektübergreifende Konsistenzprüfung validiert, damit auch Override-Dateien möglich sind. Die Anzahl geprüfter Projektdateien steht in der Job-Zusammenfassung. Diese statische Prüfung belegt keine Kiri-Kompatibilität.
+- **Repository** validates local documentation targets and branch names.
+- **Lint** runs Ruff on Python and actionlint on workflows.
+- **Testing** checks branch rules, the lockfile, types, offline tests and evaluation replay. Live tests stay disabled.
+- **Security** runs Ruff security rules and pip-audit on exported dependencies.
+- **Containers** checks Dockerfiles and Containerfiles with Hadolint. Compose files are parsed individually without variable resolution, service startup or cross-file consistency checks so that overrides can stand alone. The summary reports the file count. Kiri compatibility requires separate testing.
+- **Plugin SDK** checks the bundled example, draft creation and the proposal queue.
 
-Lokale Kurzprüfung mit `python3 .github/scripts/test_checks.py` und `uvx ruff@0.14.10 check . .github/scripts`.
+For quick local checks, run `python3 .github/scripts/test_checks.py` and `uvx ruff@0.14.10 check . .github/scripts`.
