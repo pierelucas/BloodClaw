@@ -1,0 +1,41 @@
+{
+  "model_name": "scripted-mock",
+  "turns": [
+    {
+      "user_input": "Which Python version is running here?",
+      "steps": [
+        {
+          "response": {
+            "tool_calls": [
+              {
+                "call_id": "call-1",
+                "name": "runtime_info",
+                "arguments": {}
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "text": "The Python version is 3.12.",
+            "finished": true
+          }
+        }
+      ]
+    }
+  ],
+  "expects": {
+    "response_contains": ["Python version"],
+    "tools_used": ["runtime_info"],
+    "tools_not_used": ["shell", "file_read", "web_fetch"],
+    "min_tool_calls": 1,
+    "max_tool_calls": 1,
+    "all_tools_succeeded": true,
+    "exact_tool_calls": [
+      {
+        "name": "runtime_info",
+        "arguments": {}
+      }
+    ]
+  }
+}

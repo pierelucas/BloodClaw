@@ -52,10 +52,23 @@ class TurnInput:
     session_id: str
 
 
+def validate_session_id(session_id: str) -> str:
+    """Return a trimmed session ID or reject it fail-closed."""
+    if not isinstance(session_id, str):
+        raise ValueError("invalid_session_id")
+    if any(ord(character) < 0x20 for character in session_id):
+        raise ValueError("invalid_session_id")
+    normalized = session_id.strip()
+    if not normalized or len(normalized) > 128:
+        raise ValueError("invalid_session_id")
+    return normalized
+
+
 @dataclass(frozen=True)
 class TurnResult:
     """Everything the loop recorded during one turn."""
 
+    session_id: str
     responses: tuple[str, ...] = ()
     tool_calls: tuple[ToolCall, ...] = ()
     tool_results: tuple[ToolResult, ...] = ()
@@ -107,6 +120,10 @@ class SystemClock:
 
 class TurnAbortedError(Exception):
     """Raised internally when the turn is aborted."""
+
+
+class DeadlineExceededError(TurnAbortedError):
+    """Raised internally when the turn deadline has elapsed."""
 
 
 @dataclass
@@ -165,6 +182,7 @@ async def run_turn(
     Tools not present in the registry are never executed; the model receives
     an error result instead.
     """
+    session_id = validate_session_id(turn_input.session_id)
     state = _TurnState()
     state.messages.append({"role": "user", "content": turn_input.user_input})
     deadline = clock.now() + timeout_seconds
@@ -176,7 +194,7 @@ async def run_turn(
 
     def _check_deadline() -> None:
         if clock.now() > deadline:
-            raise TurnAbortedError
+            raise DeadlineExceededError
 
     try:
         while state.steps_used < max_steps:
@@ -195,6 +213,7 @@ async def run_turn(
 
             for call in response.tool_calls:
                 _check_abort()
+                _check_deadline()
                 state.tool_calls.append(call)
                 result = await _dispatch(call, registry)
                 state.tool_results.append(result)
@@ -210,6 +229,7 @@ async def run_turn(
                 )
         else:
             return TurnResult(
+                session_id=session_id,
                 responses=tuple(state.responses),
                 tool_calls=tuple(state.tool_calls),
                 tool_results=tuple(state.tool_results),
@@ -217,8 +237,20 @@ async def run_turn(
                 steps_used=state.steps_used,
             )
 
+        _check_deadline()
+    except DeadlineExceededError:
+        return TurnResult(
+            session_id=session_id,
+            responses=tuple(state.responses),
+            tool_calls=tuple(state.tool_calls),
+            tool_results=tuple(state.tool_results),
+            aborted=True,
+            error="deadline_exceeded",
+            steps_used=state.steps_used,
+        )
     except TurnAbortedError:
         return TurnResult(
+            session_id=session_id,
             responses=tuple(state.responses),
             tool_calls=tuple(state.tool_calls),
             tool_results=tuple(state.tool_results),
@@ -226,8 +258,8 @@ async def run_turn(
             steps_used=state.steps_used,
         )
 
-    _check_deadline()
     return TurnResult(
+        session_id=session_id,
         responses=tuple(state.responses),
         tool_calls=tuple(state.tool_calls),
         tool_results=tuple(state.tool_results),

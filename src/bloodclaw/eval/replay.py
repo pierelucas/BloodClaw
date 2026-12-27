@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import ExitStack
 from dataclasses import dataclass, field
+from importlib import resources
+from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -69,6 +72,41 @@ class FixtureError(ValueError):
         self.reason = reason
 
 
+_DEFAULT_SUITE_RESOURCE = "bloodclaw.eval/default_suite"
+
+
+def _default_suite_resource() -> Traversable:
+    """Return the packaged suite resource or fail closed."""
+    try:
+        resource = resources.files("bloodclaw.eval").joinpath("default_suite")
+        if not resource.is_dir():
+            raise FixtureError(str(resource), "<suite>", "suite_not_found")
+        return resource
+    except FixtureError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise FixtureError(
+            _DEFAULT_SUITE_RESOURCE, "<suite>", "suite_not_found"
+        ) from exc
+
+
+def resolve_default_suite(stack: ExitStack | None = None) -> Path:
+    """Resolve the packaged default suite without using the CWD.
+
+    Callers processing a zipped resource pass an ``ExitStack`` so the
+    extracted directory remains alive until replay has finished.
+    """
+    resource = _default_suite_resource()
+    if stack is not None:
+        try:
+            return stack.enter_context(resources.as_file(resource))
+        except Exception as exc:  # noqa: BLE001
+            raise FixtureError(str(resource), "<suite>", "suite_not_found") from exc
+    if isinstance(resource, Path):
+        return resource
+    raise FixtureError(str(resource), "<suite>", "suite_not_found")
+
+
 @dataclass(frozen=True)
 class ScriptedStep:
     """One scripted model response within a turn."""
@@ -121,6 +159,7 @@ class ReplayOutcome:
     passed: bool
     failures: list[str] = field(default_factory=list)
     turn_result: TurnResult | None = None
+    session_ids: tuple[str, ...] = ()
 
 
 # --- Fail-closed fixture validation ---
@@ -453,18 +492,26 @@ async def replay_fixture(
     total_steps = 0
     aborted = False
     error: str | None = None
+    session_ids: list[str] = []
+    failures: list[str] = []
 
     for turn in fixture.turns:
+        session_id = fixture.name
+        session_ids.append(session_id)
         model = ScriptedModel(turn.steps)
         clock = _FixedClock()
         result = await run_turn(
-            TurnInput(user_input=turn.user_input, session_id=fixture.name),
+            TurnInput(user_input=turn.user_input, session_id=session_id),
             model,
             registry,
             clock,
             max_steps=max_steps,
             timeout_seconds=timeout_seconds,
         )
+        if result.session_id != session_id:
+            failures.append(
+                f"session_mismatch: expected {session_id!r}, got {result.session_id!r}"
+            )
         all_responses.extend(result.responses)
         all_calls.extend(result.tool_calls)
         all_results.extend(result.tool_results)
@@ -477,6 +524,7 @@ async def replay_fixture(
             error = "unconsumed_steps"
 
     combined = TurnResult(
+        session_id=session_ids[0] if session_ids else fixture.name,
         responses=tuple(all_responses),
         tool_calls=tuple(all_calls),
         tool_results=tuple(all_results),
@@ -484,7 +532,7 @@ async def replay_fixture(
         error=error,
         steps_used=total_steps,
     )
-    failures = _check_expectations(fixture, combined)
+    failures.extend(_check_expectations(fixture, combined))
     if error and not failures:
         failures.append(f"loop_error: {error}")
     return ReplayOutcome(
@@ -492,6 +540,7 @@ async def replay_fixture(
         passed=not failures,
         failures=failures,
         turn_result=combined,
+        session_ids=tuple(session_ids),
     )
 
 

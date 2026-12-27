@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 
 from bloodclaw.config.loader import (
@@ -14,11 +16,10 @@ from bloodclaw.config.loader import (
     save_config,
 )
 from bloodclaw.core.turn import ToolHandler
-from bloodclaw.eval.replay import FixtureError, run_suite
+from bloodclaw.eval.replay import FixtureError, resolve_default_suite, run_suite
 from bloodclaw.gateway.bootstrap import GatewayBootstrap, Readiness
 from bloodclaw.tools.runtime_info import RuntimeInfoHandler
 
-DEFAULT_SUITE = Path("tests/fixtures/traces")
 DEFAULT_CONFIG = Path("~/.bloodclaw/config.toml").expanduser()
 
 
@@ -46,11 +47,24 @@ def _default_registry() -> _Registry:
 # --- eval ---
 
 
+def _resolve_eval_suite(args: argparse.Namespace, stack: ExitStack) -> Path:
+    if args.suite is not None:
+        return Path(args.suite)
+    env_suite = os.environ.get("BLOODCLAW_EVAL_SUITE")
+    if env_suite is not None:
+        suite = Path(env_suite)
+        if not suite.is_absolute():
+            raise FixtureError(env_suite, "<suite>", "suite_not_found")
+        return suite
+    return resolve_default_suite(stack)
+
+
 def _cmd_eval_run(args: argparse.Namespace) -> int:
-    suite = Path(args.suite) if args.suite else DEFAULT_SUITE
     registry = _default_registry()
     try:
-        outcomes = asyncio.run(run_suite(suite, registry))
+        with ExitStack() as stack:
+            suite = _resolve_eval_suite(args, stack)
+            outcomes = asyncio.run(run_suite(suite, registry))
     except FixtureError as exc:
         print(f"fixture_error: {exc}", file=sys.stderr)
         return 1
@@ -182,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
     run_parser.add_argument(
         "--suite",
         default=None,
-        help=f"Fixture directory (default: {DEFAULT_SUITE})",
+        help="Fixture directory (default: packaged bloodclaw/eval/default_suite)",
     )
     run_parser.add_argument(
         "--format",

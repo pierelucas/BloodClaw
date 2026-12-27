@@ -555,7 +555,9 @@ Under **Settings → Integrations → Plugins → Development**, the operator ch
 
 ### 10.6 Eval-Harness
 - **`bloodclaw eval run [--suite <dir>] [--mode replay|live] [--format json]`** runs JSON Trace fixtures through the real agent loop and real tools with mock provider and checks declarative expectations.
-- `replay` is deterministic, free and the CI gate (`tests/fixtures/traces`, exit code `0` only at 100% success, otherwise `1`). `live` only runs opt-in with `BLOODCLAW_TEST_*` credentials and never in CI.
+- Deadline expiry returns `TurnResult(aborted=True, error="deadline_exceeded")` and never propagates a deadline exception. User-requested abortion keeps `error=None`; no tool is dispatched after the deadline.
+- The default suite comes from `bloodclaw/eval/default_suite` package resources. Resolution order is explicit `--suite`, then absolute `BLOODCLAW_EVAL_SUITE`, then the packaged default; relative environment paths fail with `suite_not_found`.
+- `replay` is deterministic, free and the CI gate (the canonical `tests/fixtures/traces` suite is passed explicitly, exit code `0` only at 100% success, otherwise `1`). `live` only runs opt-in with `BLOODCLAW_TEST_*` credentials and never in CI.
 - Fixtures include `model_name`, `turns[]` (`user_input`, scripted `steps[]`) and `expects` (including `response_contains`, `response_not_contains`, `response_matches`, `tools_used`, `tools_not_used`, `max_tool_calls`, `all_tools_succeeded`, dispatch expectations such as `tool_arguments_contain`, `tool_results_contain`, `exact_tool_calls`). Invalid, empty or vacuous fixtures are rejected fail closed; fixtures only use placeholder identities.
 
 ## 11. Costs, budgets and observability
@@ -619,7 +621,7 @@ The configuration is typed, validated at load and is the only source of truth. I
 - `security`: optional OTP rules (`gated_actions`), `leak_detection` (`enabled`, `sensitivity` 0.0–1.0, `high_entropy_tokens`), prompt injection guard; secrets only as reference/handle
 - `ui`: Terminal UI active; Web UI with `enabled: false` by default
 - `memory`: Core budgets, rules of origin, search, `write_approval`, `memory_flush` before compaction, session search, notifications, optional `knowledge` (Relationship Memory, `enabled: false`)
-- `history` / `sessions`: `max_history_turns` (default 50; latest turn always remains), `max_context_tokens`, `context_compact_ratio`, `keep_tool_context_turns` (default 2), Summary-Compaction (opt-in), Retention
+- `history` / `sessions`: `max_history_turns` (default 50; latest turn always remains), `max_context_tokens`, `context_compact_ratio`, `keep_tool_context_turns` (default 2), Summary-Compaction (opt-in), Retention. Every turn result carries a validated, trimmed `session_id`; replay records session IDs and rejects mismatches.
 - `skills`: `write_approval`, review mode (`auto`/`propose`/`off`), thresholds, limits, allowlists, draft limit, skill script sandbox (inherits risk profile)
 - `curator`: `enabled`, interval, `stale_after_days`, `archive_after_days`, `consolidate` (default off), `prune_builtins` (default off), backup number, ledger limit; runs in night dreaming
 - `dreaming.idle`: `enabled`, idle threshold, session review threshold (default 10 calls / 30 s), cooldown, units/hour, daily budget (tokens/units), time limit, model (`Utility`), thinking (`off`)
@@ -634,7 +636,7 @@ The configuration is typed, validated at load and is the only source of truth. I
 - `mcp`: `enabled`, `servers`, `mcp_bundles` according to ARCHITECTURE.md §12.1.1. By default, no assignments.
 - `github.connections`: Profiles according to ARCHITECTURE.md §12.1.2. By default, empty.
 - `plugins`: `enabled` (default off), `development.mode` (`auto`, `approval` by default, `off`), trust/signature and allowlist rules, worker limits
-- `eval`: `suite_dir` (`tests/fixtures/traces`), `mode` (`replay` standard, `live` only opt-in)
+- `eval`: `suite_dir` (`tests/fixtures/traces` for the canonical repository CI suite), `mode` (`replay` standard, `live` only opt-in). CLI suite resolution is `--suite` → absolute `BLOODCLAW_EVAL_SUITE` → packaged `bloodclaw/eval/default_suite`; relative environment paths are rejected with `suite_not_found`.
 
 **Configurable defaults for new installations.** Use `supervised`, `workspace_only = true`, mandatory OS isolation (fail closed), network and OTP off, `approval_preview_chars` 80 and a 120-second approval timeout. Keep 50 turns with `keep_tool_context_turns` 2. Schedule Idle Dreaming session review after 10 model calls and 30 idle seconds. Set a 5-minute maintenance cooldown, 10 units per hour, 60 units and 50,000 tokens per day, 30/60-second soft/hard deadlines and `Utility` thinking `Off`. Schedule Night Dreaming daily at 03:00. Run Curator every 7 days, mark `stale` after 14 days and `archived` after 30. Allow 2,200 characters in `MEMORY.md` and 1,375 in `USER.md`. Warn at 80% of the cost limit and enforce `block`. Use `rolling` logs of 200 events, `redacted` tool I/O capped at 40,960 bytes and LLM payloads `off`. Forbid delegation and disable the SOP runtime, MCP, plugins, relationship memory and web UI.
 
@@ -729,6 +731,7 @@ The [additional acceptance scenarios](first_build/coverage.md) expand these chec
 - Each token-bearing model call ends up append-only in the cost ledger including `unpriced_tokens`; prices are not retroactively changed; daily/month budgets reach `block` (default) or `warn` before the call, warning threshold 80%, overrides only explicitly; background/cron/subagent/goal work splits the owner’s budget.
 - Observability specifies JSONL with schema version, `trace_id`/`span_id`, attribution and categories; rotation/retention work; tool I/O is redacted/truncated by default, LLM payloads are out, OTLP is optional additive; logs are not a memory and are not a transactional audit guarantee.
 - `bloodclaw eval run` guides replay fixtures deterministically through the real agent loop with real tools/mock provider, validates fixtures fail closed, checks dispatch limits and delivers exit code 0/1 as CI gate; live mode is opt-in.
+- The installed wheel is exercised outside the checkout with no checkout imports and must pass the packaged default suite. Deadline and post-deadline tool-dispatch cases return controlled results, and the five-level test taxonomy is present with live tests explicitly opt-in.
 - The typed configuration is the only source of truth; atomic owner-only writes, env overrides only when loading, start blocked in the event of security errors, no silent defaults; schema fields with no runtime effect are marked as reserved.
 - Tests use the five-level taxonomy, test SQLite/FTS5/migrations/transactions against real SQLite databases, inject time/random/providers and cover cancel/timeout/delayed responses; user-visible claims are proven at the extremely affected production limit (user-boundary proof).
 

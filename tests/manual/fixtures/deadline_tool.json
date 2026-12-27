@@ -1,0 +1,32 @@
+{
+  "model_name": "scripted-mock",
+  "turns": [
+    {
+      "user_input": "Run a tool after the deadline.",
+      "steps": [
+        {
+          "response": {
+            "tool_calls": [
+              {
+                "call_id": "deadline-call",
+                "name": "runtime_info",
+                "arguments": {}
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "text": "Tool finished",
+            "finished": true
+          }
+        }
+      ]
+    }
+  ],
+  "expects": {
+    "response_contains": ["Tool finished"],
+    "tools_used": ["runtime_info"],
+    "all_tools_succeeded": true
+  }
+}

@@ -76,6 +76,7 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.tool_calls, ())
         self.assertFalse(result.aborted)
         self.assertIsNone(result.error)
+        self.assertEqual(result.session_id, "s1")
 
     async def test_tool_call_then_followup(self) -> None:
         model = _ScriptedModel(
@@ -145,6 +146,7 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result.error, "max_steps_exceeded")
         self.assertEqual(result.steps_used, 3)
+        self.assertEqual(result.session_id, "s1")
 
     async def test_abort_before_second_call(self) -> None:
         abort_event = asyncio.Event()
@@ -191,6 +193,7 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.tool_calls[0].call_id, "c1")
         self.assertEqual(len(result.tool_results), 1)
         self.assertTrue(result.tool_results[0].success)
+        self.assertEqual(result.session_id, "s1")
 
     async def test_timeout_enforced(self) -> None:
         clock = _FakeClock()
@@ -224,6 +227,157 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
             timeout_seconds=1.0,
         )
         self.assertTrue(result.aborted)
+
+    async def test_empty_session_id_rejected_before_model_call(self) -> None:
+        model = _ScriptedModel([ModelResponse(text="Not called", finished=True)])
+
+        with self.assertRaisesRegex(ValueError, "invalid_session_id"):
+            await run_turn(
+                TurnInput(user_input="Invalid", session_id="   "),
+                model,
+                _registry(),
+                _FakeClock(),
+            )
+
+        self.assertEqual(model.calls, [])
+
+    async def test_result_carries_session_id(self) -> None:
+        model = _ScriptedModel([ModelResponse(text="Hello", finished=True)])
+
+        result = await run_turn(
+            TurnInput(user_input="Hi", session_id="  trimmed-session  "),
+            model,
+            _registry(),
+            _FakeClock(),
+        )
+
+        self.assertEqual(result.session_id, "trimmed-session")
+
+    async def test_final_deadline_returns_result_not_exception(self) -> None:
+        clock = _FakeClock()
+        model = _ScriptedModel([ModelResponse(text="Late", finished=True)])
+        original_complete = model.complete
+
+        async def slow_complete(
+            messages: list[dict[str, object]],
+            tools: list[dict[str, object]],
+        ) -> ModelResponse:
+            clock.advance(100.0)
+            return await original_complete(messages, tools)
+
+        model.complete = slow_complete  # type: ignore[method-assign]
+
+        result = await run_turn(
+            TurnInput(user_input="Slow finish", session_id="s1"),
+            model,
+            _registry(),
+            clock,
+            timeout_seconds=1.0,
+        )
+
+        self.assertTrue(result.aborted)
+        self.assertEqual(result.error, "deadline_exceeded")
+        self.assertEqual(result.session_id, "s1")
+
+    async def test_user_abort_keeps_error_none(self) -> None:
+        abort_event = asyncio.Event()
+        abort_event.set()
+        model = _ScriptedModel([ModelResponse(text="Not called", finished=True)])
+
+        result = await run_turn(
+            TurnInput(user_input="Abort", session_id="s1"),
+            model,
+            _registry(),
+            _FakeClock(),
+            abort_event=abort_event,
+        )
+
+        self.assertTrue(result.aborted)
+        self.assertIsNone(result.error)
+        self.assertEqual(result.session_id, "s1")
+        self.assertEqual(model.calls, [])
+
+    async def test_no_tool_dispatch_after_deadline(self) -> None:
+        clock = _FakeClock()
+        model = _ScriptedModel(
+            [
+                ModelResponse(
+                    tool_calls=(
+                        ToolCall(call_id="c1", name="runtime_info", arguments={}),
+                    )
+                )
+            ]
+        )
+        original_complete = model.complete
+
+        async def slow_complete(
+            messages: list[dict[str, object]],
+            tools: list[dict[str, object]],
+        ) -> ModelResponse:
+            clock.advance(100.0)
+            return await original_complete(messages, tools)
+
+        model.complete = slow_complete  # type: ignore[method-assign]
+        handler = RuntimeInfoHandler()
+        original_call = handler.call
+        call_count = 0
+
+        async def counting_call(arguments: dict[str, object]) -> object:
+            nonlocal call_count
+            call_count += 1
+            return await original_call(arguments)
+
+        handler.call = counting_call  # type: ignore[method-assign]
+        result = await run_turn(
+            TurnInput(user_input="Slow tool", session_id="s1"),
+            model,
+            _Registry({handler.name: handler}),
+            clock,
+            timeout_seconds=1.0,
+        )
+
+        self.assertTrue(result.aborted)
+        self.assertEqual(result.error, "deadline_exceeded")
+        self.assertEqual(call_count, 0)
+        self.assertEqual(result.tool_calls, ())
+
+    async def test_deadline_between_two_calls_in_one_response(self) -> None:
+        clock = _FakeClock()
+        model = _ScriptedModel(
+            [
+                ModelResponse(
+                    tool_calls=(
+                        ToolCall(call_id="c1", name="runtime_info", arguments={}),
+                        ToolCall(call_id="c2", name="runtime_info", arguments={}),
+                    )
+                )
+            ]
+        )
+        handler = RuntimeInfoHandler()
+        original_call = handler.call
+        call_count = 0
+
+        async def call_and_advance(arguments: dict[str, object]) -> object:
+            nonlocal call_count
+            call_count += 1
+            result = await original_call(arguments)
+            clock.advance(100.0)
+            return result
+
+        handler.call = call_and_advance  # type: ignore[method-assign]
+        result = await run_turn(
+            TurnInput(user_input="Two tools", session_id="s1"),
+            model,
+            _Registry({handler.name: handler}),
+            clock,
+            timeout_seconds=1.0,
+        )
+
+        self.assertTrue(result.aborted)
+        self.assertEqual(result.error, "deadline_exceeded")
+        self.assertEqual(call_count, 1)
+        self.assertEqual([call.call_id for call in result.tool_calls], ["c1"])
+        self.assertEqual(len(result.tool_results), 1)
 
     async def test_determinism_same_fixture_twice(self) -> None:
         """Same scripted input produces identical results on two runs."""

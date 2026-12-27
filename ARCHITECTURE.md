@@ -864,8 +864,9 @@ Count all model inputs and outputs for research, implementation, the companion s
 ### 12.3 Eval-Harness and quality assurance
 
 - **Purpose:** `bloodclaw eval run` conducts agent evaluation cases (JSON trace fixtures) through the **real agent loop** and **real tools** with mock provider and checks declarative expectations. This secures tool dispatch, multi-turn order, response formats and refusals against regressions.
+- **Turn deadlines:** Deadline expiry returns `TurnResult(aborted=True, error="deadline_exceeded")`; deadline exceptions never escape `run_turn`, and no tool is dispatched after the deadline. User-requested abortion returns `aborted=True` with `error=None`.
 - **Modes.** The default `replay` mode runs deterministically offline without charges. The regression suite is a **CI gate**. Run `live` only by explicit opt-in with synthetic data and `BLOODCLAW_TEST_*` credentials. Never use live providers in default runs or CI. See AGENTS.md.
-- **Suites:** directories with direct `*.json` fixtures (non-recursive). `tests/fixtures/traces` must pass 100%; capability/live suites are night-gated or opt-in.
+- **Suites:** directories with direct `*.json` fixtures (non-recursive). The default suite is resolved from the package resources at `bloodclaw/eval/default_suite`, never relative to the CWD. `tests/fixtures/traces` remains the canonical CI suite and is passed explicitly with `--suite tests/fixtures/traces`; the byte-sync test keeps the repository and packaged copies identical. Capability/live suites are night-gated or opt-in.
 - **Fixture format:** `model_name`, `turns[]` with `user_input` and scripted response `steps[]`, plus `expects` (at least one expectation). Expectation families include `response_contains`, `response_not_contains`, `response_matches`, `tools_used`, `tools_not_used`, `max_tool_calls`, `all_tools_succeeded` and dispatch boundaries (`tool_arguments_contain`, `tool_results_contain`, `exact_tool_calls`/`min_tool_calls`). Tool names/success are derived from this.
 - **Fail-Closed Validation:** Fixtures with an empty `turns` list, missing/empty `expects`, empty string expectations, unknown top-level/expectation keys, conflicting count-bounds or vacuous expectations (e.g. `min_tool_calls: 0`) are rejected when loaded by mentioning fixture and field. Every obligatory fixture must fail at least one test on an empty run so that it does not certify behavior that does not work.
 - **Exit code:** `0` exactly when each test passes each case; otherwise `1` (also in case of running/loading errors). The same decision can be tested as a pure function. JSON Edition (`--format json`) and `--suite` Override are available.
@@ -873,7 +874,8 @@ Count all model inputs and outputs for research, implementation, the companion s
 
 ### 12.4 Testing and evidence
 
-- **Test levels.** Choose the smallest level that proves the claim. Use `tests/unit` for isolated functions, `tests/component` for a single subsystem, `tests/integration` for real components with mock external APIs, `tests/system` for end-to-end internal requests with only external APIs mocked and `tests/live` for explicit opt-in with real services. Keep manual scripts in `tests/manual` and shared mocks in `tests/support`.
+- **Test levels.** Choose the smallest level that proves the claim. Use `tests/unit` for isolated functions, `tests/component` for a single subsystem, `tests/integration` for real components with mock external APIs, `tests/system` for end-to-end internal requests with only external APIs mocked and `tests/live` for explicit opt-in with real services. Keep manual scripts in `tests/manual` and shared mocks in `tests/support`. These directories are versioned; `tests/live/README.md` records the opt-in contract and Phase 1 intentionally has no live cases.
+- **Package boundary:** The testing workflow builds a wheel, installs it into a fresh environment outside the checkout, and runs the installed CLI against the packaged default suite without checkout imports. `tests/manual/wheel_smoke.py` provides the corresponding local boundary proof.
 - **SQLite real:** Schema, SQL, FTS5, migration and transaction tests run against a real SQLite database, never against a SQLite mock. Time, chance, leases, budgets and provider responses are made injectable; Async cases test Cancel, Timeout and delayed responses.
 - **Dispatcher limits:** Tests check arguments/results and exact tool calls, not just the final answer.
 - **User-Boundary-Proof:** For each user-visible behavioral claim, the outermost affected production limit is checked and proven with revision, action, environment, expectation and result (details in `AGENTS.md`). Unit/Compile-Checks alone are not sufficient; pure document/fixture changes justify "not applicable".
@@ -889,6 +891,8 @@ Count all model inputs and outputs for research, implementation, the companion s
 6. Model Router calls `Primary` (fallbacks classified and transparent); `Decision`, `Utility`, `STT` or `TTS` are integrated as required.
 7. Tool Dispatcher executes only policy-compliant, non-excluded tools via the Preparation → Approval (if necessary) → Sandbox-Dispatch → Receipt/Logging steps; results are `untrusted` and are attached to the history in a size-limited manner.
 8. Response is delivered; the leak detector checks outgoing channel responses and edits when hits. Events go to memory flush, session memory, and observability; evidence for learning jobs is emitted redacted/deduplicated.
+
+Every `TurnResult` carries the validated, trimmed `session_id` on every return path. Replay records the ID for each turn and reports `session_mismatch` if the returned attribution differs from the input.
 
 ### Tool call (detail)
 1. **Assembly:** Only approved tools (risk profile, `excluded_tools`, per-channel exclusion) enter the provider request.
