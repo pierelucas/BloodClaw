@@ -70,6 +70,20 @@ Bei Telegram wird aus einem Bindestrich im registrierten Namen ein Unterstrich. 
 | `/platforms`, `/platform`, `/gateway` | Adapterstatus anzeigen, mit Betriebsrecht einzelne Adapter pausieren oder fortsetzen |
 | `/approvals pending`, `/approve <id> once/session`, `/deny <id>` | Gebundene Entscheidung. Ohne ID nur bei genau einem passenden offenen Vorgang. Always gilt höchstens für die Session und nie bei always_ask. |
 
+## Websuche und Webfetch
+
+| Aufruf | Wirkung |
+|---|---|
+| `/search`, `/search list`, `/search providers` | Alle für diesen Nutzer konfigurierten Suchprofile mit Status und Auswahl anzeigen |
+| `/search status` | Konfigurierte und aktuell wirksame Reihenfolge sowie letzten Anbieterwechsel anzeigen |
+| `/search use <Profil>`, `/search primary <Profil>` | Primärprofil für die aktuelle Session wählen |
+| `/search fallback <Profil>`, `/search fallback off` | Ersatzprofil wählen oder für die Session deaktivieren |
+| `/search default` | Beide Overrides entfernen und aktuelle Standardkombination bestätigen |
+| `/search query <Text>` | Mit der wirksamen Reihenfolge suchen. Text nach query ist nie ein Steuerbefehl. |
+| `/fetch <URL>`, `/webfetch <URL>` | Eine erlaubte Seite direkt abrufen und lesbaren Text extrahieren |
+
+`/websearch` ist ein vollständiger Alias für `/search`. Unterbefehle einschließlich `Default` ignorieren Groß- und Kleinschreibung. Profilnamen sind eindeutig. Unbekannte Wahl ohne Änderung oder Versand ablehnen. `/default` bleibt ausschließlich die Modellrücksetzung. Suchprofile sind unabhängig von `/model` und `/models`.
+
 ## Geräte und Zugangsdaten
 
 | Aufruf | Wirkung und Grenze |

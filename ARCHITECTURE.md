@@ -171,6 +171,16 @@ Freigaben binden Gerät, Profilrevision, Credential-Version, Operation, Argument
 - **Widerruf:** Zuerst lokal dauerhaft sperren, neue Zugriffe verhindern und offene Clients, Freigaben sowie Reconnects invalidieren. Danach externen Widerruf prüfen. Ein entfernter SSH-Schlüssel muss auch auf dem Ziel entzogen werden. Entfernen eines Profils löscht keine gemeinsam verwendeten Backend-Objekte. Eine Wiederherstellung aus Backup erfordert aktuelle Prüfung beim Backend und darf widerrufene Bindungen nicht reaktivieren.
 - **Nachweis:** Im geschützten Gateway-Store nur Metadaten zu Nutzung, Änderung und Ablehnung mit Zeitpunkt, pseudonymem Akteur, Zweck, Handle, Revision und Ergebnis erfassen. Kein Secret, keine Schlüsselbestandteile oder Rohantworten. Normale Logs bleiben Diagnose. Workspace-Export und Agenten-Backups enthalten keine Secret-Werte.
 
+#### 3.10.1 Eigener Speicher und optionale Bitwarden CLI
+
+Der eigene Manager entscheidet bei jedem Zugriff über die aktuell erlaubte Bindung. Der native Datei-Adapter liest vorab geschützte Dateien unter einem dedizierten, nur dem Dienst zugänglichen Verzeichnis außerhalb des Workspace. Dateien enthalten den Wert unverschlüsselt und benötigen geschützten Speicher. Kein automatischer Wechsel zwischen Backends. Schlüsselbund, Rotation und Verwaltung bleiben Teil des Sollumfangs.
+
+Bitwarden ist ein optionaler Leseadapter für die [Passwort-Manager-CLI](https://bitwarden.com/help/cli/) (`bw`). Ohne konfigurierte Bindung sind weder Installation noch Tresorzugriff erforderlich. Ein eigener vertrauenswürdiger Dienstkontext benötigt ein bereits angemeldetes, isoliertes CLI-Profil und einen lokal entsperrten Tresor. Eine zweckbegrenzte Dienstidentität verwenden, weil ein CLI-Sitzungsschlüssel Zugriff auf weitere für das Konto sichtbare Einträge ermöglichen kann. Masterpasswort und Sitzungswert werden nicht von Chat, Modell oder Tools bereitgestellt.
+
+Der Gateway-Adapter erhält einen geprüften absoluten Programmpfad, ein privates Profilverzeichnis und eine flüchtige Session-Quelle. Nur der dedizierte CLI-Prozess erhält `BW_SESSION` in seiner minimalen Umgebung. Kein Shell-Aufruf, kein Sitzungswert in Argumenten, kein `bw serve`. Nach erfolgreichem `bw sync` den Eintrag mit `bw get item <UUID>` nichtinteraktiv abrufen. Nur das Passwortfeld eines exakt passenden, aktiven Login-Eintrags ohne erneute Masterpasswortabfrage akzeptieren. Keine Namenssuche, kein Zugriff auf beliebige Felder. Bei Sperre, Sync-Fehler, Widerruf, Timeout oder falscher ID ablehnen. Externe Rotation und Sperre erfolgen in Bitwarden. Vor erneutem Gebrauch muss die Bindung gültig sein.
+
+**Implementierungsstand:** [SecretManager und BitwardenCLI](integrations/secret_manager.py) implementieren den isolierten Leseweg für Linux mit erneuter Autorisierungsprüfung. Die zukünftige Gateway-Factory liefert den aktuellen, eigentümergebundenen Autorisierungsresolver und den lokalen Session-Speicher. Sie muss Zugriffe pro CLI-Profil serialisieren, beim Sperren die Session verwerfen und Aufträge abbrechen. Noch keine Gateway-, TUI- oder Provider-Verdrahtung. Die [Komponententests](tests/component/test_secret_manager.py) ersetzen nur das CLI-Programm durch einen Testprozess.
+
 ## 4. Komponenten
 
 ### Befehlsverarbeitung und Telegram
@@ -211,6 +221,26 @@ Telegram bindet Route und Session an Bot, Chat und gegebenenfalls Thema, Berecht
 | **Persistence & Audit** | Event-Log, Sessions, SQLite-Metadaten, FTS-/Embedding-Index, Memory-Dateien, Skill-Versionen, Drafts, Ledger, Dreaming-Journal, Kosten-Ledger, Task-/Cron-/SOP-Stores, Evidenz/Lernjobs, Konfiguration, Audit-Log. |
 | **Config Store** | Lädt validierte typisierte Konfiguration als einzige Quelle der Wahrheit; atomare owner-only Schreibzugriffe, Env-Overrides nur beim Laden, Sicherheitsfehler blockieren den Start. |
 | **TUI / Web-UI** | Bedienoberflächen auf demselben Gateway; Web-UI nur nach Aktivierung und mit Zugriffsschutz. |
+
+### Websuche und Webfetch
+
+Zwei getrennte Tool-Handler nutzen die reguläre Dispatch-, Freigabe- und Abbruchkette. Das Gateway verwaltet Suchprofile unabhängig vom Modellrouting. Nur ein vertrauenswürdiger Provider-Adapter löst das passende Secret für seinen festen API-Endpunkt auf. An ihn gehen ausschließlich die geprüfte Suchanfrage und unterstützte Suchparameter. Keine Transkripte, privaten Memory-Auszüge oder Geräteinformationen. Den Query-Text vor Versand auf sensible Daten prüfen. Keine Query-Strings oder Authorization-Header loggen.
+
+| Profiltyp | Offizielle Schnittstelle | Abbildung |
+|---|---|---|
+| `tavily` | [Tavily Search](https://docs.tavily.com/) | POST `https://api.tavily.com/search`, Feld `query` |
+| `parallel` | [Parallel Search](https://docs.parallel.ai/search/search-quickstart) | POST `https://api.parallel.ai/v1/search`, `search_queries` als Liste, Limits unter `advanced_settings` |
+| `brave` | [Brave Web Search](https://api-dashboard.search.brave.com/documentation/services/web-search) | GET `https://api.search.brave.com/res/v1/web/search`, Parameter `q` |
+| `context.dev` | [Context.dev Web](https://docs.context.dev/search/web) | POST `https://api.context.dev/v1/search`, `query`, Webindex |
+| `deepseek` | [DeepSeek Search](https://api-docs.deepseek.com/guides/search/index.html) | POST `https://api.deepseek.com/v1/tools/search`, direkte Textsuche unabhängig vom Chatmodell |
+
+**Konfiguration und Auswahl.** `web.search.profiles` ist die einzige Quelle für Profilnamen, Typ, SecretRef, Limits und Cooldown. Bei aktivierter Suche muss `primary` genau ein konfiguriertes Profil bezeichnen. `fallback` ist optional und muss sich unterscheiden. Keine implizite Reihenfolge, keine anonyme Ersatzsuche. Bei Profilen ohne Schlüssel nur ausdrücklich konfigurierte und vom jeweiligen Dienst unterstützte anonyme Nutzung. `default` und `off` sind reserviert. Session-Store hält nur Overrides je Eigentümer, Agent und Chat/Topic-Session. Neue Sessions erben die aktuelle Konfiguration. Ein gelöschtes oder gesperrtes Override blockiert die Suche bis zur Neuwahl oder zum Reset.
+
+**Routing.** Pro Anfrage zuerst die wirksame Kombination bestimmen. Wird das bisherige Fallback als Primärprofil gewählt, die beiden Rollen in der Session tauschen und die neue Reihenfolge bestätigen. Gleiche explizite Fallback-Wahl wie das Primärprofil ablehnen. Bei Konfigurationskonflikt nach Reload erneute Auswahl verlangen. Vor jedem Versuch Berechtigung, Freigabe für den konkreten Empfänger, Netzwerk, Rate und Restbudget erneut prüfen. Pro Anbieter höchstens ein Versuch. Nur bei transientem Verbindungsfehler, Timeout, 429, 5xx oder aktivem temporärem Cooldown einmal auf das erlaubte Fallback wechseln. Retry-After berücksichtigen. Keine Weitergabe bei Abbruch, Verbot, fehlenden Secrets, 401/403, ungültiger Anfrage, unklarer Antwort, leerer gültiger Trefferliste oder bereits ausgelieferten Ergebnissen. Gebühren beider Versuche getrennt zuordnen, unbekannte Preise sichtbar lassen.
+
+**Ergebnis.** Provider-Antworten schema-validieren und in Rang, Titel, URL, Auszug, optionales Veröffentlichungsdatum und Abrufzeit überführen. Doppelte URLs entfernen, Reihenfolge erhalten. Angefordertes und tatsächlich verwendetes Profil, Fallback-Grund und Kürzungen getrennt anzeigen. Suchtreffer sind keine gelesenen Seiten. Nur vorhandene Quellen zitieren.
+
+**Webfetch.** `web_fetch` ruft genau eine erlaubte URL direkt per GET ohne Suchdienst ab. Standard HTTPS, keine URL-Zugangsdaten, Cookies, internen Header, Authentifizierung oder Umgebungsproxys. Domain- und IP-Prüfung vor jeder Verbindung einschließlich aller Weiterleitungen, sämtliche DNS-Antworten prüfen, geprüfte Zieladresse beim Verbinden binden und TLS gegen den Hostnamen validieren. Private, lokale und Metadatenziele sperren. Keine automatische Ausführung von Skripten oder Nachladen eingebetteter Ressourcen. Maximal drei Redirects, 15 Sekunden Gesamtzeit, 2 MiB übertragene und entpackte Daten, 20.000 Zeichen extrahierter Text. Größenüberschreitung auf Transportebene abbrechen, Textkürzung sichtbar ausweisen. Nur HTML, Klartext und Markdown. Ergebnis nennt Ausgangs- und Ziel-URL sowie Abrufzeit. Inhalte, Titel und Auszüge bleiben untrusted und lösen weder weitere Aufrufe noch Memory-Schreibvorgänge aus.
 
 ## 5. Modellrollen
 

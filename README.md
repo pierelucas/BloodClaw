@@ -5,7 +5,7 @@
   <p><a href="ARCHITECTURE.md">Architecture</a> · <a href="DESIGN.md">Product design</a> · <a href="CONTRIBUTING.md">Contributing</a></p>
 </div>
 
-> **Design stage** · This repository contains the specification and project checks. There is no runnable agent, installation package or container image yet.
+> **Design stage** · This repository contains the specification, project checks and a standalone [secret manager adapter](integrations/secret_manager.py) for protected files and optional Bitwarden CLI reads. There is no runnable agent, installation package or container image yet.
 
 ## What happens between messages?
 

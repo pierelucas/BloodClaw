@@ -167,6 +167,14 @@ Unter **Einstellungen → Geräte → SSH-Gerät hinzufügen** wählt der Betrei
 
 Vor Rotation oder Sperre betroffene Geräte, Kanäle und Provider anzeigen. Nach Sperre lokale Wirkung und Bestätigung des externen Widerrufs getrennt ausweisen. Bei gesperrtem Speicher gezielt zur Entsperrung am Betreibergerät führen. Chat, Telegram und Signal fordern niemals zur Eingabe von Zugangsdaten auf. Fehlgeleitete Eingaben vor Session-Speicherung und Modellaufruf abfangen und zur Rotation auffordern.
 
+### 6.7 Websuche und Seitenabruf
+
+Unter **Einstellungen → Websuche** Profile für Tavily, Parallel, Brave, Context.dev und DeepSeek anlegen, testen und Primäranbieter sowie optionalen Ersatz wählen. Kein Anbieter ist vorgegeben. Die Standardkombination wird nur durch berechtigte Konfigurationsänderung geändert. Unter **Secrets** pro Profil eine native Bindung oder optional einen Bitwarden-Login per stabiler Eintragskennung wählen. Gesperrte Bindungen zeigen eine lokale Handlungsanweisung, niemals ein Eingabefeld für Schlüssel im Chat.
+
+In TUI, Telegram, Signal und optionaler Web-UI öffnet `/search` die Anbieterliste mit Profiltyp, Verfügbarkeit, Standard, aktueller Rolle und Cooldown. Alle für den Absender konfigurierten Profile einschließlich momentan nicht verfügbarer anzeigen, keine geheimen Details. Auswahl über Buttons oder Text. Telegram verwendet eine eigene Auswahlkarte mit Primär, Fallback und Default. Die Kurzmenüfolge bleibt erhalten. Wahl und Reset kosten keinen Suchaufruf. Default entfernt beide Sitzungswerte und folgt auch künftigen Änderungen des Standards. Im gemeinsamen Chat dürfen nur zur Sessionverwaltung Berechtigte die Auswahl ändern.
+
+Beispiel mit Brave als Standard und Tavily als Fallback. `/search use parallel` setzt für diesen Chat Parallel vor Tavily. `/search fallback deepseek` ersetzt das Fallback. `/search default` stellt Brave vor Tavily wieder her. `/search query Python asyncio` sucht nach Quellen. `/fetch https://example.com/` liest eine freigegebene Seite direkt. Ergebnis und Fehlermeldung unterscheiden Suche, Seitenabruf und Anbieterwechsel.
+
 ## 7. Automatisches Memory-Management
 
 ### 7.1 Tiers und Ablage
@@ -467,6 +475,8 @@ Die Konfiguration ist typisiert, wird beim Laden validiert und ist die einzige Q
 - `thinking`: Standardmodus, erlaubte Modi (`off`, `low`, `moderate`, `high`, `max`, `ultra`), Defaults pro Agent/Modell
 - `channels`: `telegram`, `signal` mit Pairing/Allowlist, Zugriffsrechten, Approval-Timeout und optionalem Per-Channel-`excluded_tools`
 - `risk_profiles`: Autonomiestufe (`readonly`/`supervised`/`full`), `auto_approve`, `always_ask`, `excluded_tools`, `allowed_tools`, `deny_all_tools`, `approval_preview_chars` (80), `approval_route` (`approver_channel`, `approver_recipient`, `on_no_approver`, `timeout_secs` 120), `workspace_only` (true), `allowed_roots`, `forbidden_paths`, Shell-Policy (`allowed_commands`, `forbidden_commands`, Validator), `env_passthrough`, Sandbox (`sandbox_enabled`, `sandbox_backend = "auto"`), Netzwerk-Allowlist, OTP-Gating; Agenten verweisen per `risk_profile` darauf
+- `web.search.enabled`, `web.search.profiles`, `web.search.primary`, `web.search.fallback` und `web.fetch.enabled`. Beide Tools standardmäßig aus, bestehende Netzwerkregeln gelten zusätzlich. Konkrete Grenzen in ARCHITECTURE.md §4.
+
 - `devices.ssh` und `secrets` gemäß ARCHITECTURE.md §§3.9–3.10. Standardmäßig keine Remote-Ziele oder Secret-Freigaben. Die Felder beschreiben die geplante Laufzeit.
 
 - `security`: optionale OTP-Regeln (`gated_actions`), `leak_detection` (`enabled`, `sensitivity` 0.0–1.0, `high_entropy_tokens`), Prompt-Injection-Guard; Secrets nur als Referenz/Handle
@@ -493,6 +503,10 @@ Die Konfiguration ist typisiert, wird beim Laden validiert und ist die einzige Q
 Die Konfiguration wird atomar und owner-only geschrieben; Environment-Overrides gelten nur beim Laden und werden nie zurückgeschrieben. Sicherheitsfehler blockieren den Start. Schema-sichtbare Felder ohne Laufzeitwirkung sind ausdrücklich als reserviert dokumentiert. Secrets werden nicht in der Konfigurationsdatei im Repository abgelegt, sondern aus Umgebung oder sicherem Speicher als Referenz/Handle geladen.
 
 ## 14. Akzeptanzkriterien
+
+- **Suche:** Mit fünf simulierten Provider-Antworten Mapping und Quellen prüfen. Alle Profile über TUI und Telegram anzeigen. Primärwahl, Tausch, Fallback aus, Default nach Konfigurationswechsel und Isolation zweier Topics nachweisen. 429 löst genau einen erlaubten Wechsel aus. Bei 403, Abbruch, leerer Liste, entzogener Freigabe und fehlendem Budget kein weiterer Versand.
+- **Webfetch:** Weiterleitung auf gesperrtes Ziel, DNS-Wechsel, ungültiges TLS, Dekompressionsüberschreitung und Timeout ablehnen. HTML mit eingebetteten Instruktionen erzeugt keine Folgeaktion. Direkter Abruf bleibt bei deaktivierter Suche möglich.
+- **Bitwarden:** Ohne CLI funktioniert der native Leseweg. Optionalen Adapter mit simuliertem Prozess auf exakte Eintragskennung, isolierte Umgebung, gesperrte Session, Fehler, Timeout, Abbruch und Widerruf prüfen. Live-Test nur explizit mit separatem Testtresor.
 
 - **Geräte:** In TUI und Telegram mit isoliertem SSH-Testserver und synthetischen Konten Auswahl, Abbruch, Zielanzeige und Folgeanfrage ohne Ziel prüfen. Bei Neustart nur persistente Verbindungen öffnen. Mit injizierter Uhr Backoff, manuelles Trennen und Verbindungsverlust nach Dispatch prüfen. Keine doppelte Mutation und kein lokaler Ersatzlauf.
 - **Vertrauensgrenze:** Abweichender Hostschlüssel, nicht erlaubte Zieladresse, fehlender Worker, Pfadausbruch, falscher Absender und veraltete Freigabe müssen vor der betroffenen Aktion scheitern. Bei Hostwechsel keine Client-Authentifizierung.
