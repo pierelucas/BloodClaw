@@ -15,6 +15,8 @@ Für Dreaming ist die letzte dokumentierte OpenClaw-Spezifikation (`v2026.12.15`
 
 ## Muss-Anforderungen
 
+- **Betrieb und Datenschutz:** Vor dem ersten Dispatch Owner, Scope und Bereitschaft prüfen. Pause und Widerruf wirken über Neustarts. Inkognito-Inhalte bleiben flüchtig, auch bei Compaction. Keine automatische Wiederholung ungeklärter Nebenwirkungen. Nach Restore Löschstand und Widerrufe erneut prüfen. Betriebsabläufe und Abnahme gemäß ARCHITECTURE.md §14 und DESIGN.md §14.
+
 - **MCP-Manager und GitHub:** TUI und aktivierte Web-UI verwalten dieselben Serverprofile, Bundles, Agentenzuweisungen und GitHub-Verbindungen über das Gateway. Integrationen sind opt-in. Erst prüfen, dann gezielt freigeben. Änderungen am Tool-Schema erfordern erneute Prüfung. GitHub-Zugriffe über native API und MCP unterliegen derselben Repository- und Aktionspolicy. Keine direkte Änderung des Standardbranches, keine Umgehung von Schutzregeln. Zugangsdaten ausschließlich über den Secret-Manager.
 
 - **Webzugriff:** `web_search` (Tavily, Parallel, Brave, Context.dev, DeepSeek) und `web_fetch` sind getrennte, standardmäßig gesperrte Tools. Primärprofil und optionales Fallback sind konfigurierbar. Wahl im Chat bleibt sitzungsgebunden, Default entfernt beide Overrides. Webdaten bleiben untrusted. Der eigene Secret-Manager ist Pflicht, die Bitwarden-CLI-Anbindung optional und standardmäßig aus.
@@ -105,6 +107,8 @@ Die [Branch- und Worktree-Regeln](CONTRIBUTING.md) sind verbindlich. Pro Aufgabe
 - `ARCHITECTURE.md` — Systemaufbau, Trust Boundary, Sicherheits-/Autonomiearchitektur, Komponenten, Memory-/Skill-/Dreaming-Architektur, Hintergrund-Lifecycles, Kosten/Beobachtbarkeit/Eval, Datenflüsse, Modell- und Denkmodus-Architektur.
 - `DESIGN.md` — Produktverhalten, Oberflächen, Kanäle, Memory-, Skill- und Dreaming-Design, Steuerbefehle, Konfiguration, Akzeptanzkriterien.
 - `COMMANDS.md` — Befehle, Aliase, Flächen und Kompatibilitätsgrenzen als Ergänzung zu DESIGN.md.
+
+- [Abgleich mit OpenClaw, Hermes und ZeroClaw](ARCHITECTURE.md#vergleich-der-betriebsfunktionen) — Herkunft und bewusste Abweichungen für Betrieb, Isolation und Wiederherstellung.
 
 ## Quellen
 

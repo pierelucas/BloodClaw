@@ -38,6 +38,10 @@ The design lets you pair a hosted chat model with a local ONNX classifier, a mul
 
 The planned MCP manager in the terminal and optional web interface lets you test local or remote servers, inspect their tools and grant access per agent. A native GitHub connector covers repositories, issues, pull requests and Actions. It works independently of MCP. Both integrations start disabled.
 
+## Operating an always-on agent
+
+The [operations design](ARCHITECTURE.md#vergleich-der-betriebsfunktionen) covers account isolation, scheduled checks, read-only diagnostics and recovery after an interrupted task. File checkpoints protect project edits. A separate backup and restore process covers the agent’s persistent state.
+
 ## Deployment targets
 
 | Native | [Kiri](https://docs.runkiri.com/kiri-runtime/) |

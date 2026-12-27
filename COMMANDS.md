@@ -28,7 +28,7 @@ Bei Telegram wird aus einem Bindestrich im registrierten Namen ein Unterstrich. 
 
 | Aufruf oder Alias | Wirkung |
 |---|---|
-| `/stop`, `/pause [Grund/off]`, `/discard` | Aktuellen Lauf einschließlich seiner Kinder stoppen, als Eigentümer global pausieren oder einen nach Absturz ungeklärten Auftrag ohne Wiederholung verwerfen |
+| `/stop`, `/pause [Grund/off]`, `/discard` | Aktuellen Lauf einschließlich seiner Kinder stoppen, als Eigentümer dauerhaft pausieren oder ausdrücklich wieder aufnehmen oder einen nach Absturz ungeklärten Auftrag ohne Wiederholung verwerfen |
 | `/queue [list/edit/rm/move/clear]`, `/q`, `/followup <Text>` | Warteschlange anzeigen und ändern. Freitext reiht einen Turn ein. `/queue mode <Modus>` ändert ausdrücklich das Verhalten. |
 | `/busy [queue/steer/interrupt/status]`, `/steer <Text>`, `/tell` | Verhalten bei laufendem Turn setzen oder Hinweis am nächsten sicheren Übergang einfügen |
 | `/btw <Frage>`, `/side` | Isolierte Nebenfrage ohne History-Mutation oder Schreibtools, mit regulärer Kostenbuchung |
@@ -84,7 +84,7 @@ Beispiel mit bereits eingerichteten Aliasen. `/model role decision router-local`
 |---|---|
 | `/goal`, `/subgoal`, `/plan` | Ziel starten oder steuern, Teilziel verwalten bzw. ausschließlich einen Plan erstellen |
 | `/agents`, `/tasks`, `/subagents list/log/info`, `/bg`, `/review` | Eigene Aufgaben prüfen, Hintergrundauftrag oder unabhängiges Review mit höchstens geerbten Rechten anfordern |
-| `/cron`, `/loop [Intervall] <Text>`, `/proactive`, `/heartbeat`, `/hb` | Geplante Arbeit verwalten. Wiederholungen mit `/loop status` prüfen und `/loop stop <Name>` beenden. Unbeaufsichtigte Jobs dürfen sich keine Rechte erteilen. |
+| `/cron`, `/loop [Intervall] <Text>`, `/proactive` | Geplante Arbeit verwalten. Wiederholungen mit `/loop status` prüfen und `/loop stop <Name>` beenden. Unbeaufsichtigte Jobs dürfen sich keine Rechte erteilen. |
 | `/suggestions`, `/suggest`, `/blueprint`, `/bp` | Automationsvorschläge prüfen oder Vorlagen ausfüllen. Vor Aktivierung Zeit, Budget und Zielroute bestätigen. |
 | `/activation mention/always`, `/send on/off/inherit`, `/mute [Dauer]` | Gruppenaktivierung, Versandregel und Stummschaltung. Allowlist bleibt bindend. |
 | `/topic [off/help]`, `/sethome`, `/set-home`, `/set_home`, `/handoff` | Telegram-DM-Themen verwalten, Standardziel bestätigen oder Sessionübergabe an beidseitig autorisierte Route anfragen |
@@ -139,13 +139,20 @@ Die Manager öffnen sich in TUI und aktivierter Web-UI. In autorisierten private
 
 ## Betrieb und lokale Oberfläche
 
-| Aufruf oder Alias | Wirkung und Grenze |
+| Aufruf | Wirkung und Grenze |
 |---|---|
+| `/health`, `/doctor` | Lokaler Betriebszustand bzw. schreibfreie Diagnose. Reparaturen nur über die Betreiber-CLI. |
+| `/profiles`, `/profile use <Alias>` | Berechtigte Agentenprofile anzeigen oder in eine getrennte Sitzung wechseln. Keine automatische Kontextübernahme. |
+| `/pair pending`, `/pair revoke <Handle>` | Lokale Betreiberansicht für Anfragen und Widerruf von Gerätezugriffen |
+| `/incognito on`, `/incognito status`, `/incognito off` | Flüchtigen privaten Dialog öffnen, Grenzen anzeigen oder verwerfen. Nur in zulässiger TUI oder Web-UI. |
+| `/heartbeat`, `/hb` | Regelmäßige Prüfungen anzeigen. Mit `create`, `test`, `pause` oder `resume` einen Cron-Job verwalten. Test ohne Zustellung. |
+| `/checkpoints`, `/rollback <Handle>` | Gesicherte Projektänderungen anzeigen oder Rücknahme mit Konfliktprüfung vorbereiten. Keine Rücknahme externer Aktionen. |
+| `/browser status`, `/browser open <URL>`, `/browser stop` | Optionalen isolierten Browser prüfen, erlaubte Seite öffnen oder Profil schließen. Nur mit freigegebenem Adapter. |
 | `/tools`, `/toolsets`, `/allowlist`, `/pair` | Effektive Werkzeuge bzw. Zugriffsliste und Gerätepaarung prüfen. Änderungen nur über autorisierte Verwaltung. |
 | `/config`, `/plugin`, `/plugins`, `/reload` | Redigierte Konfiguration und Komponenten prüfen. Änderungen mit validiertem Diff. Kein Secret-Import aus Chattext. |
 | `/login`, `/connectors`, `/restart`, `/update` | Lokale Betreiberoberfläche für Anmeldung, Konten, kontrollierten Neustart oder Updateprüfung |
 | `/debug`, `/diagnostics`, `/egress`, `/dashboard` | Lokale Diagnose, Netzwerkstatus und Übersicht. Kein automatischer Upload. |
-| `/backup`, `/snapshot`, `/snap`, `/import`, `/rollback` | Lokale Sicherung, geprüfter Import oder Workspace-Wiederherstellung mit Preimage. Keine Verwechslung mit Skill-Rollback. |
+| `/backup`, `/snapshot`, `/snap`, `/import` | Lokale Sicherung oder geprüften Import vorbereiten. Vollständiges Restore nur per Betreiber-CLI. |
 | `/diff`, `/worktree`, `/prompt`, `/compose`, `/copy`, `/paste`, `/image` | TUI für Projektänderungen, Worktrees, Eingabeeditor, Zwischenablage und lokale Anhänge |
 | `/palette`, `/skin`, `/redraw`, `/timestamps`, `/footer`, `/statusbar`, `/sb`, `/battery`, `/indicator`, `/details`, `/detail`, `/density` | Lokale Darstellung, Statusleiste und Detaildichte |
 | `/wake`, `/exit`, `/quit` | Opt-in für lokales Aktivierungswort bzw. TUI verlassen. Gateway läuft weiter. |
@@ -154,7 +161,7 @@ Die Manager öffnen sich in TUI und aktivierter Web-UI. In autorisierten private
 
 - `/bash` ist ausschließlich eine Oberfläche für das reguläre Sandbox-Shelltool. `/exec`, `/elevated`, `/elev` und `/yolo` dürfen den effektiven Status erklären, jede Lockerung wird abgelehnt. Kein Hostzugriff und keine Abschaltung von Freigaben.
 - Beispiele wie `/youtube-content` und `/pdf` sind dynamische Skill-Namen. Auch lokale Kurzbefehle wie `/deploy` und `/inbox` existieren nur bei expliziter Registrierung. Plattformspezifische Befehle bleiben auf dem jeweiligen Adapter.
-- Optionale Integrationen reservieren `/acp`, `/codex`, `/codex-runtime`, `/moa`, `/kanban`, `/browser`, `/pet`, `/hatch` und `/generate-pet`. Ohne explizit freigegebenen Adapter keine Ausführung.
+- Optionale Integrationen reservieren `/acp`, `/codex`, `/codex-runtime`, `/moa`, `/kanban`, `/pet`, `/hatch` und `/generate-pet`. Ohne explizit freigegebenen Adapter keine Ausführung.
 - Produktspezifische Assistenten und Kontoaktionen `/openclaw`, `/hermes`, `/billing`, `/subscription`, `/topup` und `/upgrade` sind nicht Teil des Kerns. `/autoprune` ist wegen der Aufbewahrungsregeln deaktiviert. Alle melden die fehlende Unterstützung ausdrücklich.
 
 ## Vergleichsgrundlage
