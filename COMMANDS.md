@@ -98,7 +98,10 @@ Geplante Gateway-Befehle. `/plugin` ist Alias für `/plugins`. Verwaltung erford
 | Befehl | Wirkung |
 |---|---|
 | `/plugins`, `/plugins list`, `/plugins inspect <Name>` | Manager bzw. gefilterte Paketdetails samt Nutzungsskill anzeigen |
-| `/plugins create <Aufgabe>`, `/plugins drafts` | Entwurf mit Begleit-Skill anfordern bzw. Vorschläge prüfen |
+| `/plugins mode`, `/plugins mode auto`, `/plugins mode approval`, `/plugins mode off` | Effektiven Modus anzeigen oder als Betreiber ändern |
+| `/plugins create <Aufgabe>`, `/plugins drafts` | Modus beachten und Entwicklung anfragen bzw. schon erstellte Entwürfe prüfen |
+| `/plugins proposals` | Eigene offene Vorschläge aus derselben Quelle wie `PLUGIN_PROPOSALS.md` anzeigen |
+| `/plugins go <Kennung> <Revision>`, `/plugins reject <Kennung> <Revision>` | Als berechtigter Betreiber die Entwicklung innerhalb des angezeigten Limits einmal freigeben oder ablehnen. Keine Aktivierung. |
 | `/plugins install <Name>`, `/plugins update <Name>`, `/plugins reload <Name>` | Lokalen Ordner einlesen, Kandidaten vergleichen oder erneut prüfen. Keine implizite Aktivierung. |
 | `/plugins audit <Name>`, `/plugins test <Name>` | Prüfbericht bzw. gesondert autorisierten Sandbox-Test anfordern |
 | `/plugins enable <Name>`, `/plugins disable <Name>` | Freigabedialog für konkrete Revision öffnen oder Plugin einschließlich Skill sperren |

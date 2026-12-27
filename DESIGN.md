@@ -533,12 +533,20 @@ Die Projektansicht bietet Repository-Auswahl, Branches, Dateien, Issues, Pull Re
 
 In TUI und aktivierter Web-UI unter **Einstellungen → Integrationen → Plugins** werden lokale Ordner, Agentenentwürfe und aktive Revisionen unterschieden. Pro Paket sind Herkunft, Agentenzuordnung, Version, Werkzeuge, Begleit-Skill, benötigte Rechte, Teststatus und letzte Änderung sichtbar. Aktiv und zur Prüfung vorgelegt können gleichzeitig unterschiedliche Revisionen sein.
 
-- **Erstellen:** Der Betreiber beschreibt die fehlende Fähigkeit. Der Agent prüft zuerst, ob eine bessere Anleitung für ein vorhandenes Werkzeug reicht. Andernfalls erstellt er im Entwurfsbereich Code, Manifest, Tests und Nutzungsskill. Fehlende SDK-Fähigkeiten meldet er ausdrücklich.
+- **Erstellen:** Der Betreiber beschreibt die fehlende Fähigkeit. Der Agent prüft zuerst, ob eine bessere Anleitung für ein vorhandenes Werkzeug reicht. Erst mit Entwicklungsberechtigung erstellt er im Entwurfsbereich Code, Manifest, Tests und Nutzungsskill. Fehlende SDK-Fähigkeiten meldet er ausdrücklich.
 - **Prüfen:** Die Ansicht zeigt die Änderungen an Code und Anleitung nebeneinander, Beispielaufruf und erwartete Antwort, zusätzliche Datenziele und Rechte sowie echte Testresultate. Fehlende Ergebnisse sind als ungeprüft gekennzeichnet. Änderungen anfordern, ablehnen oder für ausgewählte Agenten freigeben.
 - **Benutzen:** Beispiel `/skill word-count eins zwei drei`. Der Skill erklärt die Zählregel und den Aufruf von `word-count__count_words`. Der Agent meldet erst nach erfolgreichem Tool-Aufruf die Zahl. Ein deaktiviertes Plugin taucht weder im Skill-Picker noch im Tool-Angebot auf.
 - **Aktualisieren:** Dateiänderungen erzeugen eine neue prüfbare Revision. Die bisherige zulässige Version bleibt bis zum bestätigten Wechsel aktiv. Hot-Reload und Rollback wechseln Plugin und Anleitung gemeinsam. Entfernen zeigt abhängige Jobs und archiviert über die Verwaltung, ohne Nutzerdaten automatisch zu löschen.
 
 **Stand:** Entwurfsgenerator, statische Prüfung und ein ausführbares SDK-Beispiel sind vorhanden. Diese Managerabläufe einschließlich Dreaming, Sandbox-Worker, Freigaben und Hot-Reload beschreiben die geplante Laufzeit.
+
+#### 10.5.4 Entwicklungsmodus
+
+Unter **Einstellungen → Integrationen → Plugins → Entwicklung** wählt der Betreiber zwischen **Auto**, **Approval** (Standard) und **Off**. Die Ansicht zeigt die konfigurierte und die effektiv erlaubte Einstellung. Eine deaktivierte Plugin-Laufzeit hat Vorrang. Der vorhandene Skill-Review-Modus bleibt unabhängig.
+
+- **Auto:** Der Agent erstellt zulässige Entwürfe innerhalb der verfügbaren Budgets selbstständig. Aktivierung separat bestätigen.
+- **Approval:** Unter **Vorschläge** und in `PLUGIN_PROPOSALS.md` erscheinen Kennung, Revision, kurzer Nutzen, benötigte Rechte und Tokenobergrenze. Der redigierte Kurztext enthält den Nutzen und die Rechte. Erst **Entwicklung starten** oder das passende Go gibt den Aufwand frei. Alternativ ablehnen oder offen lassen. Keine wiederholten Erinnerungen für denselben Bedarf.
+- **Off:** Nur eigenständige Skills lernen oder vorschlagen. Keine neuen Pluginideen, Benachrichtigungen oder Entwicklungsjobs. Vor dem Wechsel anzeigen, welche laufenden Vorhaben gestoppt werden. Vorhandene Installationen, der manuelle SDK-Generator und normale Skill-Einstellungen bleiben unverändert.
 
 ### 10.6 Eval-Harness
 - **`bloodclaw eval run [--suite <dir>] [--mode replay|live] [--format json]`** führt JSON-Trace-Fixtures durch den echten Agent-Loop und echte Tools mit Mock-Provider aus und prüft deklarative Erwartungen.
@@ -620,7 +628,7 @@ Die Konfiguration ist typisiert, wird beim Laden validiert und ist die einzige Q
 - `observability`: `log_persistence` (`none`/`rolling` Standard/`rotating`/`full`), Retention (Einträge/Bytes/Tage), `log_tool_io` (`redacted` Standard, `off`, `full`), `log_tool_io_truncate_bytes` (40 960), Tool-Denylist, `log_llm_request_payload` (Standard `off`), optionales OTLP (Endpoint, Service-Name, Header als Secrets)
 - `mcp`: `enabled`, `servers`, `mcp_bundles` gemäß ARCHITECTURE.md §12.1.1. Standardmäßig aus, keine Zuweisungen.
 - `github.connections`: Profile gemäß ARCHITECTURE.md §12.1.2. Standardmäßig leer.
-- `plugins`: `enabled` (Standard aus), Vertrauens-/Signatur- und Allowlist-Regeln, Worker-Limits
+- `plugins`: `enabled` (Standard aus), `development.mode` (`auto`, `approval` als Standard, `off`), Vertrauens-/Signatur- und Allowlist-Regeln, Worker-Limits
 - `eval`: `suite_dir` (`tests/fixtures/traces`), `mode` (`replay` Standard, `live` nur opt-in)
 
 **Startwerte für neue Installationen:** Autonomie `supervised`, `workspace_only = true`, OS-Sandbox erforderlich (fail closed), Netzwerk aus, OTP aus, `approval_preview_chars` 80, Approval-Timeout 120 s; History 50 Turns, `keep_tool_context_turns` 2; Idle Dreaming: Session-Review nach 10 Modellaufrufen und 30 s Leerlauf, Mikropflege-Cooldown 5 Minuten, 10 Units/h, 60 Units und 50.000 Tokens/Tag, 30 s weich/60 s hart, `Utility` mit Thinking `Off`; Night Dreaming täglich 03:00; Curator-Intervall 7 Tage, `stale` nach 14 Tagen, `archived` nach 30 Tagen; `MEMORY.md` 2.200 Zeichen; `USER.md` 1.375 Zeichen; Kostenwarnung 80 %, Enforcement `block`; Logging `rolling` mit 200 Ereignissen, Tool-I/O `redacted`/40 960 Bytes, LLM-Payloads `off`; Delegation verboten; SOP-Runtime aus; MCP/Plugins/Relationship Memory/Web-UI aus. Alle Werte sind konfigurierbar.
@@ -649,6 +657,7 @@ Die Konfiguration wird atomar und owner-only geschrieben; Environment-Overrides 
 - CLI in leerem Verzeichnis starten, neues Paket prüfen und erneute Anlage ohne Überschreiben ablehnen. Veralteter Tool-Verweis, fehlende Anleitung, Link, unzulässige Rechte und unbekannter Handler scheitern, ohne Plugin-Code zu importieren.
 - Mit realer Worker-Isolation und SQLite prüfen, dass ein fehlerhaftes Update die aktive Version erhält. Bei gültigem Update parallel laufenden Aufruf und neuen Turn beobachten. Kein gemischter Stand von Tool und Anleitung, kein Gateway-Neustart. Rollback und Widerruf während eines Aufrufs prüfen.
 - In TUI und Web-UI Entwurf vergleichen, Änderungen ablehnen und erneute Freigabe nach geänderter Anleitung verlangen. Nach Entfernung sind alte Auswahlkarten wirkungslos.
+- Dieselbe Ausgangsaufgabe in allen Modi prüfen. Auto ist direkt planbar. Approval erzeugt vor Go null zusätzliche Modellaufrufe und nur einen Dateieintrag. Off erzeugt weder Pluginvorschlag noch Entwicklungsaufruf und lässt Skill-Review unverändert. Manipulierte Datei, veraltetes Go, Doppelzustellung, Neustart, Moduswechsel im Lauf und erschöpftes Limit testen.
 - Lerntrace mit wiederholtem Bedarf erzeugt höchstens einen Kandidaten. Ein abgelehnter Tool-Aufruf erzeugt keinen. Nutzerunterbrechung und Forget verhindern Veröffentlichung. Kein Lernjob darf eigene Tests als Betreiberfreigabe verwenden.
 
 ### Weitere Akzeptanzkriterien

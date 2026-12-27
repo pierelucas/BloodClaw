@@ -36,7 +36,7 @@ The design lets you pair a hosted chat model with a local ONNX classifier, a mul
 
 ## Plugin SDK preview
 
-Each plugin ships with a companion skill explaining when to use its tools, how to call them and what to do if they fail. Explore the [word counter](examples/plugins/word-count/main.py), its [usage skill](examples/plugins/word-count/skills/word-count/SKILL.md) and the [authoring workflow](skills/plugin-author/SKILL.md). The [Python SDK preview](bloodclaw_plugin_sdk/README.md) creates and checks drafts. Agent-driven development and live activation are still at the design stage.
+Each plugin ships with a companion skill explaining when to use its tools, how to call them and what to do if they fail. Explore the [word counter](examples/plugins/word-count/main.py), its [usage skill](examples/plugins/word-count/skills/word-count/SKILL.md) and the [authoring workflow](skills/plugin-author/SKILL.md). The [Python SDK preview](bloodclaw_plugin_sdk/README.md) creates and checks drafts. The [development policy](integrations/plugin_development.py) supports three modes. **Approval** queues a short proposal in `PLUGIN_PROPOSALS.md` before development, **Auto** allows budgeted drafts and **Off** keeps ordinary skill learning available without plugin suggestions. Approval is the default when plugins are enabled. The gateway, model budget enforcement and live activation are still at the design stage.
 
 ## Integrations
 

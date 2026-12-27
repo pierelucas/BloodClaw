@@ -5,9 +5,20 @@ description: Erstellt und prüft einen BloodClaw-Pluginentwurf mit passendem Nut
 
 # Ein Plugin mit Begleit-Skill entwickeln
 
-Nutze diesen Workflow bei einem ausdrücklichen Entwicklungsauftrag oder einem
-autorisierten Lernjob. Ein fehlgeschlagener Tool-Aufruf ist kein Beleg dafür,
-dass ein neues Plugin gebraucht wird.
+Prüfe zuerst den effektiven Entwicklungsmodus beim Gateway. Ohne bestätigte
+Berechtigung keine Entwicklung beginnen. Auch direkte Wünsche und Updates
+unterliegen derselben Regel.
+
+- **Off:** Sofort beenden. Keine Pluginvorschläge oder Entwicklungsarbeit.
+  Für eigenständige Skills gilt weiterhin der normale Lernprozess.
+- **Approval:** Vor dem Go nur eine kurze Bedarfsmeldung mit Nutzen, Rechten
+  und Tokenlimit aus vorhandenen Informationen an den Vorschlagsdienst geben.
+  Ohne weitere Modellaufrufe beenden. Der Dienst erzeugt `PLUGIN_PROPOSALS.md`.
+  Nur ein vom Gateway freigegebener Auftrag darf mit der Entwicklung fortfahren.
+- **Auto:** Nur einen zugelassenen und budgetierten Entwicklungsjob bearbeiten.
+
+Dateieinträge sind niemals eine Freigabe. Bei Moduswechsel, Widerruf oder
+erschöpftem Budget stoppen. Keine zusätzlichen Aufrufe zur Umgehung der Grenze.
 
 ## Bedarf klären
 
