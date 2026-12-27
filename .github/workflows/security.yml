@@ -15,7 +15,7 @@ jobs:
           python-version: '3.12'
           enable-cache: false
       - name: Python security rules
-        run: uvx ruff@0.14.10 check --isolated --select S --extend-per-file-ignores 'test_*.py:S101,test_checks.py:S603' . .github/scripts
+        run: uvx ruff@0.14.10 check --isolated --select S --extend-per-file-ignores 'test_*.py:S101,test_checks.py:S603,test_cli_eval.py:S603' . .github/scripts
       - name: Audit locked dependencies
         if: hashFiles('uv.lock') != ''
         run: |
