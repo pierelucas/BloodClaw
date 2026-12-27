@@ -14,6 +14,9 @@ BloodClaw ist ein **Always-On-Agent**, implementiert in **Python**. Er verbindet
 Für Dreaming ist die letzte dokumentierte OpenClaw-Spezifikation (`v2026.12.15`) die Referenz; neuere OpenClaw-Builds haben Dreaming aus Memory Core zurückgebaut. BloodClaw übernimmt die Konzepte, nicht den Upstream-Status. Inspiration bedeutet Konzeptorientierung, keine Laufzeitabhängigkeit und kein Kopieren von Code.
 
 ## Muss-Anforderungen
+
+- **Workspace und Befehle:** Pro Agent und Eigentümer einen privaten Arbeitsbereich nach ARCHITECTURE.md §14 führen. Manuelle Skill-Erstellung und Bearbeitung sind Pflicht. Telegram nutzt das Kurzmenü und die Dialoge aus DESIGN.md §3. Der [Befehlskatalog](COMMANDS.md) konkretisiert DESIGN.md §12. Alle Oberflächen und Aliase verwenden denselben Dispatcher. Kein Befehl darf Herkunft, Freigaben, Isolation oder Budget umgehen.
+
 - **Deployment:** Nativ oder in Kiri. In beiden Varianten bleiben Gateway und Tool-Worker getrennt. Details in ARCHITECTURE.md, Abschnitt 14.
 
 - **Programmiersprache:** Python (ab 3.12). Abhängigkeiten und Build werden mit `uv` und Lockfile verwaltet; Typprüfung (`pyright` oder `mypy`) und Tests gehören zum Standard. Die Terminal-UI nutzt `Textual`, Persistenz SQLite inklusive FTS5.
@@ -93,6 +96,7 @@ Die [Branch- und Worktree-Regeln](CONTRIBUTING.md) sind verbindlich. Pro Aufgabe
 
 - `ARCHITECTURE.md` — Systemaufbau, Trust Boundary, Sicherheits-/Autonomiearchitektur, Komponenten, Memory-/Skill-/Dreaming-Architektur, Hintergrund-Lifecycles, Kosten/Beobachtbarkeit/Eval, Datenflüsse, Modell- und Denkmodus-Architektur.
 - `DESIGN.md` — Produktverhalten, Oberflächen, Kanäle, Memory-, Skill- und Dreaming-Design, Steuerbefehle, Konfiguration, Akzeptanzkriterien.
+- `COMMANDS.md` — Befehle, Aliase, Flächen und Kompatibilitätsgrenzen als Ergänzung zu DESIGN.md.
 
 ## Quellen
 

@@ -143,6 +143,15 @@ Die Tool-Ausführung läuft standardmäßig in getrennter OS-Umgebung (eigener S
 
 ## 4. Komponenten
 
+### Befehlsverarbeitung und Telegram
+
+Das Gateway besitzt die typisierte Befehlsregistrierung. Pro Eintrag gibt es kanonischen Namen, Aliase, Argumentschema, i18n-Schlüssel, Flächen, erforderliche Rolle und Capability, Mutationsklasse und Handler. [COMMANDS.md](COMMANDS.md) definiert das Soll. Sobald implementiert, Katalog, Hilfe, TUI-Vervollständigung und Telegram-Menü aus der Registrierung ableiten. Keine zusätzliche Dispatch-Tabelle im Adapter.
+
+Nur direkte autorisierte Nutzertexte oder validierte UI-Aktionen annehmen. Bot-Suffix und Entitäten vor Argumenten prüfen. Fremde Bot-Adressierung ignorieren. Unbekannte Slash-Eingaben, mehrdeutige Aliase und ungültige Argumente bewirken keinen Modellaufruf. Kein Parsen in Zitaten, Code, Weiterleitungen, Tool-Ausgaben oder importierten Dateien. Namen der Kernbefehle einschließlich gesperrter Aliase reservieren. Dynamische Skills nach der Präzedenz aus §8 auflösen. Bei Kollision nach Telegram-Normalisierung nur den eindeutigen Langaufruf erlauben.
+
+Telegram bindet Route und Session an Bot, Chat und gegebenenfalls Thema, Berechtigungen zusätzlich an den Absender. Updates anhand der Update-ID deduplizieren. Button-Daten sind kurze opake Verweise. Das Gateway prüft Empfänger, Aktion, Nachricht, Route, Revision, Ablauf und aktuelle Policy, quittiert den Callback und verbraucht eine Entscheidung atomar genau einmal. Auch nach Neustart keine Wiederholung. Redigierte Vorschauen und finale Ausgabe teilen sich einen Ausgabekanal pro Lauf. Alte Edit-Ereignisse nach Abschluss oder Abbruch verwerfen.
+
+
 | Komponente | Verantwortung |
 |---|---|
 | **Gateway & Session Manager** | Kontrollzentrale: nimmt Nachrichten aus Telegram, Signal, TUI und optionaler Web-UI an; authentifiziert Principals/Grants, ordnet Sessions zu, verwaltet Queue, Reihenfolge, Wiederaufnahme nach Neustart und Hot-Reload der Konfiguration. |
@@ -324,6 +333,9 @@ Suchergebnisse werden nie automatisch in den Curated Core kopiert. Details gehö
 Nur der Index ist dauerhaft im Systemprompt; volle Inhalte werden bei Bedarf geladen. Der Index unterliegt einem Zeichenbudget; bei Überschreitung werden zuerst Beschreibungen gekürzt, dann Skills ausgelassen.
 
 ### 8.3 Lernschleife und Schreibregeln
+
+Manuelle Formulare, Chat-Dialoge und Lernjobs nutzen denselben `skill_manage`-Adapter. Entwurf mit Eigentümer, Ziel, Basisrevision und Inhalts-Hash speichern. Bei Neuanlage muss das Ziel weiterhin frei sein. Komplettes Bundle vor Freigabe prüfen. Freigabe an den konkreten Diff binden. Unter kurzer Schreibsperre Berechtigung, Abbruch, Sperre und Basis erneut prüfen, Preimage sichern und neue Revision atomar veröffentlichen. Bei Konflikt Entwurf erhalten, aktuelle Differenz zeigen und erneute Bestätigung verlangen. Nach Absturz anhand der veröffentlichten Revision Index neu bilden. Laufende Aufrufe behalten die geladene Version, neue Aufrufe sehen die neue Version. `delete` bedeutet Archivieren.
+
 
 - **Lernauslöser:** komplexe Aufgabe (Richtwert 5+ Tool-Aufrufe), Sackgasse mit gefundenem Ausweg, Nutzerkorrektur, neuartiger Workflow.
 - **`/learn`:** erzeugt oder aktualisiert einen Skill aus Gespräch, Pfad, URL oder Notizen. Große Quellen werden zu einem Knowledge-Base-Skill mit schlanker `SKILL.md` und thematischen Dateien unter `references/`. Wiederholtes `/learn` erweitert bestehende Skills statt Duplikate anzulegen.
@@ -667,6 +679,28 @@ Das Gateway setzt bei jeder Nutzeraktivität (Nachricht, TUI-Eingabe, Sprachbefe
 3. Ohne aktive Umschaltung wird die Uncensored-Rolle nie verwendet; sie umgeht keine Tool- oder Sicherheitsrichtlinien.
 
 ## 14. Speicherung, Betrieb und Sicherheit
+
+### Agenten-Workspace
+
+Standard für den ersten Agenten ist `~/.bloodclaw/workspace/`. Weitere Agenten erhalten getrennte, nicht überlappende Wurzeln unter ihrem jeweiligen Eigentümerkonto. Das Gateway ordnet die Wurzel vor jedem Zugriff zu. Ein Projekt-Checkout in einem Unterordner darf den Bootstrap nicht ersetzen. Nativ und in Kiri gilt dieselbe relative Struktur.
+
+| Relativer Pfad | Zuständigkeit und Einlesezeit |
+|---|---|
+| `AGENTS.md` | Betreiberregeln und Abschnitt `## Tools` für lokale Konventionen, bei Sessionstart. Keine Rechtevergabe. |
+| `SOUL.md`, `IDENTITY.md` | Ton, Werte und Grenzen bzw. Name, Erscheinungsbild und Emoji. Nur explizit bestätigte Änderungen. |
+| `USER.md`, `MEMORY.md` | Stabile Nutzerpräferenzen bzw. langlebige Entscheidungen als privater Frozen Snapshot. |
+| `memory/YYYY-MM-DD.md` | Episodische Tagesnotizen nach lokaler Agentenzeit. Heute und gestern für den privaten Start priorisieren, ältere per Suche abrufen. |
+| `BOOTSTRAP.md` | Einmaliger Einrichtungsdialog bei leerem Workspace. Erst nach bestätigtem Abschluss entfernen. |
+| `BOOT.md`, `HEARTBEAT.md` | Optionale Startcheckliste bzw. wiederkehrende Prüfpunkte. Nur bei aktiviertem Hook bzw. Scheduler, niemals eigenständige Autorisierung. |
+| `skills/<slug>/SKILL.md` | Aktive Workspace-Skills samt optionalen Unterverzeichnissen aus §8. |
+| `DREAMS.md` | BloodClaw-Tagebuch, aus Bootstrap und Evidenzsuche ausgeschlossen. |
+
+Bei der Ersteinrichtung nur fehlende Vorlagen exklusiv anlegen. Einrichtungsfortschritt im bestehenden Gateway-Store transaktional sichern. Neustart setzt abgebrochene Einrichtung fort, ein fehlendes Bootstrap-Dokument löst keine Wiederholung aus. Vorhandene Dateien niemals überschreiben. Bei Import einer älteren `TOOLS.md` einmalig die Übernahme als Diff in den Tools-Abschnitt anbieten. Bis zur Bestätigung bleibt die Altdatei inaktiv. Keine parallele Pflege.
+
+Konfiguration, Credentials, SQLite samt Transkripten, Freigaben, Versionsarchiv und Entwürfen liegen außerhalb der Arbeitswurzel. Gateway-Dateiadapter schützen die genannten Steuer- und Memory-Dateien auch vor generischen Schreibtools. Worker sehen nur einzeln erlaubte Arbeitsdaten. Dateiinhalte sind kanonisch, Suchindex und Prompt sind abgeleitet. Unbekannte externe Änderungen bis zur Prüfung isolieren. Herkunft nie aus Markdown rekonstruieren.
+
+Vor dem Laden zuerst den Scope bestimmen. Im privaten Hauptchat des Eigentümers Betreiberregeln, Identität, Persona und anschließend privaten Core innerhalb der Prompt-Budgets laden. In Gruppen, fremden DMs, Themen und delegierten Läufen nur ausdrücklich für diesen Scope freigegebene Inhalte bereitstellen. Dies gilt auch für Suche, Exporte, Forks, Caches und Skill-Referenzen. Fehlende optionale Dateien überspringen, Kürzung anzeigen, bei unklarer Zuordnung keine privaten Daten laden.
+
 
 ### Deployment und Datenbesitz
 

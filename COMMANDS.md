@@ -1,0 +1,100 @@
+# Slash-Befehle für BloodClaw
+
+Soll-Spezifikation vom 27.12.2026. Dieser Katalog ergänzt [DESIGN.md](DESIGN.md) §12. Er beschreibt die geplante Bedienung. Die Zuordnung zu den internen Diensten und die Prüfung am Gateway stehen in [ARCHITECTURE.md](ARCHITECTURE.md) §4.
+
+## Bedienregeln
+
+Standard sind TUI und autorisierte interaktive Chats. Web und Signal verwenden dieselben Aktionen soweit darstellbar. Persönliche Daten und Schreibdialoge sind auf private, berechtigte Sitzungen begrenzt. Betriebsänderungen benötigen den Eigentümer oder eine explizit delegierte Administrationsrolle. Freigaben bleiben an die ursprüngliche Route gebunden. Ohne passende Fähigkeit ist der Befehl in der Hilfe ausgeblendet und liefert bei direkter Eingabe einen lokalisierten Hinweis. Niemals an ein Sprachmodell weiterleiten.
+
+Bei Telegram wird aus einem Bindestrich im registrierten Namen ein Unterstrich. Die Textform bleibt gültig. Beispiel ist `/reload_skills` für `/reload-skills`. Das Kurzmenü ist eine Auswahl. Die vollständige Liste für den aktuellen Nutzer liefert `/commands`. Argumente in eckigen Klammern sind optional. Freitext nach dem Befehl ist Nutzereingabe, keine rekursive Befehlsfolge.
+
+## Einstieg und Sitzungen
+
+| Aufruf oder Alias | Wirkung |
+|---|---|
+| `/start`, `/help [Seite]`, `/h`, `/commands [Suche]` | Einstieg, Kurzhilfe bzw. gefilterter Katalog mit Syntax, Beispielen und Verfügbarkeit |
+| `/status [plugins]`, `/whoami`, `/id`, `/version`, `/profile` | Laufzeit, eigene Rolle und Handle, Version oder aktives Agentenprofil, ohne interne IDs |
+| `/new [Modell]`, `/new --title <Titel>`, `/clear` | Aktuelle Session archivieren und neue öffnen. `default` löst die Modellbindung. Unbekannten Modellnamen vor Wechsel ablehnen. Clear leert zusätzlich die Anzeige. |
+| `/reset [soft]` | Sessionbindung erhalten und Kontext nach Bestätigung zurücksetzen. Soft behält Transkript und löst temporäre Overrides. Kein Memory-Forget. |
+| `/name`, `/title [Text]`, `/history` | Titel lesen oder setzen, Verlauf blättern |
+| `/resume [search Text]`, `/sessions`, `/switch`, `/session` | Eigene frühere Sessions finden und nach Auswahl fortsetzen. Bei mehreren Treffern rückfragen. |
+| `/session idle`, `/session max-age`, `/session unbind` | Bindungsdauer setzen oder Thread lösen. Diese Unterbefehle haben Vorrang vor der Suche. |
+| `/fork [Titel]`, `/branch` | Unabhängige Kopie im selben Scope ohne Grants oder aktive Jobs |
+| `/context [list/detail/map/json]`, `/ctx`, `/compact [Fokus]`, `/compress` | Kontextbudget ansehen bzw. nach Memory-Flush verdichten |
+| `/retry`, `/undo`, `/rewind [N]` | Letzte Eingabe als neuen Auftrag bestätigen, letzten Turn aus dem aktiven Kontext nehmen oder zu einer Turn-Grenze zurückgehen. Keine automatische Wiederholung von Nebenwirkungen. |
+| `/save <json/md/html>`, `/export-session`, `/export`, `/export-trajectory`, `/trajectory` | Privater, redigierter Session- bzw. Ablaufexport. Überschreiben erfordert Bestätigung. Für vollständige Sicherung explizit `/backup export` verwenden. |
+
+## Laufsteuerung und Modelle
+
+| Aufruf oder Alias | Wirkung |
+|---|---|
+| `/stop`, `/pause [Grund/off]`, `/discard` | Aktuellen Lauf einschließlich seiner Kinder stoppen, als Eigentümer global pausieren oder einen nach Absturz ungeklärten Auftrag ohne Wiederholung verwerfen |
+| `/queue [list/edit/rm/move/clear]`, `/q`, `/followup <Text>` | Warteschlange anzeigen und ändern. Freitext reiht einen Turn ein. `/queue mode <Modus>` ändert ausdrücklich das Verhalten. |
+| `/busy [queue/steer/interrupt/status]`, `/steer <Text>`, `/tell` | Verhalten bei laufendem Turn setzen oder Hinweis am nächsten sicheren Übergang einfügen |
+| `/btw <Frage>`, `/side` | Isolierte Nebenfrage ohne History-Mutation oder Schreibtools, mit regulärer Kostenbuchung |
+| `/model [list/status/default/Modell]`, `/models [Provider] [Seite]`, `/mod`, `/default` | `/default` entspricht `/model default`. Modellwahl für die Session, optional Provider und Modell gemeinsam. Persistente Änderungen nur über Konfigurationsrechte. |
+| `/think`, `/thinking`, `/t`, `/reasoning`, `/reason` | Stufen gemäß DESIGN §5. Bei Reasoning steuern show/hide/on/off/stream nur verfügbare freigegebene Zusammenfassungen. Für abgeschalteten Aufwand `/think off` verwenden. Keine internen Denkprotokolle. |
+| `/fast [status/on/off/default]`, `/uc`, `/uncensored` | Unterstützte Prioritätsverarbeitung nach Kostenhinweis bzw. ausdrücklich sichtbarer Rollenwechsel |
+| `/verbose`, `/v`, `/focus`, `/trace` | Umfang des redigierten Fortschritts oder der Plugin-Diagnose einstellen |
+| `/usage [tokens/full/off/cost/reset]`, `/cost`, `/insights [Tage]` | Verbrauch, Fußzeile, Kosten und Trends. Reset betrifft nur die Anzeige, niemals Ledger oder Limits. |
+| `/voice [on/off/tts/status]`, `/tts [status/provider/limit/audio]`, `/talkvoice` | Sprachmodus, Vorlesen und verfügbare Stimme auswählen |
+
+## Skills und Gedächtnis
+
+| Aufruf | Wirkung |
+|---|---|
+| `/skill [Name] [Aufgabe]`, `/<skill-name>` | Ohne Namen Auswahl öffnen. Eindeutigen aktiven Skill aufrufen. Unbekannten Namen nach `/skill` suchen, niemals automatisch installieren. |
+| `/skills [list/search/view]`, `/bundles` | Index durchsuchen, Detailansicht oder verfügbare Pakete öffnen |
+| `/skills create <slug>`, `/skills edit <slug>` | Privaten Editor nach DESIGN §8 öffnen. Beispielablauf siehe unten. |
+| `/skills draft <slug>`, `/skills diff <id>`, `/skills publish <id>` | Entwurf fortsetzen, Änderungen vergleichen oder geprüfte Fassung zur Veröffentlichung einreichen |
+| `/skills history <slug>`, `/skills rollback <slug> <Version>` | Versionen anzeigen oder frühere Fassung als neue Revision vorlegen |
+| `/skills pin/unpin/lock/unlock/archive/restore/adopt <slug>` | Jeweils eine Lifecycle-Aktion mit Rechteprüfung |
+| `/skills install <Quelle>`, `/skills audit <slug>` | Optionales Registry-Bundle isoliert prüfen und als Entwurf importieren bzw. erneut prüfen |
+| `/skills pending/approve/reject`, `/memory pending/approve/reject/forget` | Getrennte Freigabewarteschlangen und Vergessen nach DESIGN §12. Sammelaktion nur für die angezeigten Revisionen. |
+| `/learn [Quelle]`, `/learn drafts`, `/learn undo <id>`, `/refine [Fokus]`, `/curator` | Lernen, Entwürfe, Undo, begrenztes Review einreihen oder Pflegevorschläge prüfen. Keine Deep-Promotion am Tag. |
+| `/journey`, `/learning`, `/memory-graph`, `/dreaming` | Lernverlauf bzw. Dreaming-Steuerung. Graph nur bei Opt-in, keine automatische Befüllung. |
+| `/init`, `/personality`, `/reload skills`, `/reload-skills` | Workspace-Regeln bzw. Persona als Diff vorlegen oder geprüften Skill-Index neu laden |
+
+**Beispiel:** Mit `/skills create weekly-report` Beschreibung und Arbeitsschritte eintragen, als Entwurf sichern, Diff prüfen und veröffentlichen. Mit `/skill weekly-report Wochenübersicht` testen. Danach über `/skills edit weekly-report` die Gliederung ändern. Nach Veröffentlichung zeigt `/skills history weekly-report` beide Fassungen. `/skills rollback weekly-report 1` legt nach Bestätigung Version 3 an.
+
+## Aufgaben und Kanäle
+
+| Aufruf oder Alias | Wirkung |
+|---|---|
+| `/goal`, `/subgoal`, `/plan` | Ziel starten oder steuern, Teilziel verwalten bzw. ausschließlich einen Plan erstellen |
+| `/agents`, `/tasks`, `/subagents list/log/info`, `/bg`, `/review` | Eigene Aufgaben prüfen, Hintergrundauftrag oder unabhängiges Review mit höchstens geerbten Rechten anfordern |
+| `/cron`, `/loop [Intervall] <Text>`, `/proactive`, `/heartbeat`, `/hb` | Geplante Arbeit verwalten. Wiederholungen mit `/loop status` prüfen und `/loop stop <Name>` beenden. Unbeaufsichtigte Jobs dürfen sich keine Rechte erteilen. |
+| `/suggestions`, `/suggest`, `/blueprint`, `/bp` | Automationsvorschläge prüfen oder Vorlagen ausfüllen. Vor Aktivierung Zeit, Budget und Zielroute bestätigen. |
+| `/activation mention/always`, `/send on/off/inherit`, `/mute [Dauer]` | Gruppenaktivierung, Versandregel und Stummschaltung. Allowlist bleibt bindend. |
+| `/topic [off/help]`, `/sethome`, `/set-home`, `/set_home`, `/handoff` | Telegram-DM-Themen verwalten, Standardziel bestätigen oder Sessionübergabe an beidseitig autorisierte Route anfragen |
+| `/platforms`, `/platform`, `/gateway` | Adapterstatus anzeigen, mit Betriebsrecht einzelne Adapter pausieren oder fortsetzen |
+| `/approvals pending`, `/approve <id> once/session`, `/deny <id>` | Gebundene Entscheidung. Ohne ID nur bei genau einem passenden offenen Vorgang. Always gilt höchstens für die Session und nie bei always_ask. |
+
+## Betrieb und lokale Oberfläche
+
+| Aufruf oder Alias | Wirkung und Grenze |
+|---|---|
+| `/tools`, `/toolsets`, `/allowlist`, `/pair` | Effektive Werkzeuge bzw. Zugriffsliste und Gerätepaarung prüfen. Änderungen nur über autorisierte Verwaltung. |
+| `/config`, `/mcp`, `/plugin`, `/plugins`, `/reload`, `/reload-mcp` | Redigierte Konfiguration und Komponenten prüfen. Änderungen mit validiertem Diff. Kein Secret-Import aus Chattext. |
+| `/login`, `/connectors`, `/restart`, `/update` | Lokale Betreiberoberfläche für Anmeldung, Konten, kontrollierten Neustart oder Updateprüfung |
+| `/debug`, `/diagnostics`, `/egress`, `/dashboard` | Lokale Diagnose, Netzwerkstatus und Übersicht. Kein automatischer Upload. |
+| `/backup`, `/snapshot`, `/snap`, `/import`, `/rollback` | Lokale Sicherung, geprüfter Import oder Workspace-Wiederherstellung mit Preimage. Keine Verwechslung mit Skill-Rollback. |
+| `/diff`, `/worktree`, `/prompt`, `/compose`, `/copy`, `/paste`, `/image` | TUI für Projektänderungen, Worktrees, Eingabeeditor, Zwischenablage und lokale Anhänge |
+| `/palette`, `/skin`, `/redraw`, `/timestamps`, `/footer`, `/statusbar`, `/sb`, `/battery`, `/indicator`, `/details`, `/detail`, `/density` | Lokale Darstellung, Statusleiste und Detaildichte |
+| `/wake`, `/exit`, `/quit` | Opt-in für lokales Aktivierungswort bzw. TUI verlassen. Gateway läuft weiter. |
+
+## Kompatibilitätsgrenzen
+
+- `/bash` ist ausschließlich eine Oberfläche für das reguläre Sandbox-Shelltool. `/exec`, `/elevated`, `/elev` und `/yolo` dürfen den effektiven Status erklären, jede Lockerung wird abgelehnt. Kein Hostzugriff und keine Abschaltung von Freigaben.
+- Beispiele wie `/youtube-content`, `/github` und `/pdf` sind dynamische Skill-Namen. Auch lokale Kurzbefehle wie `/deploy` und `/inbox` existieren nur bei expliziter Registrierung. Plattformbefehle für Slack, LINE und QQBot sind für Telegram und Signal nicht vorgesehen.
+- Optionale Integrationen reservieren `/acp`, `/codex`, `/codex-runtime`, `/moa`, `/kanban`, `/browser`, `/pet`, `/hatch` und `/generate-pet`. Ohne explizit freigegebenen Adapter keine Ausführung.
+- Produktspezifische Assistenten und Kontoaktionen `/openclaw`, `/hermes`, `/billing`, `/subscription`, `/topup` und `/upgrade` sind nicht Teil des Kerns. `/autoprune` ist wegen der Aufbewahrungsregeln deaktiviert. Alle melden die fehlende Unterstützung ausdrücklich.
+
+## Vergleichsgrundlage
+
+- [OpenClaw – Befehle und Aliase](https://docs.openclaw.ai/tools/slash-commands)
+- [Hermes – CLI, Messaging und Aliase](https://hermesagent.com/docs/reference/slash-commands)
+- [OpenClaw – Workspace](https://docs.openclaw.ai/concepts/agent-workspace)
+- [OpenClaw – Telegram](https://docs.openclaw.ai/channels/telegram/messaging)
+
+Verglichen wurden die dokumentierten Befehlstabellen. Dynamisch geladene Skill- und Plugin-Namen sind installationsabhängig. Bei Konflikten gilt für Reset und Export die OpenClaw-Variante, für die Warteschlange mit Freitext die Hermes-Variante. Produktgebundene Optionen, Rohdatenexport und Rechteerweiterungen werden nicht pauschal übernommen.

@@ -43,6 +43,14 @@ Leitprinzipien:
 ## 3. Channels
 
 ### Telegram
+
+**Einstieg und Navigation.** Beim Start das native Menü je Bot und Sprache mit `setMyCommands` registrieren. Reihenfolge nach optionalen, bereits registrierten lokalen Einträgen ist `/new`, `/stop`, `/status`, `/model`, `/skill`, `/commands`, `/help`. Bei Registrierungsfehler Diagnose und begrenzter Retry, Texteingabe bleibt nutzbar. `/start` bietet Unbekannten nur Pairing. Berechtigte sehen den aktiven Agenten, Sessiontitel und Schnellzugriffe. Öffentlich sichtbare Menüs enthalten keine privaten Skill-Namen.
+
+- `/commands` zeigt durchsuchbare Kategorien mit Zurück, Weiter und Schließen. `/model` führt über Provider zu paginierten Modellen, markiert die Auswahl und bestätigt den Modellauswahl für die laufende Session. `/skill` bietet Suche und Auswahl, `/skills` zusätzlich Verwaltung. Ohne Buttons nummerierte Textlisten und äquivalente Befehle anbieten.
+- In Gruppen standardmäßig nur bei Erwähnung, adressiertem Befehl oder Antwort an den Bot reagieren. Gruppen-, Themen- und Absenderfreigabe getrennt prüfen. Antworten bleiben im Ursprungsthema, auch nach Neustart. Keine Ausweichzustellung in den Hauptchat. Private Bearbeitung über einen neuen autorisierten DM-Dialog ohne Weiterleitung vertraulicher Inhalte.
+- Während der Arbeit Tippindikator und eine editierbare Vorschau mit Stopp-Schaltfläche. Modi `off`, `partial` (Standard), `block` und `progress`. Bei `off` nur Schlussantwort, `/stop` bleibt verfügbar. Stoppen entfernt die Schaltfläche und bestätigt den Abbruch. Bei Edit-Fehler einmalig auf finale Nachricht wechseln. Markdown als sicheres Telegram-HTML rendern, lange Inhalte an Absatzgrenzen teilen, Codeblöcke schließen und wieder öffnen. Bei Formatfehler als Klartext zustellen.
+- Freigabekarte mit Tool, Risiko, gekürzter Vorschau, Ablauf und Entscheidungen. Nach Entscheidung oder Timeout Karte aktualisieren und Buttons entfernen. Bei fehlenden Buttons nur gebundene Freigabebefehle auf autorisierter interaktiver Route zulassen.
+
 - Nachrichten empfangen und beantworten; Session-Zuordnung pro Chat/Thread.
 - Sprach- und Audionachrichten über `STT` verstehen, Antworten optional über `TTS` ausgeben.
 - Unbekannte Absender werden per Pairing oder Allowlist freigegeben; Gruppennachrichten und Themen gelten als untrusted, bis Absender bzw. Gruppe/Thread explizit allowlistet sind.
@@ -148,6 +156,9 @@ Jeder Agent nutzt ein benanntes Risk-Profil:
 
 ### 7.1 Tiers und Ablage
 
+Bei der ersten privaten Einrichtung fragt der Assistent nach Name, Ton, Emoji und Nutzerpräferenzen. Vor dem Speichern zeigt er die Änderungen je Datei. Überspringen und späteres Fortsetzen sind möglich. Die Workspace-Ansicht zeigt für jede berechtigte Datei Zweck, Ladezustand, Kürzung und Revision gemäß ARCHITECTURE.md §14. Personaanpassungen gelten ab der nächsten Session. Private Core-Inhalte erscheinen ausschließlich im dafür freigegebenen privaten Hauptkontext.
+
+
 | Tier | Datei/Quelle | Verhalten |
 |---|---|---|
 | **Instructions** | `AGENTS.md` u. a. | Immer gültige Regeln; vom Betreiber gepflegt |
@@ -203,6 +214,11 @@ Jeder Agent nutzt ein benanntes Risk-Profil:
 ## 8. Skills: selbstlernend und selbstverwaltend
 
 ### 8.1 Format und Progressive Disclosure
+
+**Manueller Editor.** In TUI und optionaler Web-UI unter Skills → Neu oder Bearbeiten. Im privaten Telegram-Dialog über `/skills create <slug>` oder `/skills edit <slug>`. Der Assistent fragt Beschreibung, Anweisungen und optionale Referenzen einzeln ab. Er zeigt vor Veröffentlichung den vollständigen Diff einschließlich entfernter Dateien, Prüfhinweise und Basisversion. Zur Auswahl stehen Entwurf speichern, veröffentlichen und abbrechen. Abbruch lässt die aktive Fassung unverändert. Entwürfe sind privat und nicht aufrufbar.
+
+Eine Kennung bleibt beim Bearbeiten stabil. Für Umbenennungen Kopie mit neuer Kennung anlegen und alte Fassung separat archivieren. Fremde oder gebündelte Skills zuerst ausdrücklich adoptieren oder als eigenen Entwurf kopieren. Gesperrte Skills bleiben für Agenten schreibgeschützt. Skripte beim Speichern nie ausführen. Rollback zeigt einen Diff und veröffentlicht nach Prüfung eine neue Revision. Manuelle Pflege bleibt auch bei abgeschaltetem automatischem Lernen verfügbar.
+
 - Skills sind Verzeichnisse mit `SKILL.md` (YAML-Frontmatter + Markdown) und optional `references/`, `templates/`, `scripts/`, `assets/`.
 - `name` ist ein eindeutiger Slug (1–63 Zeichen, Kleinbuchstaben/Ziffern/Bindestriche), `description` kurz (Ziel ~160 Zeichen, max. 1.024 Bytes).
 - **Stufe 0:** Index aus Name, Kurzbeschreibung und Ort; nur dieser Index steht im Prompt.
@@ -405,6 +421,9 @@ Hintergrundarbeit läuft dauerhaft und neustartfest, hat aber je Arbeitsart eine
 
 ## 12. Steuerbefehle
 
+Der [vollständige Befehlskatalog](COMMANDS.md) ergänzt die folgenden BloodClaw-Kernoperationen. Bei mehreren Vorbildern gelten die dort angegebenen Auflösungsregeln.
+
+
 | Befehl | Wirkung |
 |---|---|
 | `/uc`, `/uncensored` | Uncensored-Rolle für die aktuelle Session ein-/ausschalten |
@@ -422,7 +441,7 @@ Hintergrundarbeit läuft dauerhaft und neustartfest, hat aber je Arbeitsart eine
 | `/dreaming idle on\|off` | Idle Dreaming für Eigentümer/Admin ein-/ausschalten |
 | `/goal <Ziel>` | Autonomes Goal starten (berechtigte Rolle); `/goal status\|pause\|resume\|cancel` steuert es |
 | `/cost [agent\|job]` | Kosten-/Budgetübersicht inkl. `unpriced_tokens` und Aufschlüsselung anzeigen |
-| `/approvals pending` | Offene Tool-Freigaben anzeigen (sofern die Fläche interaktiv ist); Freigabe selbst erfolgt über Prompt/Route |
+| `/approvals pending` | Offene Tool-Freigaben anzeigen (sofern die Fläche interaktiv ist); Freigabe nur auf der gebundenen Route über Prompt oder validierten Freigabebefehl |
 
 ## 13. Konfigurationsbereiche
 
@@ -457,6 +476,12 @@ Die Konfiguration ist typisiert, wird beim Laden validiert und ist die einzige Q
 Die Konfiguration wird atomar und owner-only geschrieben; Environment-Overrides gelten nur beim Laden und werden nie zurückgeschrieben. Sicherheitsfehler blockieren den Start. Schema-sichtbare Felder ohne Laufzeitwirkung sind ausdrücklich als reserviert dokumentiert. Secrets werden nicht in der Konfigurationsdatei im Repository abgelegt, sondern aus Umgebung oder sicherem Speicher als Referenz/Handle geladen.
 
 ## 14. Akzeptanzkriterien
+
+- **Workspace:** Frische und bestehende Installation, unterbrochene Einrichtung und Neustart prüfen. Ein privates Testmerkmal darf nach Wechsel in Gruppe, Topic oder Unteragent weder im Prompt noch in Suche, Export oder Antwort auftauchen.
+- **Skills:** Über TUI und Telegram anlegen, Entwurf wieder öffnen, veröffentlichen, aufrufen, ändern und zurückrollen. Zweiter Editor mit alter Revision, Symlink, ungültiges Frontmatter, gesperrter Skill und abgelaufene Freigabe dürfen die aktive Version nicht verändern.
+- **Telegram:** Mit gemockter Bot-API Menüfolge, Modellwahl, paginierte Skills, Textfallback, Formatfehler, Stopp vor letztem Edit und zwei getrennte Topics prüfen. Falscher Absender, Replay und abgelaufene Buttons bleiben ohne Wirkung.
+- **Befehle:** Pro registriertem Namen und Alias Dispatch, Argumente und unzulässige Fläche prüfen. Bei Konflikten aus COMMANDS.md Zielhandler nachweisen. Unbekannte Befehle und Rechteausweitungen dürfen weder Modell noch Tool starten.
+
 - **Deployment:** In beiden Betriebsarten eine Session und einen Job anlegen, neu starten (bei Kiri Container ersetzen) und genau eine Fortsetzung prüfen. Worker-Zugriff auf Secrets, Gateway-Daten und Runtime-Socket muss scheitern. Bei fehlender Isolation muss ein Tool-Aufruf ohne Seiteneffekt abgelehnt werden. Wechsel und Rückkehr mit synthetischem Backup prüfen.
 
 - BloodClaw startet als Always-On-Prozess und bleibt über Neustarts hinweg funktionsfähig.

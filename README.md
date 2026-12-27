@@ -33,6 +33,6 @@ Both paths target Python 3.12+, uv and SQLite with FTS5. If isolation fails, too
 
 ## Explore the design
 
-The detailed specifications are in German. Start with [product behavior and acceptance criteria](DESIGN.md), then follow the [data flows and trust boundaries](ARCHITECTURE.md). The design draws on OpenClaw, Hermes Agent and 0x1337Claw. Each specification lists its sources.
+The detailed specifications are in German. Start with [product behavior and acceptance criteria](DESIGN.md) and the [slash command catalog](COMMANDS.md), then follow the [data flows and trust boundaries](ARCHITECTURE.md). The design draws on OpenClaw, Hermes Agent and 0x1337Claw. Each specification lists its sources.
 
 For changes, read the [project rules](AGENTS.md) and [branch and worktree guide](CONTRIBUTING.md). Run `python3 .github/scripts/check.py` to check the documentation locally.
