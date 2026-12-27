@@ -237,7 +237,7 @@ Die Manager öffnen sich in TUI und aktivierter Web-UI. In autorisierten private
 
 | Aufruf | Wirkung und Grenze |
 |---|---|
-| `/health`, `/doctor` | Lokaler Betriebszustand bzw. schreibfreie Diagnose. Reparaturen nur über die Betreiber-CLI. |
+| `/health`, `/doctor` | Lokaler Betriebszustand bzw. schreibfreie Diagnose. Reparaturen, Installation und Update-Anwendung nur über die [lokale Betreiber-CLI](first_build/tooling.md). |
 | `/profiles`, `/profile use <Alias>` | Berechtigte Agentenprofile anzeigen oder in eine getrennte Sitzung wechseln. Keine automatische Kontextübernahme. |
 | `/pair pending`, `/pair revoke <Handle>` | Lokale Betreiberansicht für Anfragen und Widerruf von Gerätezugriffen |
 | `/incognito on`, `/incognito status`, `/incognito off` | Flüchtigen privaten Dialog öffnen, Grenzen anzeigen oder verwerfen. Nur in zulässiger TUI oder Web-UI. |

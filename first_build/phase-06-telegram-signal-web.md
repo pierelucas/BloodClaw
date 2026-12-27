@@ -66,7 +66,7 @@
 | Pfad | Aktion | Verantwortung in dieser Phase |
 |---|---|---|
 | `src/bloodclaw/storage/migrations.py` | MODIFY | Zentrales Register `MIGRATIONS` aus Phase 2 um den neunten Eintrag (Version 9, Index 8) mit kompletter DDL aus Abschnitt 7 erweitern (Accounts, Cursors, Outbox, Pairing, Media, Channel-Approvals; messages-PK-Umbau plus FTS-Rebuild). Kanal-spezifische Zustellregeln sind nicht enthalten — sie sind Version 10 (Phase 7) reserviert |
-| `src/bloodclaw/storage/worker.py` | MODIFY | `SCHEMA_VERSION = 9`; `accept_inbound` (atomare Dedup plus Cursor) ersetzt `accept_message` für Kanäle; `get_message(channel, account, message_id)`; Outbox-/Cursor-/Pairing-/Media-/Channel-Approval-Methoden (Abschnitt 6.7); alle Phase-5-Aufrufstellen von `get_message`/`accept_message` gemeinsam migrieren |
+| `src/bloodclaw/storage/worker.py` | MODIFY | `SCHEMA_VERSION = 9`; `accept_inbound` (atomare Dedup plus Queue und Cursor) ersetzt `accept_message` für Kanäle; `get_message(channel, account, message_id)`; Outbox-/Cursor-/Pairing-/Media-/Channel-Approval-Methoden (Abschnitt 6.7); alle Phase-5-Aufrufstellen von `get_message`/`accept_message` gemeinsam migrieren |
 | `src/bloodclaw/channels/contract.py` | ADD (nur bei freiem Zielpfad, sonst `unversioned_target_conflict`) | Verbindlicher Kanalvertrag: `ChannelAdapter`-Protokoll, `InboundEvent` als normalisierte Nachricht, `ChannelCapabilities`, `DeliveryResult`, `ChannelHost`-Protokoll (Abschnitt 6.1) |
 | `src/bloodclaw/channels/identity.py` | ADD | `ChannelIdentityService`: Sender→Principal-Auflösung über Pairing/Allowlist im Gateway-Store; Provenance-Bestimmung; fail closed bei Unklarheit (Abschnitt 6.2) |
 | `src/bloodclaw/channels/outbox.py` | ADD | `OutboxService`: persistente Versandwarteschlange, Idempotenzschlüssel, Statusmaschine, Pre-Send-Re-Checks, Leak-Detector-Hook (Abschnitt 6.4) |
@@ -197,8 +197,8 @@ class ChannelHost(Protocol):
     plus channels/outbox.py). Einzige Wahrheit für Identität, Dedup und Versand."""
     def resolve_identity(self, event: InboundEvent) -> IdentityResolution: ...
     def accept_inbound(self, event: InboundEvent, identity: IdentityResolution) -> AcceptResult:
-        """Atomar: INSERT OR IGNORE INTO messages (channel, account, message_id)
-        PLUS Cursor-Fortschreibung in derselben Transaktion. Duplikat ->
+        """Atomar über SessionScheduler.submit mit Kanal-Metadaten:
+        Nachricht, Queue-Item und Cursor gemeinsam committen. Duplikat ->
         accepted=False, duplicate=True; der Cursor wird trotzdem fortgeschrieben
         (die Plattform liefert sonst dieselbe Nachricht erneut)."""
     def enqueue_outbox(self, item: OutboxItem) -> str: ...  # gibt outbox_id zurück
@@ -425,16 +425,14 @@ class Storage:
     # --- Atomarer Eingang mit Dedup plus Cursor (ersetzt accept_message für Kanäle) ---
     def accept_inbound(self, event: InboundEvent, identity: IdentityResolution,
                        received_at: int) -> AcceptResult:
-        """EINE Transaktion: (1) INSERT OR IGNORE INTO messages (channel,
-        account, message_id, conversation, topic, sender, content, created_at,
-        session_id, seq, role, turn_id, provenance) — Dedup über den
-        komponierten PK; session_id aus identity.session, seq aus dem
-        gateway_state-Zähler 'next_message_seq' in DERSELBEN Transaktion
-        (Phase-2-Mechanismus), role/provenance aus dem Event; (2) UPSERT INTO
-        channel_cursors (channel, account, cursor_kind, cursor_value) mit
-        event.raw_cursor; (3) bei kind='callback' kein messages-Insert,
-        stattdessen der submit_callback-Pfad. Duplikat -> duplicate=True,
-        Cursor wird trotzdem fortgeschrieben."""
+        """Inneres Storage-Primitiv der submit-Transaktion. Identität und Scope
+        erneut prüfen. Nur den konkreten PK-Konflikt als Duplikat behandeln.
+        Sequenz, Nachricht und Queue-Item für neue Turn-Eingänge schreiben.
+        Rolle und Herkunft aus der verifizierten Bindung ableiten. Cursor nur
+        bis zur lückenlos gesicherten Position fortschreiben. Bei Überlauf
+        alles zurückrollen. Callback statt Turn nur über submit_callback
+        mit persistierter deduplizierter Entscheidung vor Quittierung.
+        Duplikat -> duplicate=True, kein zweiter Auftrag."""
     def get_message(self, channel: str, account: str, message_id: str) -> IncomingMessage | None: ...
     # --- Cursor ---
     def get_cursor(self, channel: str, account: str, cursor_kind: str) -> str | None: ...
@@ -786,7 +784,7 @@ Verbindliche Integrationsreihenfolge: **AP-6.1 → AP-6.2 → AP-6.3 → AP-6.6 
 - **Voraussetzungen/Dateien:** Phase 5 abgeschlossen (Version 8). Dateien: `src/bloodclaw/storage/migrations.py` (MODIFY), `src/bloodclaw/storage/worker.py` (MODIFY), `tests/component/test_storage.py` (MODIFY). Erstes Paket dieser Phase: synchronisiert die Planungsentscheidungen PE-6-1 bis PE-6-7 aus Abschnitt 13 in `ARCHITECTURE.md`/`DESIGN.md`/`COMMANDS.md`/`first_build/README.md`.
 - **Implementierungsschritte:**
   1. Zentrales Register `MIGRATIONS` um den neunten Eintrag mit der DDL exakt nach Abschnitt 7 ergänzen (Index 8) — in der dort verbindlichen Reihenfolge (Teil A `messages`-Umbau mit allen 13 Spalten, danach Teil B Kanal-Tabellen mit `channel_media` zuletzt); der Eintrag läuft wie jede Version unter der registerweiten Umschließung durch `apply_migrations` aus Phase 2 (`BEGIN IMMEDIATE`, DDL, `schema_version`-Update in einem `executescript`, `COMMIT`; bei Fehler `Rollback`).
-  2. `SCHEMA_VERSION = 9`; `accept_inbound` (atomare Dedup plus Cursor), `get_message(channel, account, message_id)` sowie die Cursor-/Outbox-/Pairing-/Media-/Channel-Approval-Methoden aus Abschnitt 6.7 implementieren.
+  2. `SCHEMA_VERSION = 9`; `accept_inbound` (atomare Dedup plus Queue und Cursor), `get_message(channel, account, message_id)` sowie die Cursor-/Outbox-/Pairing-/Media-/Channel-Approval-Methoden aus Abschnitt 6.7 implementieren. `SessionScheduler.submit` um optionale typisierte Kanalmetadaten erweitern. Der Scheduler führt `accept_inbound` und Queue-Eintrag im selben Worker-Auftrag aus. Bei `queue_full` bleiben Cursor und Dedup unverändert. Crash vor und nach Commit testen. Den externen Nachrichtenschlüssel vor Speicherung nach der tatsächlichen Plattformdomäne kanonisieren (bei Telegram Chat und Message-ID gemeinsam, kollisionsfrei codiert). Zwei Chats mit derselben numerischen ID müssen beide ankommen.
   3. Alle Phase-5-Aufrufstellen von `accept_message`/`get_message` gemeinsam auf die neuen Signaturen migrieren (`SessionLifecycleHandler`, `ExportHandler`, `ContextBuilder`, TUI-Seiten); `accept_message` entfernen, sobald keine Aufrufstelle mehr existiert (keine Dublette).
   4. `channel_accounts` beim Start aus der Config synchronisieren (aktivierte Konten → `enabled=1` mit `config_revision`).
 - **Produktive Verdrahtung:** `TelegramAdapter.run`/`SignalAdapter.run` (AP-6.4/6.5) rufen ausschließlich `host.accept_inbound`; `OutboxService.drain` (AP-6.3) arbeitet über die `outbox_*`-Methoden; `ChannelIdentityService` (AP-6.2) über die Pairing-Methoden.
@@ -951,9 +949,9 @@ Verbindliche Integrationsreihenfolge: **AP-6.1 → AP-6.2 → AP-6.3 → AP-6.6 
 ### 9.1 Hauptpfad: Telegram-Nachricht → Antwort
 
 1. Nutzer sendet eine Textnachricht im privaten Telegram-Chat; `TelegramAdapter.run` empfängt das Update über Long Polling.
-2. Der Adapter baut `InboundEvent` (message_id, conversation, topic, sender_handle, raw_cursor=update_id) und ruft `host.resolve_identity` → `ChannelIdentityService` prüft Pairing/Allowlist → `Principal` plus `provenance='owner'` plus `SessionKey`.
-3. `host.accept_inbound` schreibt Nachricht und Cursor in **einer** Transaktion (Dedup über `(channel, account, message_id)`); bei Duplikat → kein Turn, der Cursor wird fortgeschrieben.
-4. Der Turn wird ausschließlich über die kanonische `SessionScheduler`-Schnittstelle aus Phase 2 eingereiht (`gateway/queue.py`: `submit` → `next_action` → Turn-Ausführung → `complete`); `AgentCore.run` verarbeitet ihn (Budget, Route, Thinking aus den Session-Overrides); die ausgehende Antwort wird redigiert (`LeakDetector.redact`) und über `OutboxService.enqueue` mit Idempotenzschlüssel persistiert.
+2. Der Adapter baut `InboundEvent` (message_id, conversation, topic, sender_handle, raw_cursor=update_id) und ruft `host.resolve_identity` → `ChannelIdentityService` prüft Pairing/Allowlist → `Principal` plus Herkunft aus verifizierter Bindung (sonst `untrusted`) plus `SessionKey`.
+3. `host.accept_inbound` ruft für Turn-Eingänge einmal `SessionScheduler.submit` auf. Nachricht, Queue-Eintrag und Cursor werden gemeinsam bestätigt. Kein zusätzliches Enqueue.
+4. `next_action` beansprucht den Auftrag. `AgentCore.run` verarbeitet ihn (Budget, Route, Thinking aus den Session-Overrides); die ausgehende Antwort wird redigiert (`LeakDetector.redact`) und über `OutboxService.enqueue` mit Idempotenzschlüssel persistiert.
 5. `OutboxService.drain` prüft vor Versand erneut Policy/Konto/Ziel und versendet über `TelegramAdapter.send` im Ursprungschat/-topic; Status `sent` mit `platform_ref`.
 
 ### 9.2 Fehlerpfad: Approval auf einer Kanal-Fläche
