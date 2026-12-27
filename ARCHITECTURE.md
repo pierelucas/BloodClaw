@@ -24,7 +24,7 @@ BloodClaw ist ein Always-On-Agent in **Python** (ab 3.12). Laufzeitmodell ist `a
 ## 2. Systemaufbau
 
 ```text
-Telegram / Signal ─┐
+Kanaladapter ──────┐
 TUI ───────────────┼─> Trusted Gateway ─> Agent Core ─> Model Router ─> LLM-Provider
 Web-UI* ───────────┘   (Control Plane)    │  │              └─> STT / TTS / Embedding
                         │                  │  └─> Thinking Controller (Off..Ultra)
@@ -94,12 +94,12 @@ Autonomie ist ein benanntes **Risk-Profil**; jeder Agent verweist auf ein Profil
 - `excluded_tools`: Tools, die dem Modell vor Prompt und Ausführung vorenthalten werden. Ein Per-Channel-`excluded_tools` blendet Tools nur für diese Oberfläche aus und gilt auch unter `full`; kanalinitiierte Delegationen/Subagenten erben den Ausschluss. Arbeit, die den Ausschluss nicht mittragen kann (Cron, SOP, spätere Läufe über Skill-/SOP-Mutation), wird auf einem eingeschränkten Kanal abgelehnt, sofern der Betreiber das nicht ausdrücklich erlaubt.
 - `allowed_tools`/`deny_all_tools` im Profil können die Tool-Fläche zusätzlich verengen; eine leere Allowlist bedeutet nicht automatisch „alles erlaubt“, wenn eine andere Schicht einschränkt.
 
-**Unbeaufsichtigte Läufe:** Cron-Agent-Jobs, Heartbeat-Phasen, Headless-SOP-Schritte, Idle/Night Dreaming und Subagenten/Delegationen haben keinen Bediener. Sie setzen das Risk-Profil des Besitzers identisch durch: Was das Profil automatisch erlaubt, läuft; alles, was eine Entscheidung bräuchte (jeder `always_ask`-Eintrag, unter `supervised` jedes nicht in `auto_approve` gelistete Tool), wird **vor** der Ausführung abgelehnt. Unbeaufsichtigte Läufe erteilen sich niemals selbst oder gegenseitig Freigaben. Außerhalb von Headless-SOP-Schritten genehmigt eine Tool-Freigabe nicht den mitgeführten Shell-Befehl/Planungsaufruf; solche Aufrufe werden als unbestätigt geprüft.
+**Unbeaufsichtigte Läufe:** Cron-Agent-Jobs, Heartbeat-Phasen, Headless-SOP-Schritte, Idle/Night Dreaming und Subagenten/Delegationen haben keinen Bediener. Sie setzen das Risk-Profil des Besitzers identisch durch: Was das Profil automatisch erlaubt, läuft; alles, was eine Entscheidung bräuchte (jeder `always_ask`-Eintrag, unter `supervised` jedes nicht in `auto_approve` gelistete Tool), wird **vor** der Ausführung abgelehnt. Unbeaufsichtigte Läufe erteilen sich niemals selbst oder gegenseitig Freigaben. Auch bei Headless-SOP-Schritten genehmigt eine Tool-Freigabe nicht den mitgeführten Shell-Befehl/Planungsaufruf; solche Aufrufe werden als unbestätigt geprüft.
 
 ### 3.4 Freigabe-Routing und Fail-Closed-Verhalten
 
-- **Standardroute:** Die Freigabe wird über den Kanal eingeholt, der die Unterhaltung ausgelöst hat (Telegram-Inline-Buttons, Signal-Token-Antwort, TUI-Dialog, optional Web-UI).
-- **Explizite Approver-Route:** `approval_route` mit `approver_channel`, `approver_recipient`, `on_no_approver` (`deny` als Standard oder `inherit-originator`) und `timeout_secs` (Standard 120 s). Ist eine Route gesetzt, fragt das Gate nur diese Route, nie den Ursprungskanal. Fehlt der Empfänger, ist der Kanal nicht registriert/nicht live oder läuft die Zeit ab, greift `on_no_approver`; Standard ist Ablehnung.
+- **Standardroute:** Die Freigabe erfolgt auf der auslösenden interaktiven Oberfläche gemäß DESIGN.md §3 und §6.2. E-Mail erfordert eine separat konfigurierte interaktive Freigaberoute.
+- **Explizite Approver-Route:** Ist `approval_route` gesetzt, ausschließlich den konfigurierten Empfänger auf dem vorgesehenen Kanal fragen. Fehlende, nicht erreichbare oder nicht interaktive Route und Timeout (Standard 120 s) bedeuten Ablehnung. Kein automatischer Wechsel zum Ursprungskanal.
 - **Preview-Länge:** `approval_preview_chars` (Standard 80, Bereich 1–500) begrenzt jede Argumentanzeige in Kanal-Freigaben; CLI und Approval-Audit behalten die 80-Zeichen-Zusammenfassung. Eine Freigabe, die die Kanalgröße überschreitet und nicht zustellbar ist, zählt als Ablehnung.
 - **Timeouts und Fehler:** Timeouts gelten als Ablehnung; nicht-interaktive Flächen ohne erreichbaren Approver lehnen ab. Ein unabhängiger Delegate erhält einen frischen Approval-Manager und erbt keine Session-Grants oder den Ursprungskanal.
 - **Sichtbarkeit:** Anfrage, Erteilung, Ablehnung, Timeout und Blockierung sind strukturierte Ereignisse. Blockierte, abgelehnte oder zeitüberschrittene Aufrufe sind **keine** Tool-Receipts.
@@ -183,9 +183,42 @@ Der Gateway-Adapter erhält einen geprüften absoluten Programmpfad, ein private
 
 ## 4. Komponenten
 
+### Agentenzuordnung, Zugriff und Warteschlangen
+
+**Zuständigkeiten.** Die Konfiguration besitzt Agentenprofile und Bindungen. Der Gateway-Identitätsdienst besitzt bestätigte Zuordnungen externer Absender zu Principals und widerrufbare Gerätegrants. Der Session-Store besitzt laufende Dialoge und Warteschlangen. Ein Profil verweist auf Workspace, Modellrollen, Richtlinien, Skills und Kosteninhaber. Gemeinsame Ressourcen erfordern eine explizite Lesefreigabe. Profilkopien übernehmen keine Zugänge, Sessions oder Grants.
+
+**Eingang.** Nach Authentifizierung zuerst Eigentümer und Konto festlegen, dann innerhalb dieser Grenze die spezifischste freigegebene Bindung auswählen. Reihenfolge ist exakter Thread, direkter Kontakt bzw. Raum, Kontostandard. Ein Standard gilt nur für bereits autorisierte Absender. Bei Gleichstand mit verschiedenen Zielen, unbekanntem Ziel oder Verbot ablehnen. Kein Modell entscheidet über die Identität. Vor dem Laden von History und Memory immer erneut autorisieren. Bei geänderter Bindung neue Session anlegen. Ein Handoff verlangt beidseitige Freigabe und eine begrenzte, redigierte Übergabe ohne Grant-Übernahme.
+
+**Pairing.** Kurzlebige, einmalig einlösbare und ratenbegrenzte Anfrage an Konto, Gerät, Principal und gewünschte Rechte binden. Nur eine bereits autorisierte Betreiberoberfläche darf bestätigen. Beim Widerruf bestehende Verbindungen schließen, offene Freigaben verwerfen und weitere Zustellung unterbinden. Listen, Einzelzugriff, Suche und Mutationen schon in der Speicherabfrage auf den erlaubten Scope begrenzen. Fremde und nicht vorhandene Objekte liefern dasselbe Ergebnis.
+
+**Nebenläufigkeit.** Je Session höchstens ein aktiver Turn. Eingänge mit stabiler Ereigniskennung vor Ausführung deduplizieren. Normale Nachrichten landen in einer begrenzten FIFO pro Session. Überlauf sichtbar ablehnen, keine bestätigte Nachricht verdrängen. Pro Principal und Konto Rate und Parallelität begrenzen, zwischen Sessions fair planen. Stop, Widerruf und Freigabeentscheidungen nutzen eine separate priorisierte Steuerung. Steer wird am nächsten sicheren Übergang einmalig übernommen. Ist der Lauf beendet, als Folgeauftrag kennzeichnen. Beim Neustart nur nachweislich ungestartete Arbeit automatisch ausführen. Ungeklärte Nebenwirkungen müssen vor einer Wiederholung abgeglichen werden.
+
+### Kanaladapter und Zuständigkeiten
+
+Pro aktiviertem Konto verwaltet das Gateway genau einen Adapter mit eigenem Verbindungszustand, Zeitlimits und abbrechbarer Wiederverbindung. `channels.<typ>.accounts.<profil>` besitzt Konfiguration, Agentenzuordnung, erlaubte Endpunkte, SecretRefs, Absender- und Raumregeln, Freigaberoute, Medienlimits und Tool-Ausschlüsse. Konten sind standardmäßig deaktiviert. Einrichtung schaltet weder Web-UI noch generellen Tool-Netzzugriff ein. Inbound-Webhooks erhalten eigene explizit freigegebene HTTPS-Routen ohne Verwaltungszugriff. Nativ und in Kiri gelten dieselben Grenzen.
+
+| Adapter | Empfang und Versand | Identität und Fortsetzung |
+|---|---|---|
+| Telegram, Signal | Adapter gemäß DESIGN.md §3 | Bot bzw. Konto, Kontakt oder Gruppe, ggf. Thema und Absender getrennt prüfen |
+| [WhatsApp](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview) | WhatsApp Business Platform Cloud API mit geprüftem Webhook und Messages API | Geschäftskonto, Rufnummernprofil und Plattformabsender. Nachrichten-ID deduplizieren. Zustellmeldungen getrennt verarbeiten. |
+| [Slack](https://docs.slack.dev/apis/events-api/using-socket-mode/) | Bot-App, standardmäßig Socket Mode, alternativ signierte Events API über HTTPS. Antworten über Web API. | Installation, Workspace, Channel und Thread-Wurzel. Events über Ereigniskennung deduplizieren. Bei Interaktionen zusätzlich Nutzer und Aktion binden. |
+| [Discord](https://docs.discord.com/developers/platform/bots) | Bot mit minimalen Gateway-Intents, Application Commands und REST-Antworten | Anwendung, Server oder DM, Kanal und Thread. Gateway-Resume soweit möglich, Nachrichten- und Interaktionskennungen gegen Replay prüfen. |
+| [XMPP](https://xmpp.org/extensions/xep-0198.html) | TLS und SASL, Direktchat und explizit freigegebene MUC-Räume. Stream Management bei Unterstützung. | Konto und Bare JID bzw. Raum. Nickname allein reicht nicht zur Autorisierung. Stabile Nachrichtenkennungen bevorzugen. Bei unklarer Wiederholung keine Mutation. |
+| [Matrix](https://spec.matrix.org/latest/client-server-api/) | Client-Server-API mit `/sync`, Raumereignissen und Thread-Relationen | Konto, Raum-ID, Thread-Wurzel, vollständige Nutzer-ID und Gerätevertrauen. `next_batch` erst nach dauerhafter Verarbeitung des Batches übernehmen. |
+| [Threema](https://gateway.threema.ch/en/developer/api) | Threema Gateway im Ende-zu-Ende-Modus mit authentifiziertem HTTPS-Callback | Gateway-ID, geprüfte Gegenstelle und Nachrichtenkennung. Callback vor Verarbeitung verifizieren. Empfangsquittungen sind keine Aufträge. |
+| [E-Mail](https://www.rfc-editor.org/rfc/rfc9051.html) | IMAP über TLS, IDLE mit begrenztem Polling als Ersatz. Separater [SMTP-Submission](https://www.rfc-editor.org/rfc/rfc6409.html)-Adapter mit verpflichtendem TLS. | Konto, Ordner, UIDVALIDITY und UID für den Empfang. Message-ID, References und In-Reply-To nur für die Gesprächszuordnung innerhalb desselben autorisierten Teilnehmerkreises. |
+
+**Eingang und Versand.** Adapter prüfen vor Weitergabe die jeweilige Transportauthentizität, Zielkonto, Absender, Ereignistyp, Größe und Route. Bei HTTP-Callbacks Signatur bzw. MAC über die protokollgemäßen Daten sowie verfügbare Zeit- und Replay-Merkmale prüfen. Danach normalisierte, redigierte Nachricht, Deduplizierung und ggf. Cursor im Gateway-Store atomar sichern. Technische Quittierung nach dauerhafter Annahme innerhalb der Plattformfrist, Modellarbeit asynchron. Keine Rohkennungen in Logs oder Workspace. Eigene Meldungen, Bot-Schleifen, nachträgliche Edits und Historienimporte lösen keine erneute Tool-Ausführung aus. Nur autorisierte Nutzerarbeit unterbricht Hintergrundjobs.
+
+Antworten über eine persistente Versandwarteschlange mit fester Zielbindung ausliefern. Vor Versand Live-Policy, Mitgliedschaft, Freigabe und Ziel erneut prüfen. Bei unklarem Versandstatus nur mit nachgewiesener Idempotenz wiederholen, sonst als ungeklärt anzeigen. Keine Ausweichzustellung in andere Chats. Nachrichten und Anhänge bleiben untrusted. Dateityp und Volumen vor isolierter Verarbeitung prüfen, keine externen Inhalte automatisch laden. Accountwechsel oder identische Anzeigenamen verbinden keine Sessions.
+
+**E-Mail-Grenze.** Nur explizit gewählte Ordner schreibgeschützt öffnen und Nachrichten ohne Setzen des Gelesen-Flags abrufen. Erststart setzt einen Ausgangspunkt für neue Nachrichten. Historienimport nur explizit ohne Folgeaktionen. Bei geänderter UIDVALIDITY Cursor verwerfen und Bestand abgleichen, keine automatische Wiederholung alter Aufgaben. MIME-Tiefe, Anzahl und entpackte Anhanggröße begrenzen. Klartext bevorzugen, HTML bereinigen, Trackingpixel unterdrücken. From, Reply-To, Betreff, Signaturen, Zitate und Mail-Authentifizierungsheader sind kein Identitätsnachweis für privilegierte Aktionen. Keine Slash-Auswertung und keine direkte Tool-Autorisierung. Automatische Antworten, Listen und Bounces aus der Antwortschleife ausschließen. Versandfreigabe an Absenderkonto, gesamte Empfängerliste, Betreff, Inhalt und Anhänge binden. Bei Änderungen erneut freigeben. Kein automatisches Reply-All.
+
 ### Befehlsverarbeitung und Telegram
 
 Das Gateway besitzt die typisierte Befehlsregistrierung. Pro Eintrag gibt es kanonischen Namen, Aliase, Argumentschema, i18n-Schlüssel, Flächen, erforderliche Rolle und Capability, Mutationsklasse und Handler. [COMMANDS.md](COMMANDS.md) definiert das Soll. Sobald implementiert, Katalog, Hilfe, TUI-Vervollständigung und Telegram-Menü aus der Registrierung ableiten. Keine zusätzliche Dispatch-Tabelle im Adapter.
+
+Die Hilfe gruppiert die autorisierten Einträge nach Aufgabe. Aliase sind Suchbegriffe und erscheinen erst im Detail. `/ideas` ist ein reservierter Kernbefehl. Für build, later und reject lädt der Dialog den aktuellen Eintrag und bindet die Bestätigung an dessen Revision. Nur diese Revision darf an `decide` oder `defer` gehen. Bei Konflikten den Eintrag erneut anzeigen.
 
 Nur direkte autorisierte Nutzertexte oder validierte UI-Aktionen annehmen. Bot-Suffix und Entitäten vor Argumenten prüfen. Fremde Bot-Adressierung ignorieren. Unbekannte Slash-Eingaben, mehrdeutige Aliase und ungültige Argumente bewirken keinen Modellaufruf. Kein Parsen in Zitaten, Code, Weiterleitungen, Tool-Ausgaben oder importierten Dateien. Namen der Kernbefehle einschließlich gesperrter Aliase reservieren. Dynamische Skills nach der Präzedenz aus §8 auflösen. Bei Kollision nach Telegram-Normalisierung nur den eindeutigen Langaufruf erlauben.
 
@@ -194,23 +227,23 @@ Telegram bindet Route und Session an Bot, Chat und gegebenenfalls Thema, Berecht
 
 | Komponente | Verantwortung |
 |---|---|
-| **Gateway & Session Manager** | Kontrollzentrale: nimmt Nachrichten aus Telegram, Signal, TUI und optionaler Web-UI an; authentifiziert Principals/Grants, ordnet Sessions zu, verwaltet Queue, Reihenfolge, Wiederaufnahme nach Neustart und Hot-Reload der Konfiguration. |
+| **Gateway & Session Manager** | Kontrollzentrale: nimmt Nachrichten aus den aktivierten Kanaladaptern, der TUI und optionalen Web-UI an; authentifiziert Principals/Grants, ordnet Sessions zu, verwaltet Queue, Reihenfolge, Wiederaufnahme nach Neustart und Hot-Reload der Konfiguration. |
 | **Agent Core** | Zentrale Schleife: Kontext aus Session, Memory und Skills zusammenbauen, Thinking Mode anwenden, Modelle und Werkzeuge aufrufen, Antwort erzeugen, Lernereignisse/Evidenz auslösen. |
 | **Model Router** | Wählt Provider/Modell nach Rolle und Provider-Profil (Capabilities, Limits, Fallback-Kette, Retry-/Cooldown-Regeln); klassifiziert Fehler, wiederholt abgebrochene Aufrufe nie und attribuiert angeforderten vs. tatsächlich bedienenden Provider/Modell. |
 | **Thinking Controller** | Setzt Denkmodus, Budget, Planungstiefe, Werkzeug- und Verifikationsschleifen um. `Ultra` aktiviert den Harness-Modus, verleiht aber keine Rechte oder Werkzeuge. |
 | **Policy-/Autonomy Engine** | Risk-Profile (`readonly`/`supervised`/`full`), Per-Tool-Overrides, Pfad-/Shell-/Netzwerkregeln, OTP, Prompt-Injection- und Leak-Prüfung; Entscheidungen im Code, fail closed. |
 | **Approval Manager** | Erzeugt, routet und begrenzt Freigabeanfragen (Ursprungskanal oder `approval_route`, Preview-Länge, Timeout); unbeaufsichtigte Läufe können nie selbst freigeben. |
 | **Memory Engine** | Kuratierter Kern, tägliche Notizen, Schreibregeln, Herkunft, Deduplizierung, Konfliktauflösung, Memory-Flush vor Compaction, Abruf und `forget`. Optionaler opt-in Relationship-Memory-Knowledge-Graph mit expliziter Erfassung. |
-| **Session Search** | Speichert alle Sessions und durchsucht sie per Volltextindex (FTS) mit Discovery-, Scroll- und Browse-Zugriff auf echte Nachrichten. |
+| **Session Search** | Indiziert persistente Sessions im autorisierten Scope und durchsucht sie per Volltextindex (FTS) mit Discovery-, Scroll- und Browse-Zugriff auf echte Nachrichten. |
 | **Session History Manager** | Whole-Turn-Retention, Token-Budget, optionale Summary-Compaction, `keep_tool_context_turns` (nur Request-seitig), sichtbare `HistoryTrimmed`-Breadcrumbs/Events; nie Trennung von Tool-Call und Tool-Result. |
 | **Skill Engine** | Skill-Bibliothek, progressive Offenlegung, Lernwerkzeuge, Drafts, Prüfung, Versionierung, Approval-Gates, Undo und Rollback. Skill-Skripte laufen als reviewbare Dateien unter Risikoprofil/Sandbox. |
 | **Evidence-/Learning-Pipeline** | Redigierte, deduplizierte Evidenz aus abgeschlossenen autorisierten Aufgaben; persistente Lernjobs mit Lease, Cursor, Budget-Reserve/Reconcile, typisierten Adaptern und Commit-Autorisierung; kein rekursives Lernen. |
 | **Idle Dreaming Worker** | Führt bei echtem Leerlauf genau eine kleine, token-begrenzte Mikroarbeit aus (Session-Review, Memory- oder Skill-Mikropflege); nutzt standardmäßig `Utility`, prüft vor jeder Unit und während Calls ein Preemption-Signal, speichert Checkpoints und verwirft späte Ergebnisse. |
 | **Curator** | Hintergrundpflege agent-erstellter/adoptierter Skills: laufende Nutzungsmetriken, `stale`/`archived`, optionale LLM-Konsolidierung, Backups, Ledger, Pin/Lock. Große Läufe sind Teil des Night Dreaming. |
 | **Night Dreaming Engine** | Große, nachts geplante und checkpointed Sweeps: Light/REM/Deep, Kandidatenbewertung, Promotion in `MEMORY.md`, Preimage-Sicherung, `DREAMS.md`, Phase-Reports, fällige Curator-Läufe, Skill Diet und Cleanup; unterbricht bei Nutzerarbeit. |
-| **Background Task Control Plane** | Kanonischer Lebenszyklus-Owner für Cron-Läufe, SOP-Läufe, Delegationen, Subagenten und Goals: persistente Task-Rows (SQLite), Besitzer/Boot-Identität, Lease/Heartbeat, Cancellation, terminale Compare-and-Set-Übergänge und vorsichtige Recovery. |
+| **Background Task Control Plane** | Gemeinsame Steuerung gemäß §10. Der jeweilige Owner hält seine SQLite-Zeilen, Besitzer/Boot-Identität, Lease/Heartbeat, Cancellation, terminale Compare-and-Set-Übergänge und vorsichtige Recovery. |
 | **Cron-Scheduler** | Fällige, aktivierte Jobs aus dem Cron-Store; Claims verhindern Doppelausführung; `max_concurrent`, Catch-up-Verhalten, Jitter, Reschedule/One-Shot-Terminierung; geplante Agentenjobs sind unbeaufsichtigt und dürfen sich nicht selbst neu planen. |
-| **SOP-Engine** | Führt versionierte SOP-Definitionen (Manifest + Markdown-Schritte) mit Triggern, Schrittlogik, Checkpoints, Approval-Wartezuständen und Werkzeugen (`sop_status`, `sop_approve`, `sop_advance`) aus; optionale persistente Run-Storage in SQLite. |
+| **SOP-Engine** | Führt versionierte SOP-Definitionen (Manifest + Markdown-Schritte) mit Triggern, Schrittlogik, Checkpoints, Approval-Wartezuständen und Werkzeugen (`sop_status`, `sop_approve`, `sop_advance`) aus; verpflichtender SQLite-Run-Store bei aktivierter Runtime. |
 | **Delegation-/Subagent-Manager** | `spawn_subagent` (gleiche Identität, synchron, Tiefenlimit 1) und `delegate` (anderer konfigurierter Agent, standardmäßig verboten, synchron/background mit Control-Plane-Task-Row); verengt nur Rechte, Memory-Allowlist, Provider und Budgets, nie erweitert. |
 | **Goal-Mode-Controller** | Verankert langfristige Ziele im selben Control Plane: Ziel-Lifecycle (aktiv, pausiert, wartend, abgeschlossen, abgebrochen), Besitzer/Route/Principal, explizite Abschlussentscheidung, Budget als Sicht auf das Usage-Ledger. Kein separates Task-Register. |
 | **Cost Tracker & Budget Enforcement** | Append-only Token-/Kosten-Ledger je Modellaufruf inkl. Rolle/Agent/Job, `pricing_available`, `unpriced_tokens`; Preise aus Konfiguration (optional live ergänzt), Tages-/Monatsbudgets vor dem Aufruf mit `block` (Standard) oder `warn`. |
@@ -242,29 +275,104 @@ Zwei getrennte Tool-Handler nutzen die reguläre Dispatch-, Freigabe- und Abbruc
 
 **Webfetch.** `web_fetch` ruft genau eine erlaubte URL direkt per GET ohne Suchdienst ab. Standard HTTPS, keine URL-Zugangsdaten, Cookies, internen Header, Authentifizierung oder Umgebungsproxys. Domain- und IP-Prüfung vor jeder Verbindung einschließlich aller Weiterleitungen, sämtliche DNS-Antworten prüfen, geprüfte Zieladresse beim Verbinden binden und TLS gegen den Hostnamen validieren. Private, lokale und Metadatenziele sperren. Keine automatische Ausführung von Skripten oder Nachladen eingebetteter Ressourcen. Maximal drei Redirects, 15 Sekunden Gesamtzeit, 2 MiB übertragene und entpackte Daten, 20.000 Zeichen extrahierter Text. Größenüberschreitung auf Transportebene abbrechen, Textkürzung sichtbar ausweisen. Nur HTML, Klartext und Markdown. Ergebnis nennt Ausgangs- und Ziel-URL sowie Abrufzeit. Inhalte, Titel und Auszüge bleiben untrusted und lösen weder weitere Aufrufe noch Memory-Schreibvorgänge aus.
 
+### Dateien, Dokumente und isolierter Browser
+
+**Dateiwerkzeuge.** Der Dispatcher stellt nach Policy nur freigegebene Operationen für Auflisten, Lesen, Suchen, Schreiben und gezielte Patches bereit. Lesen mit Bereich und sichtbarer Kürzung. Vor Änderungen Basisrevision und erwarteten Text prüfen. Mehrdeutige Patches ablehnen. Vor Ersetzen, Löschen oder Überschreiben erlaubter Projektdateien ein geschütztes Preimage und die erwartete Nachrevision im Workspace-Checkpoint-Store außerhalb der Arbeitswurzel sichern. Bei fehlender Sicherung keine destruktive Änderung. Keine Aufnahme von Secrets, fremdem Staging, Versionskontrollmetadaten oder geschützten Gateway-Dateien. Checkpoints nach Scope und Größe begrenzen. Bei Überschreitung vor der Aktion stoppen. Rollback nur für unverändert gebliebene Nachrevisionen und nach Diff-Freigabe. Spätere Änderungen erhalten. Externe Wirkungen und beliebige Shell-Effekte sind nicht rückgängig zu machen.
+
+**Anhänge.** Kanaladapter und lokale Dateiauswahl nutzen denselben isolierten Extraktor für Text, Markdown, PDF, DOCX, XLSX und Bilder. Format anhand der Bytes prüfen. Datei-, Seiten-, Zell-, Pixel-, Entpack- und Zeitgrenzen vor und während der Verarbeitung durchsetzen. Keine Makros, Formelauswertung, eingebetteten Programme oder externen Referenzen. Bei Scans fehlende Textabdeckung melden. OCR oder Vision nur über explizit erlaubte Routen. Ausschnitte mit Dateihandle und Seite, Blatt/Zellbereich oder Zeile belegen. Inhalte bleiben untrusted. Keine automatische Indexierung. Temporäre Dateien bei Abbruch und Abschluss bereinigen.
+
+**Browser, opt-in.** Bei Bedarf über ein isoliertes, kurzlebiges Profil in einem separaten Worker navigieren, sichtbare Elemente lesen, auswählen und Formulare ausfüllen. Keine Anbindung an das persönliche Browserprofil. Keine öffentlichen Steuerports, beliebige Skriptausführung durch das Modell oder automatische Zugangsübernahme. Egress-Policy auch für Unterressourcen, Weiterleitungen, neue Fenster und WebSockets außerhalb des Browsers erzwingen. Bei nicht durchsetzbarer Isolation verweigern. Vor Upload, extern wirksamer Eingabe oder Absenden eine an Ursprung, Ziel, Dokumentrevision und Inhalte gebundene Freigabe einholen. Seitenwechsel entwertet die Bestätigung. Downloads über denselben Anhangspfad prüfen. Zugangsdaten nur durch private Nutzerübernahme, keine Beobachtung währenddessen. Bei Abbruch Browser schließen und Profil verwerfen. Ein fehlgeschlagener Webfetch aktiviert niemals selbst den Browser.
+
 ## 5. Modellrollen
 
 | Rolle | Zweck |
 |---|---|
 | **Primary** | Standardmodell für normale Aufgaben und Antworten. |
-| **Fallback** | Ausweichmodell bei Ausfall, Timeout, Limit oder Qualitätsfehler des Primary-Modells. |
+| **Fallback** | Geordnete Ersatzliste für Primary bei zulässigen Fehlern gemäß §5.3. |
 | **Utility** | Routineaufgaben wie Zusammenfassen, Umformatieren, Extrahieren, Hintergrundtext sowie Curator-/Review-Hilfsläufe. |
 | **Embedding** | Vektorisierung für semantische Memory-Suche, Skill-Suche und Deduplizierung. |
-| **Decision** | Klassifikation, Routing, Richtlinienprüfung und Auswahl von Modus, Werkzeugen oder Eskalationsstufen. |
+| **Decision** | Klassifikation und Vorschläge für Routing, Modus, Werkzeuge oder Eskalation. Die Policy entscheidet ausschließlich im Code. |
 | **Uncensored** | Optionale Modellrolle für explizit freigeschaltete Sessions; standardmäßig aus, Aktivierung per `/uc` oder `/uncensored`. |
 | **STT** | Speech-to-Text für Sprachnachrichten und Audioeingaben. |
 | **TTS** | Text-to-Speech für Sprachantworten. |
 
-Der Model Router kapselt Provider-Details. Jede Rolle ist unabhängig konfigurierbar; nicht belegte Rollen fallen auf eine dokumentierte Standardroute zurück. Fallbacks werden im Status sichtbar gemacht.
+Der Model Router kapselt Provider-Details. Jede Rolle ist unabhängig konfigurierbar. Bei fehlender Belegung gilt die explizite Ausfallregel aus §5.4. Fallbacks werden im Status sichtbar gemacht.
 
 ### 5.1 Provider-Routing und Capabilities
 
-- **Provider-Profile:** Jeder Provider ist als Profil mit Typ, Endpoint, Credentials-Referenz, Modell, deklarierten **Capabilities** (z. B. Tools/Function-Calling, Vision, Reasoning/Thinking-Stufen, Streaming, Kontextfenster, Embeddings) und Limits (Kontext, Ausgabe, Rate, Timeout) konfiguriert. Unbekannte oder nicht deklarierte Capabilities werden nicht angenommen; ein explizit angeforderter, nicht unterstützter Modus wird abgelehnt.
+- **Provider-Profile:** Jeder Provider ist als Profil mit Typ, Endpoint oder lokaler Laufzeit, optionaler Credentials-Referenz, Modellkatalog, deklarierten **Capabilities** (z. B. Tools/Function-Calling, Vision, Reasoning/Thinking-Stufen, Streaming, Kontextfenster, Embeddings) und Limits (Kontext, Ausgabe, Rate, Timeout) konfiguriert. Unbekannte oder nicht deklarierte Capabilities werden nicht angenommen; ein explizit angeforderter, nicht unterstützter Modus wird abgelehnt.
 - **Rollen und Routen:** Modellrollen zeigen auf Provider-/Modellkandidaten mit geordneter Fallback-Kette. Zusätzliche benannte Routen (z. B. `light` für günstigere Modelle) sind explizit deklariert; ein nicht deklarierter Hinweis wird abgelehnt statt still auf das Elternmodell zurückzufallen. Ein Modellwechsel über eine Route braucht die Freigabe des Elternprofils (Tool-/Modellwechsel-Freigabe) und darf nicht gegen eine `always_ask`-Regel verstoßen.
 - **Fehlerklassifikation:** Fehlgeschlagene Versuche werden unterschieden (z. B. Auth, Rate-Limit, Timeout/Netzwerk, Kontextüberlauf, Providerfehler, Inhalts-/Policy-Fehler). **Abgebrochene Aufrufe werden nie wiederholt.** Nach bereits sichtbarer Ausgabe oder ausgeführten Tool Calls wird kein Request erneut gesendet; ein Retry ist nur vor der ersten beobachtbaren Nebenwirkung zulässig.
 - **Kontextbudget:** Pro Route wird das effektive Kontextbudget aus Modell-/Profil-Kontextfenster und Konfiguration aufgelöst. Die History wird vor dem Aufruf und zwischen Tool-Schleifen auf dieses Budget getrimmt; ein Request, der die Modellkapazität überschreitet, scheitert vor dem Dispatch (Abschnitt 7.8).
 - **Attribution:** Requested Provider/Modell und tatsächlich bedienender Provider/Modell werden getrennt in Ereignissen, Kostenzeilen und Statusanzeige geführt. Ein Fallback ist transparent; ein Provider-Wechsel in einer Subagenten-/Delegationskette bleibt innerhalb der erlaubten Provider-Allowlist des Elternlaufs.
 - **Subagenten-Routen:** Ein Subagent kann optional auf einer deklarierten Route laufen; er behält Identität, Workspace, Policy und Memory-Allowlist des Elternlaufs. Die Route muss existieren und vom Elternprofil freigegeben sein (`model_switch` nicht in `always_ask`, Allowlist beachtet).
+
+### 5.2 Anbieter, Modelle und Laufzeiten
+
+**Planungsstand.** Die folgenden Anbieter sind Integrationsziele. Ein Eintrag im Katalog ist weder ein eingerichteter Zugang noch ein Nachweis der Unterstützung. Das Gateway bietet ein Modell erst nach Prüfung der konkreten Kombination aus Adapter, Zugriff, Modell, Rolle und Policy an.
+
+| Kanonische Quelle | Inhalt |
+|---|---|
+| `providers.<profil>` | Eindeutiger Profilname, Adapter, Betriebsart, erlaubter Endpoint oder lokales Worker-Profil, geordnete Auth-Referenzen, Region, Limits, Preistabelle und Discovery-Regeln |
+| `models.catalog` | Explizite Modellangaben je Profil und Modell-ID, Laufzeitvarianten, Modalitäten, Kontext- und Ausgabelimits, Thinking-Stufen, Tool- und Streaming-Verträge, Kosten und lokale Artefaktreferenz |
+| `models.aliases` | Eindeutiger Kurzname für eine konkrete Modellreferenz. Keine rekursiven Aliase, keine Überschreibung reservierter Befehle. |
+| `models.roles` und Agenten-Overrides | Standardroute je Rolle mit geordneten Alternativen, erlaubten Modellen, Datenzielen und Kostenrahmen. Die Rolle Fallback bezeichnet die Ersatzliste von Primary, keine zweite Kopie. |
+| `models.tasks` | Verfeinerung für einzelne Hilfsaufgaben innerhalb der erlaubten Rolle. Nur Abweichungen speichern. |
+| Session-Store | Explizite Auswahl je berechtigter Session und Rolle. Keine Kopie von Credentials, Katalog oder Live-Policy. |
+
+Die Modellreferenz `profil/modell-id` wird nur am ersten Schrägstrich getrennt. IDs wie `router/hersteller/modell` bleiben vollständig erhalten. Mehrere Profile desselben Dienstes dürfen unterschiedliche Konten, Tarife und Endpoints verwenden. API-Key, unterstütztes OAuth, Cloud-Dienstidentität und ausdrücklich erlaubter schlüsselloser lokaler Betrieb sind getrennte Authentifizierungsarten. Secret-Manager und optionale Bitwarden-Bindung gemäß §3.10 verwenden. Keine automatische Übernahme von Browser-, CLI- oder Abonnementzugängen. Anmeldeverfahren nur bei offiziell für diese Anwendung erlaubter Nutzung. Bei unterschiedlichen Abrechnungswegen den gewählten Weg vor der Auswahl anzeigen.
+
+#### Anbieterziele und Protokolle
+
+| Gruppe | Vorzusehende Profile |
+|---|---|
+| Direkte Modell-APIs | OpenAI, Anthropic, Google Gemini, xAI, Mistral, DeepSeek, Cohere, Perplexity, Meta, Liquid AI |
+| Regionale und Coding-Angebote | Z.AI/GLM, Moonshot/Kimi und Kimi Coding, MiniMax, Alibaba Cloud/DashScope/Qwen mit Coding- und Token-Plan, Tencent TokenHub und TokenPlan, Xiaomi MiMo, StepFun, BytePlus, Volcengine, Qianfan, LongCat. Internationale und chinesische Endpoints getrennt halten. |
+| Entwicklerzugänge | OpenCode Go und Zen, CommandCode, Kilo Code, Nous Portal, GitHub Copilot, OpenAI Codex, Google AI und weitere offiziell unterstützte Login-Varianten. GitHub-Repository-Zugriff erteilt keinen Modellzugriff. |
+| Inferenzdienste | DeepInfra, Groq, Cerebras, Fireworks, Together, Hugging Face Inference, NVIDIA NIM, NovitaAI, GMI Cloud, Nebius, Chutes, Featherless, Arcee, Baseten, Venice, Ollama Cloud, Synthetic, Abliteration, Actual Computer |
+| Cloud und Routing | AWS Bedrock einschließlich Mantle, Azure OpenAI und Foundry, Google Vertex AI, OpenRouter, Vercel AI Gateway, Cloudflare AI Gateway, Requesty, Ramp Router, ClawRouter, LiteLLM, Bifrost |
+| Eigene Endpoints | Ollama, LM Studio, llama.cpp Server, vLLM, SGLang, LocalAI, MLX/OMLX, selbst gehostetes NIM und benutzerdefinierte kompatible Endpoints |
+
+Gemeinsame Adapter für OpenAI Chat Completions, Responses, Anthropic Messages, Gemini und Ollama sowie eigene Adapter für abweichende Cloud-Signaturen und Modalitäten. Kompatible Endpoints mit expliziter Basis-URL, erlaubten Parametern, Modellliste und Capability-Profil einrichten. Ein HTTP-Erfolg allein beweist weder Tool-Support noch korrekte strukturierte Antworten. Kein beliebiger Code, keine frei interpolierten Auth-Header und keine beliebigen URLs aus Modelltext. Weitere Anbieter über geprüfte Adapter ergänzen, ohne einen neuen Kernzweig pro Marke einzubauen.
+
+**Discovery.** Nur konfigurierte Ziele abfragen, nie das LAN durchsuchen. Statische Vorgaben, explizite Modell-IDs für Dienste ohne Listen-API und optional abgefragte Metadaten zusammenführen. Konfiguration begrenzt die Auswahl, erkannte Einschränkungen verengen sie weiter. Frische, Ursprung und letzte erfolgreiche Aktualisierung anzeigen. Bei Fehler letzten Katalog als veraltet markieren. Keine erneute Freigabe widerrufener Modelle durch Cache. Entfernte IDs und unbekannte Capabilities nicht still ersetzen. Getrennte Prüfungen für Metadaten und kostenpflichtige Inferenz. Letztere nur nach bewusster Bestätigung mit synthetischen Eingaben.
+
+### 5.3 Auflösung und Failover
+
+1. Autorisierte Einmalauswahl für den Auftrag, dann Sitzungswahl der Rolle, aufgabenspezifische Zuordnung, Agentenstandard und globalen Rollenstandard prüfen. Eine explizit unzulässige Wahl scheitert. `default` entfernt nur den Override im gewählten Geltungsbereich. Keine stillen Defaults aus der Reihenfolge des Katalogs.
+2. Hilfsaufgaben unterstützen `auto` (Rollenstandard), `main` (kompatibles Primary-Modell innerhalb derselben Datenfreigabe) oder eine feste Referenz. Beispiele sind Titel, Kompression, Bildanalyse, Review, Curator, Idle- und Night-Dreaming, MCP-Routing und gesprochene Dialogantworten. Bildanalyse erfordert Vision. Der Dialogtext für Sprache ist von STT und TTS getrennt. Keine automatische Freigabe durch ein Approval-Modell.
+3. Vor jedem Versuch Eingabeart, Toolbedarf, Schema, Kontext, Thinking, Limits, Zielregion, Agenten- und Kanalrechte, Budget und erlaubte Datenweitergabe prüfen. Der an der Quelle erlaubte Datenumfang darf nur kleiner werden. Keine Weitergabe lokaler Inhalte an fremde Dienste aufgrund von `auto`, Kontoanmeldung oder Fallback. Uncensored bleibt ausschließlich über die bestehende Sitzungsaktivierung erreichbar.
+4. Bei automatisch gewählten Routen erst ausdrücklich zugelassene gleichwertige Auth-Profile desselben Dienstes, dann geordnete, kompatible Ersatzmodelle versuchen. Jeder konkrete Kandidat höchstens einmal pro Anfrage, mit Gesamtdeadline und begrenzter Versuchsanzahl. Keine Rotation zum Umgehen von Kontingenten. Temporäre Netzwerkfehler, 429 und 5xx mit Cooldown und Retry-After behandeln. Bei 401/403 die betroffene Bindung sperren und melden. Bei Abbruch, Policy-Ablehnung, nicht genehmigter Datenweitergabe oder bereits sichtbarer Ausgabe bzw. Tool-Wirkung keine Wiederholung. Eine explizite Modellwahl bleibt standardmäßig fest, außer der Nutzer aktiviert die angezeigte Ersatzkette ausdrücklich.
+5. Wechsel ab dem nächsten Turn anwenden. Vor kleinerem Kontextfenster Folgen prüfen und erforderliche Verdichtung mit Memory-Flush bestätigen lassen. Kein automatischer Wechsel mitten in einem Tool-Paar. Kosten und Fehlversuche je tatsächlichem Profil erfassen. Audiosekunden und Zeichen separat ausweisen, lokale Ressourcenzeiten nicht als API-Token schätzen.
+
+### 5.4 Lokale und entfernte Inferenz
+
+Die Betriebsarten `local_worker`, `self_hosted` und `api` sind pro Kandidat unabhängig wählbar. Die Datenregel `local_only` erlaubt ausschließlich den isolierten Worker ohne Netzwerk. Ein eigener HTTP-Server ist ein explizit freizugebendes Ziel, auch auf Loopback. Externe Fallbacks benötigen pro Rolle eine ausdrückliche Freigabe für Datenart und Ziel. Bei Wechsel von lokal zu extern vor der ersten Übertragung Ziel und Datenumfang bestätigen oder eine vorab erteilte, exakt passende Betreiberfreigabe nachweisen. Ohne diese Freigabe im Hintergrund aussetzen.
+
+| Rolle | Lokale Adapterziele | API-Adapterziele | Ausfallverhalten |
+|---|---|---|---|
+| Decision | ONNX Runtime für Klassifikatoren, optional lokales GGUF-Modell über llama.cpp | Klassifikations-API oder Chatmodell mit validierter strukturierter Ausgabe | Bei unklarem Resultat deterministische Standardroute ohne zusätzliche Rechte, bei sicherheitsrelevanter Unsicherheit ablehnen |
+| Embedding | ONNX Runtime, Sentence Transformers mit ONNX-Backend, FastEmbed | OpenAI-kompatible Embeddings, DeepInfra, Cohere, Voyage AI, Jina, Gemini, Mistral oder eigene Inferenz-API | SQLite FTS5 sichtbar weiterverwenden und fehlende Vektoren nachholen |
+| STT | sherpa-onnx, faster-whisper, whisper.cpp | Transkriptions-API, etwa OpenAI, Deepgram, Azure Speech, Google Speech oder eigene API | Keine erfundene Transkription. Texteingabe anbieten. |
+| TTS | sherpa-onnx mit kompatiblen Piper- oder Kokoro-Modellen | Sprachsynthese-API, etwa OpenAI, ElevenLabs, Azure Speech, Google Speech, Fish Audio oder eigene API | Textantwort erhalten und Ausfall anzeigen |
+
+Ohne Primary die Einrichtung öffnen. Ohne Fallback nach dem letzten erlaubten Versuch stoppen. Ohne Utility optionale Arbeit zurückstellen, bei erforderlicher History-Kürzung den sichtbaren Whole-Turn-Pfad nutzen. Ohne Uncensored-Profil Aktivierung ablehnen. Kein allgemeiner Rückfall von Spezialrollen auf Primary.
+
+**Lokaler Modellbetrieb.** Nur benötigte optionale Python-Abhängigkeiten installieren. Inferenz in separaten, ressourcenbegrenzten Workern außerhalb des Event-Loops ausführen. Artefaktmanifest mit Modellrevision, Quelle, Lizenzhinweis, Prüfsummen, Tokenizer, Vor- und Nachverarbeitung, Eingabe- und Ausgabetypen sowie unterstützter Hardware prüfen. Keine Ausführung von Modell-Repository-Code, kein automatisches Nachladen. Bezug nach expliziter Auswahl mit Größenanzeige, Download in Staging, Prüfung und atomarer Aktivierung. Bereits vorhandene Artefakte offline importieren. Für Kiri Modellverzeichnis schreibgeschützt nur an den zuständigen Worker geben.
+
+CPU als Basis, optionale Beschleunigung nur bei kompatibler Laufzeit. Quantisierung, Threads, RAM-/VRAM-Grenzen, maximale Parallelität, Warmhalten und Entladen bei Inaktivität pro Worker festlegen. CPU-Rückfall nur bei erlaubter Konfiguration und ausreichendem Budget. Bei Speicherdruck zuerst inaktive Modelle entladen, Hintergrundinferenz abbrechen und verspätete Ergebnisse verwerfen. Ein fehlender Beschleuniger löst keinen Cloud-Wechsel aus.
+
+**Decision.** Modellvertrag mit erlaubten Klassen, Schwelle und explizitem Enthaltungsfall. Ausgabe auf gültige Klasse, endliche Werte und erwartete Form prüfen. Freitext, geringe Konfidenz oder unbekannte Klassen bewirken keine Tool-Ausführung. Nur erforderlichen redigierten Ausschnitt übergeben. Weder Modell noch Confidence dürfen Zugriff, Verifikation, Herkunft oder OTP entscheiden.
+
+**Embedding.** Pro Scope und Vektorraum einen Fingerabdruck aus Modellrevision, Dimension, Tokenizer, Pooling, Normalisierung, Distanzmaß und Query-/Dokumentpräfixen bilden. Leere, nicht endliche oder falsch dimensionierte Vektoren ablehnen. Fallback nur bei nachgewiesen identischem Vektorraum. Andernfalls neuen Index separat und checkpointed aufbauen, mit Testabfragen validieren und atomar umschalten. Bis dahin bisherigen Index nur bei fortbestehender Berechtigung verwenden, sonst FTS5. Keine Mischvergleiche, auch bei gleicher Dimension. Neue und vergessene Quellen in allen Generationen berücksichtigen. Vor Veröffentlichung Tombstones erneut prüfen und alte Generation nach Ablauf des Rollback-Fensters entfernen.
+
+**Sprache.** Bei STT Format, Dauer, Größe, Sprache, Abtastrate und Kanalzahl prüfen, Audio isoliert dekodieren. Partielle Transkripte sind Vorschauen, erst das finale Transkript wird Nutzereingabe. Keine Freigabe per Transkript. Bei TTS redigierten Antworttext, erlaubte Stimme, Sprache, Tempo und Ausgabeformat prüfen. Bei freigegebener Audiofunktion über den jeweiligen Medienadapter ausgeben, andernfalls Text beibehalten. Abbruch stoppt Synthese und Versand. Kein Providerwechsel nach hörbarer Teilausgabe. Rohaufnahmen und temporäre Audiodateien nach Ende oder Abbruch entfernen.
+
+#### Referenzen für die Umsetzung
+
+- OpenClaw [Modellwahl und Katalog](https://docs.openclaw.ai/concepts/models), [Provider](https://docs.openclaw.ai/concepts/model-providers/official-provider-plugins) und [eigene Endpoints](https://docs.openclaw.ai/concepts/model-providers/custom-providers)
+- Hermes [Anbieter](https://hermesagent.com/docs/integrations/providers), [Haupt- und Hilfsmodelle](https://hermesagent.com/docs/user-guide/configuring-models) und [Laufzeitauflösung](https://hermesagent.com/docs/developer-guide/provider-runtime)
+- [ONNX Runtime](https://onnxruntime.ai/docs/api/python/), [Sentence Transformers](https://www.sbert.net/docs/installation.html) und [sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/)
 
 ## 6. Thinking Modes
 
@@ -330,9 +438,9 @@ Suchergebnisse werden nie automatisch in den Curated Core kopiert. Details gehö
 
 ### 7.4 Abruf (Recall)
 
-**Lane 1 — immer aktiv, ohne Modellaufruf:**
+**Lane 1 — Grundabruf ohne generativen Modellaufruf:**
 - Sessionstart lädt `MEMORY.md` und `USER.md` innerhalb der Budgets.
-- `memory_search` kombiniert semantische Suche (`Embedding`) mit Keyword-/FTS-Suche.
+- `memory_search` nutzt FTS5 und ergänzt bei verfügbarer, erlaubter Embedding-Route die semantische Suche. Die Vektorisierung der Anfrage ist ein eigener Inferenzaufruf gemäß §5.4.
 - Ranking berücksichtigt Relevanz, Alter (Halbwertszeit 30 Tage) und Wichtigkeit (`importance` 1–10).
 - Trigger-Begriffe an Core-Einträgen blenden passende Einträge als versteckten Kontext ein, maximal drei pro Turn; nur Core-Einträge sind triggerfähig, keine täglichen Notizen oder Transkripte.
 - Projekt-Tags (abgeleitet vom Git-Remote) bevorzugen Erinnerungen des aktuellen Projekts; `USER.md` und Intents gelten projektübergreifend.
@@ -340,7 +448,7 @@ Suchergebnisse werden nie automatisch in den Curated Core kopiert. Details gehö
 **Lane 2 — Eskalation (Active Memory):**
 - Läuft vor der Antwort tiefergehend, wenn die Nachricht auf Vergangenes verweist und Lane 1 keinen starken Treffer liefert; konfigurierbar als `auto`, `always` oder `off`.
 
-**Sessiongrenzen:** `/new` (oder Reset) beendet die laufende Session, lädt den aktualisierten Memory-Snapshot und aktiviert die volle Lernschleife aus Vergessen, Erinnern und Nachschlagen.
+**Sessiongrenzen:** `/new` archiviert die bisherige persistente Session, lädt den aktualisierten Memory-Snapshot und aktiviert die Lernschleife im normalen Modus.
 
 ### 7.5 Schreibpfad und Compaction
 
@@ -351,10 +459,18 @@ Suchergebnisse werden nie automatisch in den Curated Core kopiert. Details gehö
 
 ### 7.6 Session Search
 
-- Alle Sessions (TUI, Telegram, Signal, Web-UI, CLI) werden in SQLite mit Volltextindex (FTS5) gespeichert.
+- Alle persistenten Sessions (TUI, aktivierte Kanaladapter, Web-UI, CLI) werden in SQLite mit Volltextindex (FTS5) gespeichert.
 - Der Agent nutzt `session_search` in drei Formen: **Discovery** per Suchanfrage, **Scroll** um eine Treffernachricht und **Browse** ohne Argumente.
 - Ergebnisse liefern echte Nachrichten aus der Datenbank, ohne LLM-Zusammenfassung und ohne Kürzung; Tool-Ausgaben sind standardmäßig ausgefiltert.
 - Bei Compaction aufgeteilte Sessions bleiben über eine Parent-ID verknüpft.
+
+#### Inkognito und Vergessen
+
+Inkognito ist ein eigener flüchtiger Sitzungstyp. Entscheidung vor jeder Inhaltsprotokollierung treffen. Nur in privater lokaler TUI oder authentifizierter privater Web-UI mit abgeschalteter Inhaltsablage verfügbar. Kein persistenter Eingangs- oder Antwortpuffer, Transkript, FTS-Eintrag, Vektor, Prompt-Cache auf BloodClaw-Seite, Payload-Log, Speicherexport, Lernjob oder Backup. Keine privaten Core-Dateien oder früheren Chats automatisch einlesen. Nur die notwendigen Betreiberregeln gelten. Der Flush vor Compaction läuft als schreibfreier NOOP. Keine Hintergrundarbeit, Dateiänderungen, externen Tools, Memory-Schreibzugriffe oder Übergaben. Temporäre Daten nach Ende verwerfen.
+
+Kosten, Limitverbrauch und minimale Sicherheitsereignisse weiter ohne Inhaltsdaten buchen. Ein externer Modellaufruf erfordert vorab eine ausdrückliche Zielbestätigung. Keine Zusage über fremde Speicherung. Bei fehlender Unterstützung Modus ablehnen. Nach Prozessverlust gibt es keinen Wiederanlauf der Unterhaltung.
+
+Für reguläres Forget hält der bestehende Memory-Store einen minimalen, inhaltsfreien Sperrvermerk. Abgeleitete Zusammenfassungen, Indizes, Caches, verknüpfte Exporte unter Gateway-Kontrolle und noch offene Jobs anhand der Herkunft invalidieren. Ältere Offline-Sicherungen können Inhalte enthalten. Vor einer Wiederherstellung den aktuellen Löschstand und die Widerrufe aus einer getrennt verfügbaren, geschützten Quelle abgleichen. Fehlt dieser Nachweis, den Bestand isoliert lassen. Keine Zusage für bereits extern zugestellte Kopien.
 
 ### 7.7 Payload-Grenzen und Relationship Memory
 
@@ -560,9 +676,9 @@ Cron-Jobs, SOP-Läufe, Delegationen, Subagenten und Goals teilen Ausführungsmec
 | Arbeitsart | Kanonischer Owner | Persistenter Store | Lebenszyklus |
 |---|---|---|---|
 | **Cron-Job** | Cron-Scheduler + Store | SQLite (`cron/jobs.db`) | fällig → geclaimt → laufend → Ergebnis/Reschedule/Terminal |
-| **SOP-Lauf** | SOP-Engine + Run-Store | SQLite (`sop/runs.db`), optional/konfiguriert | initialisiert → laufend/ wartend/approval → Checkpoint → terminal |
+| **SOP-Lauf** | SOP-Engine + Run-Store | SQLite (`sop/runs.db`), verpflichtend bei aktiver SOP-Runtime | initialisiert → laufend/ wartend/approval → Checkpoint → terminal |
 | **Delegation (Hintergrund)** | Background Task Control Plane | SQLite-Task-Row + Ergebnisartefakt im Workspace | pending → running → terminal/lost/timed_out/cancelled |
-| **Subagent** | Aufrufstelle + Control-Plane-Zeile | Task-Row (best effort/supervision) | synchron oder als Kindtask; Tiefe begrenzt |
+| **Subagent** | Background Task Control Plane | Persistente SQLite-Task-Row vor Start | synchron oder als Kindtask; Tiefe begrenzt |
 | **Goal** | Goal-Mode-Controller im Control Plane | Task-Row + Ziel-Extension-State | aktiv/pausiert/wartend → abgeschlossen/abgebrochen |
 
 ### 10.1 Allgemeine Lifecycle-Regeln
@@ -582,19 +698,25 @@ Cron-Jobs, SOP-Läufe, Delegationen, Subagenten und Goals teilen Ausführungsmec
 - **Selbstplanung:** Geplante Agentenjobs dürfen sich nicht selbst neu planen (kein `schedule`/`cron_*`-Selbstaufruf), sofern der Betreiber das nicht ausdrücklich erlaubt. Cron-Läufe sind unbeaufsichtigt und lehnen approval-pflichtige Tools ab.
 - Status, letzter Lauf, nächster Termin, Fehler und übersprungene Läufe sind in TUI/Status sichtbar und strukturiert protokolliert.
 
+#### Regelmäßige Prüfungen und Ereignisse
+
+Ein Nutzer-Heartbeat ist ein wiederkehrender Cron-Job, getrennt vom Lease-Heartbeat eines Workers. Der Cron-Store besitzt Zeitplan, IANA-Zeitzone, aktive Zeitfenster, Zielroute, Cooldown, Prüfstand und letzten gemeldeten Befund. `HEARTBEAT.md` liefert optionale Prüfinhalte und erzeugt weder Jobs noch Rechte. Ohne Aufgabe kein Modellaufruf. Typisierte Prüfungen dürfen vollständig ohne LLM laufen. Leere und unveränderte Ergebnisse bleiben still. Fehler im Verlauf sichtbar halten. Geänderte Befunde und Entwarnungen je Ziel deduplizieren, innerhalb von Ruhezeiten zurückstellen und vor Versand erneut auf Aktualität prüfen. Ergebnisse und Zustellung getrennt verbuchen. Ein Zustellfehler startet die fachliche Arbeit nicht neu.
+
+Externe SOP-Trigger sind pro Quelle deaktiviert, bis Authentifizierung, erlaubte Ereignisse, Schema, Größenlimit, Rate und Ziel-SOP definiert sind. Signatur nach Anbieterprotokoll, Aktualität und Replay-Schutz vor Annahme prüfen. Nur die konfigurierte Bindung bestimmt Agent, Workflow und Antwortziel. Ereigniskennung und Auftrag atomar speichern. Wiederholte Zustellung liefert denselben Annahmestatus. Keine freie Ausführung aus Payloads. Interne Beobachter erhalten redigierte, versionierte Ereignisse in isolierten Workern. Keine Rekursion, Policy-Änderung oder Blockade des Gateway-Loops durch Beobachter.
+
 ### 10.3 SOP-Engine
 
 - **Definitionen:** SOPs liegen unter einem konfigurierten `sops`-Verzeichnis als `<name>/SOP.toml` plus optional `SOP.md`. Runtime-SOP-Ausführung ist standardmäßig deaktiviert, bis der Betreiber ein Verzeichnis konfiguriert. Offline-Werkzeuge validieren, zeigen, visualisieren und verwalten Definitionen, ohne sie auszuführen.
 - **Trigger:** Ein Lauf startet durch authentifizierte Ereignis-Fan-ins (Webhook, Dateisystem, Queue/Nachricht), durch den periodischen SOP-Wartungstakt (Cron-Trigger) oder durch das Agentenwerkzeug `sop_execute`. Trigger-Typen ohne verdrahtete Quelle werden validiert, aber nicht ausgeführt.
 - **Schrittausführung:** Schritte/Entscheidungen sind deklarativ (Bedingungen, Verzweigung, Fan-in/Fan-out). Fortschritt läuft über explizite Werkzeuge (`sop_status`, `sop_approve`, `sop_advance`); jede Änderung ist revisionsgeprüft und autorisiert.
-- **Persistenz:** Run-Status ist standardmäßig prozesslokal; mit aktivierter Persistenz speichert der SQLite-Run-Store aktive Snapshots, terminale Datensätze, Events, Revisionen und Concurrency-Claims. Schlägt die Store-Initialisierung fehl, wird der Fehler sichtbar protokolliert und die konfigurierte sichere Semantik angewendet.
-- **Approvals und Checkpoints:** Approval-Wartezustände und Checkpoints sind nur dann dauerhaft, wenn der Run-Store dauerhaft ist. Timeouts sind standardmäßig fail closed; ein Timeout eskaliert/bleibt wartend, sofern der Betreiber nicht ausdrücklich Abbruch (oder legacy Auto-Approve) wählt. Headless-SOP-Schritte sind unbeaufsichtigt; sie erteilen sich nie selbst Freigaben.
-- SOP-Audit-Einträge in der Memory-Ablage sind eine getrennte Beobachtungsfläche und nie die Autorität für „läuft/wartet/terminal“ – das ist der Run-Store.
+- **Persistenz:** Vor Annahme eines SOP-Laufs muss der SQLite-Run-Store bereit sein. Status, Kontrollpunkte, Entscheidungen und Claims werden transaktional fortgeschrieben. Bei Ausfall keine weitere Ausführung.
+- **Approvals und Checkpoints:** Wartezustand und ursprüngliche Frist bleiben über Neustarts erhalten. Fristablauf führt zur Ablehnung. Keine automatische Genehmigung oder Fristverlängerung. Headless-Läufe lehnen freigabepflichtige Schritte sofort ab.
+- SOP-Ereignisse verbleiben im Run-Store. Diagnosen erzeugen keine Memory-Einträge.
 
 ### 10.4 Delegation und Subagenten
 
 - **`spawn_subagent`:** Führt denselben Agenten unter eigener Identität für eine fokussierte Teilaufgabe aus; synchron, das Eltern-Tool blockiert bis zum Ergebnis. Das Kind läuft mit einem frischen Tool-Registry, **Tiefenlimit 1** (ein Subagent darf keinen Subagenten spawnen) und erbt effektive Identität, Policy, Memory-Allowlist, Provider-Allowlist und Tool-Registry des Parents. Overrides dürfen nur verengen. Nur die finale Assistentenantwort kehrt als Tool-Ergebnis zum Parent zurück; Zwischenschritte/Tool-Calls erscheinen in Logs unter dem Kind-Span, nicht in der Parent-History.
-- **`delegate`:** Übergibt an einen anderen konfigurierten Agenten (Alias). Standard ist **verboten** (`delegation_policy = forbidden`); erlaubt nur bei expliziter Policy und erreichbarem Ziel (gleiches Profil oder expliziter Eintrag). Explizite Ziele wählen `bounded` (Tool-Obergrenze des Aufrufers gilt weiter) oder `independent` (eigenes Profil, eigener Approval-Manager ohne geerbte Session-Grants). Ein unabhängiger Delegate nutzt die Approval-Route des Zielprofils; ohne erreichbaren Approver gilt fail closed.
+- **`delegate`:** Übergibt an einen anderen konfigurierten Agenten (Alias). Standard ist **verboten** (`delegation_policy = forbidden`); erlaubt nur bei expliziter Policy und erreichbarem Ziel (gleiches Profil oder expliziter Eintrag). Explizite Ziele wählen `bounded` (Tool-Obergrenze des Aufrufers gilt weiter) oder `independent` (eigenes Profil, eigener Approval-Manager ohne geerbte Session-Grants). Auch bei `independent` bleiben die Grenzen des Aufrufers bindend. Die Freigaberoute des Zielprofils ist nur für beaufsichtigte Aktionen nutzbar.
 - **Hintergrund-Delegation:** Startet nur, wenn das Control Plane geöffnet, der Besitzer-Alias aufgelöst und eine Task-Zeile registriert wurde. Die Task-Zeile ist die einzige Lebenszyklus-Autorität; das Ergebnisartefakt wird atomar (Bytes + SHA-256) geschrieben und die Zeile verweist darauf, statt den Inhalt zu duplizieren. Vor der Veröffentlichung wird eine terminale Settle-Intent gespeichert; eine einzelne SQLite-Transaktion vergleicht die noch nicht terminale, besitzerpassende Zeile und setzt Status/Payload. Konkurrierende Cancellation/andere terminale Gewinner bleiben erhalten.
 - **Supervision und Recovery:** Ein Supervisor beobachtet den konkreten Worker; stirbt er, wird nur diese Task und nur bei nachweislich fehlendem Besitzer recoveriert. Ein lebender Worker wird nie zurückgeholt. Startup-/periodische Recovery prüft Settle-Intents vor gewöhnlicher Lost-Reconciliation, validiert Artefakt-Bytes gegen den Digest und löst fehlende/korrupte Artefakte konservativ als `failed` auf. Lesen/Abbruch sind auf den Ersteller und die überlieferte Aufruferkette beschränkt.
 - **Memory/Provider:** Kind-Sessions sind isoliert (`subagent-<id>` bzw. `cron-<id>`). Memory-Schreibzugriffe des Kindes laufen unter der Identität des Parents; Cron-Kinder deaktivieren `memory.auto_save` (opt-in Schreibzugriffe bleiben möglich). Provider-Fallbacks und Model-Routing des Kindes bleiben innerhalb der Provider-Allowlist des Parents. Autoritätsnahe MCP-Server werden an Delegationsgrenzen nicht vererbt.
@@ -627,7 +749,7 @@ Das Gateway setzt bei jeder Nutzeraktivität (Nachricht, TUI-Eingabe, Sprachbefe
 
 - **Einheitliches JSONL-Schema:** Eine Zeile pro Ereignis mit `schema_version` (aktuell 2), UTC-Zeitstempel, Severity, `event.category`, `event.action`, `event.outcome`, Service-/App-Version, Attribution (Agent/Besitzer/Session/Task/Goal/Route) und `attributes`. Ein Turn erhält eine `trace_id`, Unterschritte/Spanne eine `span_id`.
 - **Persistenzmodi:** `none`, `rolling` (Standard; begrenzte Anzahl Ereignisse mit Trim-Marge), `rotating` (Archivrotation nach Größe, UTC-Tag, Segmentgröße; Retention nach Dateianzahl und Alter) und `full`. Broadcast/SSE und optionale Exporte sind von der Persistenz entkoppelt.
-- **Tool-I/O:** `log_tool_io` ist standardmäßig `redacted`: Credential-Muster werden geschwärzt, Felder über `log_tool_io_truncate_bytes` (Startwert 40 960 Bytes) als Excerpt mit `_truncated`/`_original_bytes` gekürzt. `off` lässt `input`/`output`/`error` weg; `full` redigiert weiterhin, kürzt aber nicht. Eine Denylist kann einzelne Tools ausnehmen. **LLM-Request-/Response-Payloads** sind standardmäßig `off`; eine Aktivierung ist opt-in und redigiert nur best-effort, nie als Geheimnisgarantie. Tool-Implementierungen, die selbst Logs schreiben, werden von diesem Schalter nicht erfasst.
+- **Tool-I/O:** `log_tool_io` ist standardmäßig `redacted`: Credential-Muster werden geschwärzt, Felder über `log_tool_io_truncate_bytes` (Startwert 40 960 Bytes) als Excerpt mit `_truncated`/`_original_bytes` gekürzt. `off` lässt `input`/`output`/`error` weg; `full` redigiert weiterhin, kürzt aber nicht. Eine Denylist kann einzelne Tools ausnehmen. **LLM-Request-/Response-Payloads** sind standardmäßig `off`; nur explizit aktivieren. Bei unsicherer Redaktion den Payload vollständig verwerfen. Inkognito sperrt jede Inhaltserfassung. Dieselbe Regel gilt für Tool-eigene Protokolle.
 - **OTLP (optional):** Ein opt-in-Exporter übersetzt Ereignisse in OpenTelemetry-Logs/Traces/Metriken (Batch, OTLP/HTTP) und ist additiv; JSONL/lokale Sichten funktionieren weiter, wenn der Collector ausfällt. Header/Credentials sind Secrets und erscheinen nie in exportierten Datensätzen. Export ist queue-basiert (kein Netzwerk-I/O im Aufruferpfad).
 - **Grenzen:** Logs sind Diagnose, kein Memory und **keine transaktionale Audit-Garantie**. Bei vollem/verzögertem Writer, Schreibfehler oder Prozessabbruch können Ereignisse fehlen; solche Ausfälle werden gezählt/protokolliert. An den Persistenzmodus gebundene Änderungen wirken wie bei der Konfiguration beschrieben auf neue Ereignisse.
 - **Sicherheitsrelevante Ereignisse:** Approval-Anfrage/-Erteilung/-Ablehnung/-Timeout, Policy-Block, Sandbox-Fehler, OTP-Fehler, Leak-Redaktion, Injection-Block, Tool-Start/Ende, Kosten-/Budgetentscheidung, Provider-Fallback (angefragt vs. tatsächlich), Skill-/Memory-Mutation, Idle-/Night-Dreaming-Units, `HistoryTrimmed`, Cron-/SOP-/Delegations-/Goal-Übergänge und Recovery-Entscheidungen werden strukturiert emittiert.
@@ -698,11 +820,67 @@ Nach Aktivierung zunächst nur Lesen der explizit freigegebenen Bereiche. Schrei
 - Plugin-Fehler, Signaturfehler oder nicht deklarierte Capabilities führen zum Ablehnen des Plugins/Aufrufs (fail closed). Plugins erben keine Agent-Berechtigungen; jeder Aufruf wird gegen das Risk-Profil des handelnden Agenten/Kanals geprüft.
 - Skill-Bundles sind keine Plugins: Sie transportieren nur Markdown/Support-Dateien, werden aber über denselben Manifest-/Signatur-/Installpfad geprüft und als untrusted behandelt, bis sie freigegeben sind.
 
+#### 12.2.1 Plugin-SDK und eingebettete Skills
+
+Ein direktes Unterverzeichnis von `~/.bloodclaw/plugins/` ist die Quelle eines Pluginpakets. Installation durch Kopieren eines vollständigen Ordners bei aktiviertem Plugin-Manager. Die Erkennung erzeugt zunächst nur einen Kandidaten. Der Gateway-Prozess importiert weder Plugin noch Tests. Die zur Prüfung eingefrorenen Generationen, Worker-Umgebungen und Entwürfe liegen außerhalb des überwachten Verzeichnisses.
+
+| Pfad relativ zum Plugin | Aufgabe |
+|---|---|
+| `plugin.toml` | Identität, Version, SDK-Vertrag, Einstiegspunkt, Werkzeugbeschreibungen, Ein- und Ausgabetypen und beantragte Rechte |
+| `main.py` | Handler über das native Python-SDK registrieren. Keine dynamische Änderung des freigegebenen Vertrags. |
+| `skills/<slug>/SKILL.md` | Verpflichtende Bedienanleitung. Verzeichnis, Frontmatter und Pluginname stimmen überein. Jeder Werkzeugname erscheint qualifiziert als `<slug>__<tool>`. |
+| `tests/test_plugin.py` | Positive Beispiele, ungültige Argumente und Fehlerfälle. Auch Tests gelten als fremder Code. |
+
+Das [Beispiel](examples/plugins/word-count/plugin.toml) enthält einen [Handler](examples/plugins/word-count/main.py) und den [zugehörigen Skill](examples/plugins/word-count/skills/word-count/SKILL.md). Die [SDK-Vorschau](bloodclaw_plugin_sdk/__init__.py) unterstützt ausschließlich lokale Werkzeuge mit einem Textargument und einer vorzeichenbehafteten 64-Bit-Ganzzahl als Ergebnis. `python3 -B -m bloodclaw_plugin_sdk create <slug>` legt im aktuellen privaten Arbeitsverzeichnis ein neues Muster an. `check <Ordner>` prüft die vier Dateien strukturell und liefert einen Inhaltsdigest. Exakte Grenzen und Ausführung siehe [SDK-Anleitung](bloodclaw_plugin_sdk/README.md).
+
+**Geplante Erweiterungen:** Weitere validierte Schemas und Adapter für Provider, Kanäle, Memory, Suche, Sprache, Automatisierung, Dateiformate und deklarative UI-Elemente. Abhängigkeiten ausschließlich aus geprüftem `pyproject.toml` mit `uv.lock` je unveränderlicher Generation in isolierter Umgebung installieren. Keine spontanen Paketinstallationen. Eigene HTTP-Zugriffe nur über kontrollierte Gateway-Operationen mit Zielbindung. Keine Secrets im Plugin. Unbekannte SDK-Versionen, Rechte oder Fähigkeiten ablehnen. Die Vorschau akzeptiert solche Erweiterungen noch nicht.
+
+#### 12.2.2 Aktivierung und Hot-Reload
+
+1. **Erkennen.** Der Manager fasst Dateiereignisse zusammen und gleicht beim Start sowie periodisch den Bestand ab. Bei globaler Deaktivierung kein Worker-Start. Nur vollständige, unveränderlich eingelesene Kandidaten weiterreichen. Bei Änderungen während des Einlesens verwerfen und neu prüfen.
+2. **Prüfen.** Signatur bzw. explizites lokales Vertrauen, Dateigrenzen, Version, API, Schemas, Tool- und Befehlsnamen, Skill-Beispiele, Abhängigkeiten und Berechtigungsdiff prüfen. Konflikte mit Kernbefehlen, MCP-Tools oder sichtbaren Skill-Namen blockieren die Aktivierung. Keine Verdrängung per Suchreihenfolge. Statische Prüfung ist kein Sicherheitsnachweis.
+3. **Testen.** Nur mit autorisierter Testumgebung in einem kurzlebigen Sandbox-Worker ohne Produktionszugänge, ohne Netzwerk und mit CPU-, Speicher-, Laufzeit- und Ausgabegrenzen testen. Vom Host kontrollierte Negativtests ergänzen die Plugin-Tests. Der tatsächliche Worker-Vertrag muss dem Manifest entsprechen. Fehlende Isolation oder Testergebnisse verhindern Aktivierung.
+4. **Freigeben.** Das Gateway bindet die Betreiberentscheidung an Besitzer, Agenten, Basisgeneration, Paketdigest, Rechte, Abhängigkeiten und Testnachweis. Ein geändertes Byte einschließlich Skill erfordert erneute Prüfung. Keine Freigabe durch den Ersteller-Agenten, eine Session-Dauerfreigabe oder das Plugin. Nur identische bereits freigegebene Pakete dürfen bei weiterhin gültigen Rechten automatisch wieder gestartet werden.
+5. **Umschalten.** Neuen Worker isoliert starten und Bereitschaft prüfen. Das Pluginregister in SQLite besitzt genau einen aktiven Generationsverweis je Profil und Plugin. Nach erneuter Autorisierungs- und Revisionsprüfung per Compare-and-Set wechseln. Tool-Registry, Befehle und Skill-Index stammen aus derselben Generation. Keine separate Skill-Kopie im Workspace. Laufende Aufrufe dürfen ihre alte Generation nur bei fortbestehender Berechtigung bis zur Frist beenden. Danach Worker stoppen. Kein Neustart des Gateways.
+6. **Fehler und Rücknahme.** Bei defektem Kandidaten die noch zulässige Vorgängerversion erhalten und Diagnose anzeigen. Bei Widerruf, Entfernung oder Deaktivierung sofort neue Aufrufe, Befehle und Skill-Zugriff sperren, laufende Arbeit abbrechen und späte Ergebnisse verwerfen. Vor jedem Dispatch aktuelle Generation prüfen. Veraltete Skill-Verweise neu laden. Rollback revalidiert den vollständigen alten Stand gegen die heutige Policy. Keine automatische Rücknahme externer Effekte oder inkompatibler Datenmigrationen.
+
+#### 12.2.3 Lernpfad
+
+Der [Autorenskill](skills/plugin-author/SKILL.md) ist eine Anleitung zum Entwickeln. Der eingebettete Begleit-Skill erklärt ausschließlich die Nutzung. Für ihn gelten Progressive Disclosure und die effektive Plugin- und Skill-Allowlist. Der Curator darf ihn nicht einzeln ändern, löschen oder archivieren. Eine Korrektur erzeugt eine neue Paketrevision.
+
+**Modus vor Bedarfserkennung prüfen.** Ein direkter Auftrag, ein Update, ein Lernjob und ein delegierter Auftrag durchlaufen dieselbe Entscheidung. Bei deaktiviertem Pluginsystem gilt effektiv `off`. Sonst kommt der Modus ausschließlich aus `plugins.development.mode`. Ungültige Werte blockieren die Konfigurationsübernahme. Keine Änderung durch Agenten, Skills, Dreaming oder vorgeschlagene Dateien.
+
+| Modus | Verhalten bei einer neuen Fähigkeitslücke |
+|---|---|
+| `off` | Keinen Pluginbedarf klassifizieren, melden oder speichern. Keine Plugin-Recherche, Generierung oder Tests. Nur reguläre Skills nach der bestehenden Skill-Policy vorschlagen bzw. lernen. Keine Umgehung durch ein eingebettetes Plugin-Skript. |
+| `approval` | Aus bereits vorhandener redigierter Evidenz einen Vorschlag ohne zusätzlichen Modellaufruf bilden. Keine Recherche, technische Planung, Code-, Test- oder Begleit-Skill-Erstellung vor dem autorisierten Go. Auch ein direkter Erstellungswunsch startet zunächst nur den Vorschlag. |
+| `auto` | Neue zulässige Vorhaben ohne Entwicklungsrückfrage einplanen. Keine automatische Aktivierung, Installation oder Ausweitung von Rechten. |
+
+In den beiden aktiven Modi zuerst vorhandene Skills, Tools, MCP und Konfiguration prüfen. Aus verweigerter Berechtigung, fehlendem Secret, Budgetlimit oder Dienstausfall darf kein Ersatz-Plugin entstehen. Idle Dreaming erfasst höchstens einen deduplizierten Kandidaten innerhalb seiner Mikroarbeit. Night Dreaming darf nur freigegebene bzw. automatisch zugelassene Vorhaben zur Entwicklung weitergeben. Vor jedem teuren Schritt und vor Veröffentlichung eines Entwurfs aktuelle Policy, Revision, Abbruch, Herkunft und Budget prüfen. Bestehende Lernjob-Leases, Kostenlimits und Forget-Invalidierung gelten. Keine rekursive Evidenz aus generiertem Code oder Testläufen.
+
+#### 12.2.4 Vorschläge und Tokenkontrolle
+
+Der [Entwicklungsbaustein](integrations/plugin_development.py) hält je Eigentümer und Agent einen privaten SQLite-Vorschlagsbestand. Der Gateway-Storage-Worker serialisiert Änderungen. Pro stabiler Kennung sind Kurztext (höchstens 400 Zeichen), positives Tokenlimit, Revision und Entscheidungsstatus maßgeblich. Eine identische Wiederholung löst keinen neuen Auftrag aus. Änderungen an Umfang, Rechten oder Limit eines offenen Vorschlags erzeugen eine neue Revision. Abgelehnte Vorschläge bleiben gesperrt. Der Entwicklungsstatus ist keine zweite Jobverwaltung. Der spätere Scheduler bleibt für Lease, Cursor, Reservierung, Recovery und Kosten zuständig.
+
+`PLUGIN_PROPOSALS.md` liegt im privaten Verwaltungsverzeichnis des Agenten außerhalb von Workspace und Pluginordner. Das Buch enthält offene und verschobene Vorschläge mit Erfassungszeit, Revision, Tokenlimit und den drei Aktionen Go, Später und Ablehnen. Die Zeitangaben sind UTC. Nachrichten- oder Button-Timeouts erteilen keine Freigabe und löschen keinen Vorschlag. Nach Commit wird die Sicht mit Besitzerrechten atomar ersetzt. Bei Schreibfehler SQLite-Stand beibehalten, Fehler melden und beim Abgleich neu erzeugen. Niemals aus der Datei Befehle, Genehmigungen oder Lerndaten einlesen. Nur die autorisierte interaktive Entscheidung für genau diesen Agenten, Vorschlag, Inhalt und diese Revision zählt. Die Reservierung darf einmalig beansprucht werden. Ein Go erteilt keine Test-, Aktivierungs- oder zusätzlichen Toolrechte.
+
+**Reset.** Im seriellen Storage-Worker erzeugt `preview_reset()` eine flüchtige Vorschau für genau diesen Store. Das Gateway bindet sie an Eigentümer, Agent und private Route. `reset()` verlangt binnen 120 Sekunden die einmalige Bestätigung und einen lokalen Autorisierungsnachweis über `authorize_reset`. Jede Änderung am Bestand macht die Vorschau ungültig. Auch bei deaktivierter Entwicklung ist die Löschung zulässig. Unter SQLite-Schreibsperre entfernt der Dienst alle Vorschlagszeilen und die Markdown-Sicht. Scheitert das Entfernen der Datei, rollt SQLite zurück. Nach einem Absturz rekonstruiert der nächste Abgleich die Sicht aus dem bestätigten Bestand. Nur eine technische Revisionsuntergrenze ohne Vorschlagsdaten bleibt in `proposal_epoch`, damit alte Buttons und Worker bei erneut verwendeten Kennungen ungültig bleiben. Worker prüfen `can_continue` vor jedem weiteren Schritt und verwerfen späte Ergebnisse. Die Löschung umfasst den aktiven Bestand. Externe Backups, bereits zugestellte Nachrichten und physische Datenträgerreste liegen außerhalb ihrer Reichweite.
+
+**Wiedervorlage.** `book()` liest die offenen Einträge einschließlich Zurückstellungen. `defer` verschiebt die früheste Wiedervorlage um 1 bis 3650 Tage (Standard 7), erhöht die Revision und verwirft den bisherigen Erinnerungsgrund. Ein früheres Go bleibt mit der neuen Revision möglich. Eine inhaltliche Überarbeitung hebt die Wartefrist nicht auf. Nach Fristablauf bleibt die Idee offen. Es gibt keine automatische Entwicklung.
+
+Nur im Modus `approval` meldet die Lernpipeline mit `record_need` einen neuen verifizierten Bedarf aus einer autorisierten Aufgabe mit streng steigendem Evidenzcursor, aktueller Revision und redigierter Begründung bis 240 Zeichen. Eine Wiederholung derselben Evidenz zählt nicht. Keine separaten Modellaufrufe für die Wiedervorlage. Der spätere Scheduler darf in einem zulässigen privaten Dialog über `take_reminder()` jeweils höchstens eine fällige Idee beanspruchen. Ohne Verschiebung frühestens sieben Tage nach Erfassung, sonst zum gewählten Zeitpunkt, in beiden Fällen frühestens sieben Tage nach der letzten Wiedervorlage. Ohne neuen Bedarf bleibt der Agent still.
+
+Die SQLite-Transaktion verbraucht den Erinnerungsgrund genau einmal. Dieser Zeitpunkt belegt die Bereitstellung, nicht die Zustellung. Vor Versand Modus, Berechtigung, Bedarf, Revision, offene Entscheidung und Ruhezeiten erneut prüfen. Bei Unsicherheit verwerfen. Ein fehlgeschlagener Hinweis darf keinen zweiten Versand erzwingen. Die Markdown-Sicht wird bei Abgleich aktualisiert. Go entfernt den offenen Eintrag. Bei endgültiger Ablehnung zusätzlich Kurztext, Erinnerungsgrund, Zeiten, Cursor und Tokenlimit leeren. Nur eine inhaltsfreie Sperrmarkierung je Kennung mit Revision verbleibt. Keine Umgehung durch Umbenennung. Die Vorschau erkennt identische Kennungen, keine semantischen Duplikate.
+
+Bei jedem Moduswechsel und Neustart vor Dispatch den Bestand abgleichen. `approval` → `auto` genehmigt alte Vorschläge nicht rückwirkend. `auto` → `approval` stoppt noch offene automatisch gestartete Entwicklung und fordert mit neuer Revision ein Go an. `off` storniert offene Vorschläge und Berechtigungen, signalisiert Abbruch, verwirft späte Antworten und verhindert automatische Wiederaufnahme. Bereits aktive Plugins bleiben unter ihrer bestehenden Policy nutzbar, solange das Pluginsystem selbst eingeschaltet ist.
+
+Das Entwicklungslimit umfasst Eingabe- und Ausgabetokens aller beteiligten Modellaufrufe einschließlich Rechercheauswertung, Code, Begleit-Skill, Testauswertung und Korrekturen. Vor jedem Aufruf die maximal mögliche Belastung gegen Restlimit und Eigentümerbudget reservieren. Ohne ausreichendes Budget keinen Aufruf starten. Unbekannten Verbrauch konservativ belasten. Eine Erhöhung erfordert eine neue explizite Entscheidung. Der Python-Baustein prüft Modus und Freigabe und speichert das Limit. Die Integration in das Kostenledger, den Dispatcher und den Abbruchpfad steht noch aus.
+
 ### 12.3 Eval-Harness und Qualitätssicherung
 
 - **Zweck:** `bloodclaw eval run` führt Agent-Evaluationsfälle (JSON-Trace-Fixtures) durch den **echten Agent-Loop** und **echte Tools** mit Mock-Provider und prüft deklarative Erwartungen. Damit werden Tool-Dispatch, Multi-Turn-Reihenfolge, Antwortformate und Verweigerungen gegen Regressionen abgesichert.
 - **Modi:** `replay` (Standard) ist vollständig deterministisch, ohne Netzwerk und kostenlos; die Regression-Suite ist ein **CI-Gate**. `live` läuft gegen echte Provider, ist nie Standard und nie CI; Live-Läufe sind opt-in mit `BLOODCLAW_TEST_*`-Credentials und synthetischen Daten (siehe AGENTS.md).
-- **Suites:** Verzeichnisse mit direkten `*.json`-Fixtures (nicht rekursiv). `evals/regression` muss 100 % bestehen; Capability-/Live-Suiten sind night-gated bzw. opt-in.
+- **Suites:** Verzeichnisse mit direkten `*.json`-Fixtures (nicht rekursiv). `tests/fixtures/traces` muss 100 % bestehen; Capability-/Live-Suiten sind night-gated bzw. opt-in.
 - **Fixture-Format:** `model_name`, `turns[]` mit `user_input` und gescripteten Antwort-`steps[]`, plus `expects` (mindestens eine Erwartung). Erwartungsfamilien umfassen u. a. `response_contains`, `response_not_contains`, `response_matches`, `tools_used`, `tools_not_used`, `max_tool_calls`, `all_tools_succeeded` sowie Dispatch-Grenzen (`tool_arguments_contain`, `tool_results_contain`, `exact_tool_calls`/`min_tool_calls`). Die aufgezeichnete Call-Liste ist die kanonische Dispatch-Wahrheit; Tool-Namen/Erfolg werden daraus abgeleitet.
 - **Fail-Closed-Validierung:** Fixtures mit leerer `turns`-Liste, fehlendem/leerem `expects`, leeren String-Erwartungen, unbekannten Top-Level-/Expectation-Schlüsseln, widersprüchlichen Count-Bounds oder vakuösen Erwartungen (z. B. `min_tool_calls: 0`) werden beim Laden unter Nennung von Fixture und Feld abgelehnt. Jede Pflichtfixture muss an einem leeren Lauf mindestens eine Prüfung scheitern lassen, damit sie kein Verhalten zertifiziert, das nichts bewirkt.
 - **Exit-Code:** `0` genau dann, wenn jede Prüfung jedes Falls besteht; sonst `1` (auch bei Lauf-/Ladefehler). Dieselbe Entscheidung ist als reine Funktion testbar. JSON-Ausgabe (`--format json`) und `--suite`-Override sind verfügbar.
@@ -816,12 +994,38 @@ Beim Wechsel der Betriebsart Aufträge anhalten, Gateway sauber stoppen, konsist
 - **Persistenz:** Event-Log/JSONL, Sessions, SQLite-Metadaten, FTS-/Embedding-Index, `MEMORY.md`, `USER.md`, Tagesnotizen, `DREAMS.md`, Skill-Bibliothek, Drafts, Archiv, Ledger, Snapshots, Idle-Dreaming-Checkpoints (Review-Cursor, Cooldowns, Budgetzähler), Kosten-Ledger (`costs.jsonl`), Cron-/SOP-/Control-Plane-Stores, Evidenz und Lernjobs, Relationship-Memory-Graph (opt-in), Konfiguration.
 - **Single Source of Truth:** Zustand, Budget, Policy und Identität werden nicht dupliziert. Verbleibendes Budget ist eine Sicht auf das Usage-Ledger; Goal-/Task-Lifecycle liegt im Control Plane; abgeleitete Sichten (UI, Doku, Schema) kommen aus einer Quelle. Langlebige Handles frieren Live-Policy nicht ein.
 - **Neustartfestigkeit:** persistente Queue; unterbrochene Aufgaben, Idle-/Night-Dreaming-Checkpoints und gestagte Writes werden wiederaufgenommen oder sauber abgebrochen; uncommittete Idle-Ergebnisse werden verworfen; Cron-Claims werden beim Start bereinigt; Hintergrundtasks werden nur bei nachweislich fehlendem Besitzer als `lost`/`timed_out` markiert, unklare Besitzverhältnisse bleiben unangetastet; Schema-Versionierung und Migrationen.
-- **Kanäle:** Telegram und Signal als Adapter mit einheitlichem Nachrichtenmodell; Pairing/Allowlist, sichere Secret-Ablage, Approval über Inline-Buttons/Token-Antworten.
+- **Kanäle:** Die neun Adapter aus §4 verwenden ein gemeinsames Nachrichtenmodell, getrennte Konten und fähigkeitsabhängige Freigaberouten nach DESIGN.md §3.
 - **Oberflächen:** TUI lokal am selben Gateway; Web-UI optional, standardmäßig aus, mit Authentifizierung und sicherer Bindung.
 - **Sicherheit:** sechs Schichten plus OTP/Injection-/Leak-/Pairing-Gates; minimale Rechte für Tools/Skills, isolierte Ausführung mit fail-closed-Sandbox, deny-by-default für privilegierte Aktionen, Schutz vor Path Traversal/Symlinks, Scanner für Skills, `forget` für Löschung inkl. Evidenz/Lernjobs, Audit.
 - **Beobachtbarkeit:** strukturiertes JSONL (Schema-Version 2) mit `trace_id`/`span_id`, Rotation/Retention, redigierter gekürzter Tool-I/O, standardmäßig kein LLM-Payload-Logging, optionales OTLP; Health-Status, Metriken und Ereignisse für Modellwahl, Fallbacks (angefragt vs. tatsächlich), Tool-Aufrufe, Policy-/Approval-Entscheidungen, Budgetentscheidungen, Memory-Flush, Skill-Änderungen, Evidenz/Lernjobs, Idle-Units inkl. Abbruch/Verwerfen, Night-Dreaming-Sweeps, Curator- und Hintergrund-Lifecycles.
 
+### 14.1 Start, Wartung und Wiederanlauf
+
+1. **Einrichtung:** Lokaler Assistent prüft Python-Version, Lockfile, SQLite mit FTS5, Zeitzone, Verzeichnisrechte und Isolation. Betreiberidentität lokal binden, Workspace auswählen, Modell und optional Kanal testen. Änderungen erst nach Vorschau atomar speichern. Unterbrechung lässt die letzte gültige Konfiguration intakt. Ohne Provider bleibt lokale Diagnose möglich.
+2. **Dienst:** Nativ übernimmt der Dienstmanager den Prozess, in Kiri der Container-Lebenszyklus. Pro Datenwurzel genau eine schreibende Gateway-Generation. Vor Annahme von Arbeit Besitz, Schemaversion, Pflichtreferenzen, Sicherheitsregeln und Recovery prüfen. Ein dauerhaft fehlerhafter Start darf keine schnelle Neustartschleife erzeugen.
+3. **Zustand:** Lebenszeichen des Event-Loops, Bereitschaft für neue Arbeit und optionale Teilausfälle getrennt bewerten. Defekter optionaler Kanal beeinträchtigt nur diese Route. Fehlende Kernisolation, inkonsistente Daten oder unklare Besitzlage blockieren die Bereitschaft. Lokale Statusabfrage ohne Modellaufruf. Keine öffentlichen Diagnosedaten.
+4. **Pause und Shutdown:** Globale Pause im Gateway-Store festschreiben, neue Dispatches und Zeitgeber sperren, laufende Aufrufe abbrechen und ausstehende Bestätigungen entwerten. Status, lokale Reparatur und autorisierte Wiederaufnahme bleiben möglich. Vor kontrolliertem Neustart Eingänge schließen, Checkpoints sichern und Worker innerhalb der Grace-Frist beenden. Ungeklärte Arbeit markieren. Keine zweite Generation bei unbestätigter Beendigung. Neustart hebt eine Pause nicht auf.
+5. **Diagnose und Updates:** Doctor prüft standardmäßig rein lesend Konfiguration, Speicherplatz, SQLite-Integrität, FTS5, Rechte, Sandbox, fehlende Bindungen und verwaiste Jobs. Getrennte Fehlercodes und redigierte JSON-Ausgabe. Reparatur nur nach explizitem Plan, Bestätigung und Vorabsicherung. Beschädigte Daten samt WAL bewahren. Keine eigenmächtige Paketinstallation. Vor Updates Herkunft und Version prüfen, Migration an einer Kopie proben, Sicherung verifizieren und erst nach erfolgreicher Bereitschaft umschalten. Keine automatische Schema-Rückmigration.
+
+### 14.2 Backup und Wiederherstellung
+
+Für eine konsistente Sicherung hält der lokale Sicherungsdienst alle Schreibvorgänge über die zuständigen Komponenten an. SQLite-Datenbanken über die Backup-Schnittstelle sichern. Einzeldatenbank-Kopien bei laufender WAL-Nutzung genügen nicht. Kanonische Markdown-Dateien, Skills, Konfiguration mit Referenzen, Ledger, Sperrvermerke, Checkpoints und Jobzustände anhand eines versionierten Manifests mit Dateigrößen und Prüfsummen erfassen. Ableitbare Indizes neu aufbauen. Secrets, Session-Schlüssel, aktive Grants, temporäre Dateien und Browserprofile ausschließen. Vertrauliche Archive über etablierte Bibliotheken verschlüsseln, Schlüssel getrennt verwalten. Keine automatische Cloud-Ablage.
+
+Restore in einem neuen privaten Verzeichnis ohne aktive Netzverbindungen. Absolute Pfade, Traversal, Links, doppelte Ziele, inkompatible Versionen und fehlerhafte Archive vor Übernahme ablehnen. Integrität, Löschstand, Widerrufe, neuere Budgetbuchungen und externe Nebenwirkungen gegen den aktuellen Stand prüfen. Bei Unsicherheit betroffene Arbeit sperren. Keine Wiederauslieferung alter Nachrichten, keine Wiederbelebung von Grants. Erst nach erfolgreichem Probelauf und Bestätigung bei gestopptem Gateway umschalten. Vorigen Bestand bis zur Abnahme erhalten. Wiederhergestellte Integrationen vor Aktivierung neu autorisieren.
+
 ## 15. Quellen
+
+### Vergleich der Betriebsfunktionen
+
+Stand 27.12.2026. Die Zuordnungen nennen Konzeptquellen. Die konkreten Grenzen und Abnahmekriterien sind BloodClaw-Entscheidungen.
+
+| Grundlage | Übernahme und Abgrenzung |
+|---|---|
+| OpenClaw [Doctor](https://docs.openclaw.ai/cli/doctor), [Backup](https://docs.openclaw.ai/cli/backup), [Health](https://docs.openclaw.ai/cli/health) | §14 trennt Diagnose, Reparatur und verifizierte Wiederherstellung. Keine ungefragte Reparatur. |
+| OpenClaw [Agentenrouting](https://docs.openclaw.ai/concepts/multi-agent) und [Heartbeat](https://docs.openclaw.ai/gateway/heartbeat) | §4 bindet Konten explizit. §10.2 verwendet den vorhandenen Scheduler für regelmäßige Prüfungen. |
+| Hermes [Checkpoints](https://hermesagent.com/docs/user-guide/checkpoints-and-rollback), [Dokumente](https://hermesagent.com/docs/user-guide/features/document-extraction) und [Browser](https://hermesagent.com/docs/user-guide/features/browser) | §4 trennt Dateirücknahme, Extraktion und Browser. Keine automatische Installation von Konvertern, keine privaten Browserprofile. |
+| Hermes [Ereignisse](https://hermesagent.com/docs/user-guide/features/hooks) und [Webhooks](https://hermesagent.com/docs/user-guide/messaging/webhooks) | §10.2 bindet Ereignisse an bestehende SOPs und schränkt Beobachter auf isolierte Verarbeitung ein. |
+| ZeroClaw [Dienstbetrieb](https://github.com/zeroclaw-labs/zeroclaw/blob/6c6bc65d80f51eeb5904c0ce7960768d73d7013a/docs/book/src/ops/service.md), [Identität](https://github.com/zeroclaw-labs/zeroclaw/blob/6c6bc65d80f51eeb5904c0ce7960768d73d7013a/docs/book/src/security/authentication.md) und [Gateway](https://github.com/zeroclaw-labs/zeroclaw/blob/6c6bc65d80f51eeb5904c0ce7960768d73d7013a/docs/book/src/gateway/api.md) | §§4 und 14 übernehmen die Trennung von Prozessgenerationen, objektgebundene Zugriffsprüfung und stabile Diagnosecodes. Keine öffentliche Verwaltungs- oder Discovery-Schnittstelle. |
 
 **Hermes Agent:**
 - Memory: https://hermesagent.com/docs/user-guide/features/memory
