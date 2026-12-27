@@ -422,6 +422,8 @@ Reihenfolge verbindlich. Gemäß BUILD_PLAN.md gilt „Je Adapter einen PR mit g
 
 ### AP-7.10 Befehls-Normalisierung, Systemtests und Abnahme
 
+**Zusätzliche Abnahme** — Den gemeinsamen Vertrag über alle neun Kanaladapter und jede betroffene Befehlsfläche prüfen. [Vertrag C](coverage.md#c--kanäle-oberflächen-und-befehle).
+
 - **Voraussetzungen/Dateien:** AP-7.3–7.9 einschließlich der Parser-Normalisierung aus AP-7.2. Dateien: `src/bloodclaw/commands/dispatcher.py` (MODIFY: `ChannelStatusHandler` für alle neun Typen), `src/bloodclaw/gateway/bootstrap.py` (MODIFY: Webhook-Routen ohne Verwaltungszugriff), `tests/system/test_channel_boundary.py` (MODIFY), `tests/manual/channels-boundary.md` (ADD/ausfüllen).
 - **Implementierungsschritte:**
   1. `ChannelStatusHandler` um alle neun Adaptertypen erweitern (Status je Konto: Verbindung, letzte Synchronisation, Fähigkeiten, Zustellfehler, nächster Versuch; Pause/Fortsetzen mit ADMIN).

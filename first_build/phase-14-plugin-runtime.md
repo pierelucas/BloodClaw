@@ -28,9 +28,9 @@
 **Ausdrücklich ausgeschlossen (Nicht-Ziele).**
 
 - Automatische Installation, Aktivierung oder Rechteausweitung durch Agenten, Skills, Lernjobs oder Dreaming (Details in Phase 15).
-- Erweiterte SDK-Schemas über Text→int64 hinaus in dieser Phase (die in `ARCHITECTURE.md` §12.2.1 als „Geplante Erweiterungen“ genannten weiteren validierten Schemas und Adapter für Provider, Kanäle, Memory, Suche, Sprache, Automatisierung, Dateiformate und deklarative UI-Elemente sind eigene spätere Phasen; das SDK-README ist dafür nicht die Quelle; unbekannte SDK-Versionen/Rechte werden abgelehnt).
+- Kein stiller Austausch des bestehenden Text→int64-Vertrags. Die zusätzlichen SDK-Verträge sind in [P2a–P2d](coverage.md#p--module-plugin-sdk-und-entwicklung) verbindlich zugeordnet. Unbekannte SDK-Versionen und Rechte bleiben gesperrt.
 - Spontane Paketinstallationen zur Laufzeit; Abhängigkeiten nur aus geprüftem `pyproject.toml` mit `uv.lock` je Generation in isolierter Umgebung.
-- Eigene HTTP-Zugriffe aus Plugins heraus (nur über kontrollierte Gateway-Operationen mit Zielbindung, nicht Bestandteil dieser Phase).
+- Eigene HTTP-Zugriffe aus Plugins heraus (nur über kontrollierte Gateway-Operationen mit Zielbindung nach P2b).
 - Eine zweite Skill-Kopie im Workspace; der Begleit-Skill wird aus der Generation gelesen.
 - Automatische Rücknahme externer Effekte oder inkompatibler Datenmigrationen beim Rollback.
 
@@ -450,6 +450,8 @@ CREATE INDEX idx_plugin_generations_slug
   - [ ] Revision: ____ | Befehl: `uv run --locked pytest -q tests/component/test_plugin_registry.py -k "approval or digest or self"` | Ergebnis: ____ | Boundary-Nachweis: Approval-Frontdoor mit zwei Principals ____
 
 ### AP-14.8 — Oberflächen: `/plugins`-Befehle, TUI, Web-UI, Skill-Index
+
+**Zusätzliche Abnahme** — Nach AP-14.8 folgen P2a–P2d. Die vollständige Modulabnahme umfasst die zusätzlichen Adapterarten und den Hot-Reload-Nachweis. [Vertrag P](coverage.md#p--module-plugin-sdk-und-entwicklung).
 
 - **Voraussetzungen und Dateien:** AP-14.6, AP-14.7, Phase 5 (TUI), Phase 6 (Web-UI), Phase 8 (Skills). Dateien: `src/bloodclaw/commands/registry.py`, `src/bloodclaw/commands/dispatcher.py`, `src/bloodclaw/tui/settings.py`, `src/bloodclaw/tui/app.py`, `src/bloodclaw/web/server.py`, `src/bloodclaw/web/auth.py`, `src/bloodclaw/i18n/locales/de.ftl`, `src/bloodclaw/i18n/catalog.py`, `tests/system/test_plugin_manager_ui.py`, `tests/manual/plugin_acceptance_protokoll.md`. (`PluginsConfig` wurde bereits in AP-14.1 verdrahtet; hier gibt es keine Config-Änderung mehr.)
 - **Implementierungsschritte (Reihenfolge):**

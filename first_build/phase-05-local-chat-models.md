@@ -903,6 +903,8 @@ Reihenfolge ist verbindlich. Pakete mit disjunkten Dateien dürfen parallel lauf
 
 ### AP-5.7 Provider-Integration und Agent-Core
 
+**Zusätzliche Abnahme** — Die fünf Protokollfamilien sind der erste Ausbauschritt. Alle Anbieterziele, Auth-Varianten und Rollenpfade einzeln zuordnen und belegen. [Vertrag M](coverage.md#m--modelle-anbieter-und-sprache).
+
 - **Voraussetzungen/Dateien:** AP-5.1, AP-5.6 (Rollen/Overrides stabil), Phase 4 (Router mit `for_turn`/`BoundRouterAdapter`/`stream_with_attribution`, Budget mit `check_and_reserve(max_cost_usd, *, role, provider, model, max_tokens=None, reference=None)`, `GatewayBootstrap.secret_manager()` und `SecretBindingService`, `providers/adapter.py`+`http.py` als ADD-Bestand). Dateien: `src/bloodclaw/providers/adapter.py`, `http.py` (beide MODIFY — ADD war Phase 4), `local.py`, `artifacts.py`, `decision.py`, `embedding.py`, `stt.py`, `tts.py` (ADD), `src/bloodclaw/core/thinking.py`, `context.py`, `agent.py` (ADD), `src/bloodclaw/tools/registry.py` (MODIFY: Phase-3-Register erweitern), `tests/component/test_provider_adapters.py`, `test_local_provider_paths.py`, `test_thinking_controller.py`, `test_agent_core.py` (ADD), `tests/support/mock_transport.py` (ADD), `pyproject.toml`+`uv.lock` (MODIFY: optionale Gruppen `onnx`, `stt`, `tts`).
 - **Implementierungsschritte:**
   1. `providers/adapter.py`: den Phase-4-Vertrag (kanonischer `ModelAdapter` mit `stream()`/`complete()`) um die Protokolle/Enums/Dataclasses aus Abschnitt 6.6 ERWEITERN — keine Neuanlage, keine zweite `ModelAdapter`-Definition (`grep -rn "class ModelAdapter" src/bloodclaw` bleibt bei genau einem Treffer in `providers/adapter.py`).

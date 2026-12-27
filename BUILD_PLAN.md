@@ -1,5 +1,7 @@
 # BloodClaw implementieren
 
+**Aktueller Umsetzungsstand** — Der [Abgleich aller 16 Phasen](first_build/coverage.md) trennt vorhandene Bausteine von fehlenden Produktionsnachweisen. Die früheren Abschlussmarkierungen in dieser Roadmap sind historisch. Für die Implementierung gelten die [Detailpläne](first_build/README.md) einschließlich [Tooling](first_build/tooling.md).
+
 Planungsbasis ist [main bei ab816c7](https://github.com/pierelucas/BloodClaw/commit/ab816c7fef92db594a88f5e0dc4610cf66b42273). Etappen 1–5 sind abgeschlossen, Etappen 6–16 sind offen. Der erste Liefergegenstand ist ein offline reproduzierbarer Agentenlauf. Der erste nutzbare lokale Chat folgt in Etappe 5. Für den Dauerbetrieb müssen zusätzlich Wiederanlauf, Isolation und Wiederherstellung in beiden Betriebsarten nachgewiesen sein.
 
 ## Umsetzungsstand

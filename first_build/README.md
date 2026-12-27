@@ -12,6 +12,8 @@ Es gilt die Projekthierarchie: `AGENTS.md` vor `ARCHITECTURE.md` vor `DESIGN.md`
 
 **Review auf `d5a5de3`.** Der [Teilplan für Installation, Updates und Doctor](tooling.md) gehört zur Betriebsfreigabe. Die unten reservierten Versionen 5–19 sind noch nicht im v4-Code ausgeliefert. Bei bereits migrierten Zwischenständen eine eigene vorwärts gerichtete Migration planen, niemals historische Einträge nachträglich anwenden.
 
+**Verbindlicher Abgleich** — [Spezifikation, Phasen und tatsächlicher Code](coverage.md) ordnet die zusätzlichen Anforderungen den bestehenden Paketen zu. W, M, C, L, P und S gehören zur jeweiligen Definition of Done. Die Vollständigkeit einer Phase setzt die dort aufgeführten Nachweise voraus. Die 71 Abnahmepunkte ersetzen keine fehlenden Einzeltests.
+
 ## 2. Ausgangslage und Statuskorrektur
 
 Die Roadmap markiert Etappen 1–5 als abgeschlossen. Die Codeinventur bestätigt vorhandene Module und deren isolierte Komponententests, aber nicht sämtliche der Roadmap behaupteten End-to-End-Eigenschaften. Die Phasenpläne behandeln daher Bestand und Restumfang getrennt.
