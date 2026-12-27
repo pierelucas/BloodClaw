@@ -1,6 +1,6 @@
 # BloodClaw implementieren
 
-Planungsbasis ist [main bei ab816c7](https://github.com/pierelucas/BloodClaw/commit/ab816c7fef92db594a88f5e0dc4610cf66b42273). Etappen 1–3 sind abgeschlossen, Etappen 4–16 sind offen. Der erste Liefergegenstand ist ein offline reproduzierbarer Agentenlauf. Der erste nutzbare lokale Chat folgt in Etappe 5. Für den Dauerbetrieb müssen zusätzlich Wiederanlauf, Isolation und Wiederherstellung in beiden Betriebsarten nachgewiesen sein.
+Planungsbasis ist [main bei ab816c7](https://github.com/pierelucas/BloodClaw/commit/ab816c7fef92db594a88f5e0dc4610cf66b42273). Etappen 1–4 sind abgeschlossen, Etappen 5–16 sind offen. Der erste Liefergegenstand ist ein offline reproduzierbarer Agentenlauf. Der erste nutzbare lokale Chat folgt in Etappe 5. Für den Dauerbetrieb müssen zusätzlich Wiederanlauf, Isolation und Wiederherstellung in beiden Betriebsarten nachgewiesen sein.
 
 ## Umsetzungsstand
 
@@ -9,7 +9,7 @@ Planungsbasis ist [main bei ab816c7](https://github.com/pierelucas/BloodClaw/com
 | 1 | Offline-Agent-Loop | **Abgeschlossen** | PR #15, Branch `build/offline-agent-loop`: `pyproject.toml` + `uv.lock`, `src/bloodclaw/core/turn.py`, `src/bloodclaw/eval/replay.py`, `src/bloodclaw/cli.py`, `src/bloodclaw/tools/runtime_info.py`, 3 Fixtures in `tests/fixtures/traces`, 31 Komponententests, Wheel-Installation außerhalb des Repos verifiziert |
 | 2 | Gateway und persistenter Zustand | **Abgeschlossen** | PR #16, Branch `feat/gateway-storage`: `src/bloodclaw/config/loader.py` (typisierte Config, Env-Overrides nur lesend, atomare Schreibzugriffe), `src/bloodclaw/storage/worker.py` (serialler SQLite-Worker, FTS5 mit Triggern, 4 versionierte Migrationen, Session-Trennung, Deduplizierung, persistierte Pause), `src/bloodclaw/gateway/bootstrap.py` (Startreihenfolge, exklusive Besitznahme via Lockfile, Bereitschaft), CLI-Befehle `gateway init/status/pause/resume/diagnose`, 38 Komponententests |
 | 3 | Freigaben und Worker-Isolation | **Abgeschlossen** | PR #17, Branch `feat/policy-worker-isolation`: `src/bloodclaw/policy/engine.py` (Autonomiestufen, Tool-Overrides, Pfad-/Command-Policy, Symlink-Auflösung), `src/bloodclaw/tools/dispatcher.py` (Pipeline: Sichtbarkeit → Policy → Pfad → Command → Approval → Ausführung → Receipt → History), `src/bloodclaw/worker/isolation.py` (isolierter Subprozess, minimale Umgebung, Zeit-/Output-Limits, Prozessbaum-Abbruch), 44 Komponententests |
-| 4 | Secrets, Kosten und erster Modelladapter | Offen | — |
+| 4 | Secrets, Kosten und erster Modelladapter | **Abgeschlossen** | PR #18, Branch `feat/secrets-costs-provider`: `src/bloodclaw/usage/budget.py` (atomare Budget-Reservierung, Tages-/Monatslimits, konservative Buchung unbekannter Verbräuche, JSONL-Ledger, unbepreiste Tokens sichtbar), `src/bloodclaw/providers/router.py` (Routing gegen Capabilities/Datenschutz/Kosten, Fallback-Kette, kein Replay nach erstem Token/Tool-Aufruf/Abbruch), 19 Komponententests |
 | 5 | Lokaler Chat, Modelle und Bedienung | Offen | — |
 | 6 | Telegram, Signal und optionale Web-UI | Offen | — |
 | 7 | Weitere Kanäle | Offen | — |
@@ -106,7 +106,9 @@ Die [Testing-Action](.github/workflows/testing.yml) aktiviert beim ersten `pypro
 
 **Abnahme** — Mit echtem Worker Symlink-Ausbruch, verbotenen Interpreter, unerreichbaren Approver, abgelaufenes OTP und fehlende Isolation prüfen. Selbst bei `full` mit `always_ask` ohne Antwort null Ausführungen. Kein Erfolgsreceipt für Fehler. Nach Freigabe geänderte Policy vor Dispatch beachten.
 
-## 4 · Secrets, Kosten und erster Modelladapter
+## 4 · Secrets, Kosten und erster Modelladapter — **ABGESCHLOSSEN**
+
+> Status: Erledigt. Nachweis siehe [Umsetzungsstand](#umsetzungsstand). Die folgenden Schritte dokumentieren den ursprünglich geplanten Umfang.
 
 - Vor dem ersten externen Modellaufruf den bestehenden SecretManager an die Gateway-Factory anschließen. Bindungen je Dienst und Zweck prüfen. Nativen Schlüsselbund, geschützte Headless-Datei und optional Bitwarden getrennt testen. Fehlende CLI oder gesperrter Tresor dürfen keine stillen Wechsel auslösen.
 - In `usage/` Tages- und Monatsbudget atomar reservieren, nach jeder Antwort abgleichen und unbekannten Verbrauch konservativ buchen. Unbepreiste Tokens sichtbar halten. JSONL mit Attribution, Rotation und redigierten Fehlern, optional OTLP. Kein LLM-Payload im Standardbetrieb.
