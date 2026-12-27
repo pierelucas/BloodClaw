@@ -1,5 +1,7 @@
 """Gateway-Baustein für Pluginvorschläge. Aufrufe im seriellen Storage-Worker."""
 
+import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -55,6 +57,15 @@ class Proposal:
     reason: str
 
 
+@dataclass(frozen=True)
+class ResetPreview:
+    total: int
+    blocked: int
+    active: int
+    fingerprint: bytes
+    expires: int
+
+
 class DevelopmentQueue:
     """Ein Gateway-eigener Store je Agent und Eigentümer. Keine Modell-Schnittstelle."""
 
@@ -65,8 +76,11 @@ class DevelopmentQueue:
         policy: Callable[[], Policy],
         authorize: Callable[[Proposal, str], bool],
         clock: Callable[[], int] = _now,
+        authorize_reset: Callable[[ResetPreview], bool] | None = None,
     ):
         self.clock = clock
+        self.authorize_reset = authorize_reset
+        self._preview: ResetPreview | None = None
         self.db = db
         self.directory = private_dir
         self.policy = policy
@@ -111,11 +125,60 @@ class DevelopmentQueue:
                 db.execute(
                     "UPDATE plugin_proposals SET summary='',token_limit=0 WHERE state='rejected'"
                 )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS proposal_epoch (id INTEGER PRIMARY KEY CHECK(id=1), floor INTEGER NOT NULL)"
+            )
+            db.execute("INSERT OR IGNORE INTO proposal_epoch VALUES(1,1)")
             db.commit()
         except BaseException:
             db.rollback()
             raise
         self.reconcile()
+
+    def _floor(self) -> int:
+        return int(
+            self.db.execute("SELECT floor FROM proposal_epoch WHERE id=1").fetchone()[0]
+        )
+
+    def _snapshot(self, expires: int) -> ResetPreview:
+        digest = hashlib.sha256(str(self._floor()).encode())
+        total = blocked = active = 0
+        for row in self.db.execute(
+            "SELECT state, * FROM plugin_proposals ORDER BY slug"
+        ):
+            digest.update(json.dumps(tuple(row)).encode())
+            total += 1
+            blocked += row[0] == "rejected"
+            active += row[0] in ("ready", "running")
+        return ResetPreview(total, blocked, active, digest.digest(), expires)
+
+    def preview_reset(self) -> ResetPreview:
+        with self._transaction():
+            preview = self._snapshot(self.clock() + 120)
+        self._preview = preview
+        return preview
+
+    def reset(self, preview: ResetPreview, *, confirmed: bool) -> None:
+        """Nur die im Gateway gehaltene Vorschau einmalig bestätigen."""
+        pending, self._preview = self._preview, None
+        with self._transaction():
+            if (
+                pending is None
+                or preview is not pending
+                or confirmed is not True
+                or self.clock() >= pending.expires
+                or self._snapshot(pending.expires) != pending
+                or self.authorize_reset is None
+                or self.authorize_reset(pending) is not True
+            ):
+                raise PermissionError("proposal_reset_denied")
+            # Alte Buttons und Worker dürfen auch bei gleicher Kennung nie wieder passen.
+            self.db.execute("""UPDATE proposal_epoch SET floor =
+                max(floor, coalesce((SELECT max(revision) FROM plugin_proposals),0)) + 1""")
+            self.db.execute("DELETE FROM plugin_proposals")
+            for path in self.directory.glob(".PLUGIN_PROPOSALS-*.tmp"):
+                path.unlink(missing_ok=True)
+            (self.directory / "PLUGIN_PROPOSALS.md").unlink(missing_ok=True)
 
     def get(self, slug: str) -> Proposal | None:
         row = self.db.execute(
@@ -173,7 +236,7 @@ class DevelopmentQueue:
                     return previous
                 if previous.state in ("ready", "running"):
                     raise ValueError("proposal_closed")
-            revision = previous.revision + 1 if previous else 1
+            revision = previous.revision + 1 if previous else self._floor()
             state = (
                 "ready"
                 if mode == Mode.AUTO and (not previous or previous.state == "done")
@@ -375,12 +438,17 @@ class DevelopmentQueue:
                         else []
                     ),
                     "",
-                    f"`/plugins go {slug} {revision}` · `/plugins later {slug} {revision} 7` · `/plugins reject {slug} {revision}`",
+                    f"`/ideas build {slug}` · `/ideas later {slug}` · `/ideas reject {slug}`",
                     "",
                 ]
             )
         with tempfile.NamedTemporaryFile(
-            dir=self.directory, mode="w", encoding="utf-8", delete=False
+            dir=self.directory,
+            prefix=".PLUGIN_PROPOSALS-",
+            suffix=".tmp",
+            mode="w",
+            encoding="utf-8",
+            delete=False,
         ) as tmp:
             path = Path(tmp.name)
             try:
