@@ -11,6 +11,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -B -m unittest discover -s tests/component -p test_plugin_sdk.py -v
+      - run: python3 -B -m unittest discover -s tests/component -p test_plugin_development.py -v
       - name: Validate bundled example
         run: python3 -B -m bloodclaw_plugin_sdk check examples/plugins/word-count
       - name: Test repository example only
