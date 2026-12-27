@@ -1,0 +1,23 @@
+name: Security
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: '3.12'
+          enable-cache: false
+      - name: Python security rules
+        run: uvx ruff@0.14.10 check --isolated --select S --extend-per-file-ignores 'test_*.py:S101,test_checks.py:S603' . .github/scripts
+      - name: Audit locked dependencies
+        if: hashFiles('uv.lock') != ''
+        run: |
+          uv export --locked --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/deps.txt"
+          uvx pip-audit@2.10.0 --strict --disable-pip --no-deps -r "$RUNNER_TEMP/deps.txt"

@@ -45,3 +45,15 @@ git push -u origin HEAD
 ```
 
 Im PR Verhalten, Tests, Risiken und Rollback dokumentieren. Nach dem Merge nur den eigenen sauberen Worktree aus dem Hauptverzeichnis mit `git worktree remove ../BloodClaw-feat-idle-review` entfernen. Kein `--force`.
+
+## Automatische Prüfungen
+
+Bei Push, Pull Request und manuellem Start laufen die folgenden Prüfungen mit Leserechten.
+
+- **Repository** prüft Dokumentationsziele und Branch-Namen.
+- **Lint** prüft Python mit Ruff und Workflows mit actionlint.
+- **Testing** testet die Branch-Regeln. Ab `pyproject.toml` sind Lockfile, Typprüfung, Offline-Tests und Eval-Replay erforderlich. Live-Tests bleiben ausgeschlossen.
+- **Security** prüft Python mit den Sicherheitsregeln von Ruff und bei vorhandenem `uv.lock` die exportierten Abhängigkeiten mit pip-audit.
+- **Containers** prüft Dockerfiles und Containerfiles mit Hadolint sowie Compose-Dateien mit dem Compose-Parser. Jede Datei wird einzeln ohne Variablenauflösung, Dienststart oder projektübergreifende Konsistenzprüfung validiert, damit auch Override-Dateien möglich sind. Die Anzahl geprüfter Projektdateien steht in der Job-Zusammenfassung. Diese statische Prüfung belegt keine Kiri-Kompatibilität.
+
+Lokale Kurzprüfung mit `python3 .github/scripts/test_checks.py` und `uvx ruff@0.14.10 check . .github/scripts`.
