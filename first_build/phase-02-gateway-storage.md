@@ -452,10 +452,11 @@ ON CONFLICT(key) DO NOTHING;
 
 | Feld | Eintrag |
 |---|---|
-| Revision | [ ] |
-| Befehl | [ ] `uv run --locked pytest -q tests/component/test_gateway_identity.py tests/component/test_storage.py tests/component/test_gateway_bootstrap.py tests/component/test_cli_gateway.py` |
-| Beobachtetes Ergebnis | [ ] |
-| User-Boundary-Nachweis | [ ] Zwei CLI-Profile mit getrennten Datenroots/Scopes: Profil B sieht keine Sessions von Profil A (Prozessprotokoll) |
+| Revision | [x] Code `8171223a68306acf28f55cb10d36bf7b776beaee` (`feat: enforce gateway principals and owner scopes`). Die Evidence-Revision enthält nur diese Nachweise/Audit-Updates und den verschärften Unknown-Subject-Test; ihr exakter Hash und ihre CI stehen in PR #24. |
+| Befehl | [x] `uv run --locked pytest -q tests/component/test_gateway_identity.py tests/component/test_storage.py tests/component/test_gateway_bootstrap.py tests/component/test_cli_gateway.py`; [x] vollständiger Offline-Lauf `uv run --locked pytest -q -m 'not live' --ignore=tests/live tests`; [x] Ruff, Format, Mypy, isolierter Security-Scan, beide Replays, Wheel-/Deadline-Smoke sowie Repository-/Diff-Checks |
+| Beobachtetes Ergebnis | [x] Fokussiert **79 passed, 34 subtests passed**. Vollständig lokal auf dem Code-Stand **259 passed, 1 skipped, 71 subtests passed**; Ruff **62 files**, Mypy **29 Quelldateien**, Security und Repository-Checks grün, beide Replays **3/3**, Wheel/Zip/installed jeweils **3/3**, Systemtest **OK**, `wheel_smoke_ok` und `deadline_smoke_ok`. CI Code-Revision: **14/14 Checks**; Quality [52168316128](https://github.com/pierelucas/BloodClaw/actions/runs/52168316128) und [52168311631](https://github.com/pierelucas/BloodClaw/actions/runs/52168311631) bestätigten **259 passed, 1 skipped**, CPython **3.12.16**, Mypy **29**, Replay/Wheel/Zip/installed **3/3** und `wheel_smoke_ok`. |
+| User-Boundary-Nachweis | [x] Echte `cli.main`-Prozesse aus fremdem CWD mit synthetischen UID-Injektionen nur im Testwrapper: frische `status`/`diagnose` → `uninitialized` mit **0 Principals**; explizites `init` erzeugte je Profil genau einen Owner; Profil A **1 Session/1 Message**, Profil B **0/0**; fremde UID → `scope_denied` ohne INSERT; falscher Env-Root wurde nie erstellt; zwei korrupte State-Starts meldeten ausschließlich `storage:OperationalError` ohne Lock. Endmarker `identity_cli_smoke_ok uninitialized=0 diagnose=0 env_root_pinned=1 profile_a=1/1 profile_b=0/0 foreign_uid=scope_denied state_error=type_only_lock_released principals_a=1 principals_b=1` |
+| Review und Restrisiken | [x] Unabhängige statische Read-only-Nachprüfung: ursprünglich **keine High-/Medium-Befunde**, Follow-up bestätigt stale-lock- und Env-Root-Fixes ebenfalls ohne neue High-/Medium-Befunde. Der Reviewer führte keine Tests aus; alle Testnachweise stammen aus Hauptagenten-Kommandos. Verbleibende Low-Risiken und AP-Grenzen sind unten ausdrücklich terminiert. |
 
 **AP-2.2-Präzisierungen aus der Implementierungs- und Designprüfung:**
 
@@ -654,7 +655,7 @@ ON CONFLICT(key) DO NOTHING;
 **Pakete:**
 
 - [ ] AP-2.1 Migration 5 gegen echte SQLite inkl. Upgrade/Interrupt/idempotenz grün.
-- [ ] AP-2.2 Principals und Owner/Scope vor jedem Zugriff erzwungen und negativ getestet.
+- [x] AP-2.2 Principals und Owner/Scope vor jedem Zugriff erzwungen und negativ getestet; Code `8171223`, lokale/CLI-/Review-Nachweise und 14/14 CI oben in dieser Checkliste.
 - [ ] AP-2.3 Session-/Turn-/Message-Metadaten produktiv verdrahtet (Integrationstest `test_turn_persistence.py` grün).
 - [ ] AP-2.4 Pause kanonisch in `gateway_state`; Legacy-Migration genau einmal transaktional; Konflikt fail closed.
 - [ ] AP-2.5 Read-only-Diagnose ohne Lock-/Migration-/WAL-Effekt nachgewiesen.

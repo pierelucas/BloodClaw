@@ -593,7 +593,7 @@ class StorageTests(unittest.TestCase):
         storage = self._open()
         forged = PrincipalRef(
             principal_id="missing",
-            subject="missing",
+            subject=self.principal.subject,
             role="owner",
             channel="cli",
             owner_scope=self.principal.owner_scope,
