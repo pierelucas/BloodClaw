@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import sys
+import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -108,19 +109,39 @@ def _resolve_config_path(args: argparse.Namespace) -> Path:
 
 
 def _cmd_gateway_init(args: argparse.Namespace) -> int:
-    """Create a minimal configuration with a data root. Never overwrites."""
-    config_path = _resolve_config_path(args)
+    """Explicitly initialize config and the first owner. Never overwrites."""
+    config_path = _resolve_config_path(args).resolve()
     if config_path.exists():
         print("config_exists", file=sys.stderr)
         return 1
     data_root = (
-        Path(args.data_root).expanduser()
+        Path(args.data_root).expanduser().resolve()
         if args.data_root
         else (config_path.parent / "data")
     )
     config = GatewayConfig(storage=StorageConfig(data_root=data_root))
     try:
-        save_config(config_path, config)
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(
+            prefix=".gateway-init-", dir=config_path.parent
+        ) as temp_dir:
+            temp_config = Path(temp_dir) / "config.toml"
+            save_config(temp_config, config)
+            bootstrap = GatewayBootstrap(temp_config)
+            init_env = dict(os.environ)
+            init_env["BLOODCLAW_DATA_ROOT"] = str(data_root)
+            try:
+                result = bootstrap.initialize(env=init_env)
+            finally:
+                bootstrap.stop()
+            if result.readiness == Readiness.FAILED:
+                print(f"init_failed:{result.error}", file=sys.stderr)
+                return 1
+            try:
+                os.link(temp_config, config_path)
+            except FileExistsError:
+                print("config_exists", file=sys.stderr)
+                return 1
     except OSError as exc:
         print(f"write_failed:{exc}", file=sys.stderr)
         return 1
@@ -136,13 +157,18 @@ def _cmd_gateway_status(args: argparse.Namespace) -> int:
     if result.readiness == Readiness.FAILED:
         print(f"status:failed:{result.error}", file=sys.stderr)
         return 1
-    if result.storage is None:
-        print("status:failed:no_storage", file=sys.stderr)
-        return 1
-    diag = bootstrap.diagnose()
-    print(json.dumps(diag, indent=2, default=str))
-    bootstrap.stop()
-    return 0
+    try:
+        if result.storage is None:
+            print("status:failed:no_storage", file=sys.stderr)
+            return 1
+        diag = bootstrap.diagnose()
+        if diag["readiness"] == Readiness.FAILED:
+            print(f"status:failed:{diag['error']}", file=sys.stderr)
+            return 1
+        print(json.dumps(diag, indent=2, default=str))
+        return 0
+    finally:
+        bootstrap.stop()
 
 
 def _cmd_gateway_pause(args: argparse.Namespace) -> int:
@@ -152,10 +178,12 @@ def _cmd_gateway_pause(args: argparse.Namespace) -> int:
     if result.readiness == Readiness.FAILED:
         print(f"pause_failed:{result.error}", file=sys.stderr)
         return 1
-    bootstrap.pause()
-    print("paused")
-    bootstrap.stop()
-    return 0
+    try:
+        bootstrap.pause()
+        print("paused")
+        return 0
+    finally:
+        bootstrap.stop()
 
 
 def _cmd_gateway_resume(args: argparse.Namespace) -> int:
@@ -165,10 +193,12 @@ def _cmd_gateway_resume(args: argparse.Namespace) -> int:
     if result.readiness == Readiness.FAILED:
         print(f"resume_failed:{result.error}", file=sys.stderr)
         return 1
-    bootstrap.resume()
-    print("resumed")
-    bootstrap.stop()
-    return 0
+    try:
+        bootstrap.resume()
+        print("resumed")
+        return 0
+    finally:
+        bootstrap.stop()
 
 
 def _cmd_gateway_diagnose(args: argparse.Namespace) -> int:
@@ -179,10 +209,12 @@ def _cmd_gateway_diagnose(args: argparse.Namespace) -> int:
     if result.readiness == Readiness.FAILED:
         print(json.dumps({"readiness": "failed", "error": result.error}))
         return 1
-    diag = bootstrap.diagnose()
-    print(json.dumps(diag, indent=2, default=str))
-    bootstrap.stop()
-    return 0
+    try:
+        diag = bootstrap.diagnose()
+        print(json.dumps(diag, indent=2, default=str))
+        return 1 if diag["readiness"] == Readiness.FAILED else 0
+    finally:
+        bootstrap.stop()
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from bloodclaw.config.loader import GatewayConfig, StorageConfig, save_config
 from bloodclaw.gateway.bootstrap import (
@@ -12,6 +15,8 @@ from bloodclaw.gateway.bootstrap import (
     GatewayBootstrap,
     Readiness,
 )
+from bloodclaw.gateway.identity import PrincipalRegistry
+from bloodclaw.storage.worker import Storage
 
 
 class BootstrapTests(unittest.TestCase):
@@ -25,6 +30,20 @@ class BootstrapTests(unittest.TestCase):
             self.config_path,
             GatewayConfig(storage=StorageConfig(data_root=self.data_root)),
         )
+        self.uid = os.getuid()
+        bootstrap = GatewayBootstrap(self.config_path)
+        try:
+            result = bootstrap.initialize(env={})
+        finally:
+            bootstrap.stop()
+        self.assertEqual(result.readiness, Readiness.READY)
+
+    def _principal_count(self) -> int:
+        conn = sqlite3.connect(str(self.data_root / "gateway.sqlite"))
+        try:
+            return int(conn.execute("SELECT COUNT(*) FROM principals").fetchone()[0])
+        finally:
+            conn.close()
 
     def test_successful_start_is_ready(self) -> None:
         bootstrap = GatewayBootstrap(self.config_path)
@@ -119,13 +138,130 @@ class BootstrapTests(unittest.TestCase):
     def test_env_override_data_root(self) -> None:
         override_root = self.root / "override-data"
         bootstrap = GatewayBootstrap(self.config_path)
-        result = bootstrap.start(env={"BLOODCLAW_DATA_ROOT": str(override_root)})
+        result = bootstrap.initialize(env={"BLOODCLAW_DATA_ROOT": str(override_root)})
         self.addCleanup(bootstrap.stop)
         self.assertEqual(result.readiness, Readiness.READY)
-        self.assertTrue((override_root / "gateway.lock").exists() or True)
+        self.assertTrue((override_root / "gateway.lock").exists())
+        self.assertTrue((override_root / "gateway.sqlite").exists())
+        self.assertEqual(self._principal_count(), 1)
+
+    def test_restart_reuses_one_owner(self) -> None:
+        first = GatewayBootstrap(self.config_path)
+        self.addCleanup(first.stop)
+        result = first.start(env={})
+        self.assertEqual(result.readiness, Readiness.READY)
+        self.assertIsNotNone(result.principal)
+        principal_id = result.principal.principal_id
+        self.assertEqual(self._principal_count(), 1)
+        first.stop()
+
+        second = GatewayBootstrap(self.config_path)
+        self.addCleanup(second.stop)
+        restarted = second.start(env={})
+        self.assertEqual(restarted.readiness, Readiness.READY)
+        self.assertIsNotNone(restarted.principal)
+        self.assertEqual(restarted.principal.principal_id, principal_id)
+        self.assertEqual(self._principal_count(), 1)
+
+    def test_foreign_uid_is_denied_without_insert(self) -> None:
+        with mock.patch(
+            "bloodclaw.gateway.bootstrap.os.getuid", return_value=self.uid + 1
+        ):
+            foreign = GatewayBootstrap(self.config_path)
+            self.addCleanup(foreign.stop)
+            result = foreign.start(env={})
+
+        self.assertEqual(result.readiness, Readiness.FAILED)
+        self.assertIn("scope_denied", result.error or "")
+        self.assertEqual(self._principal_count(), 1)
+
+    def test_revoked_owner_blocks_start(self) -> None:
+        first = GatewayBootstrap(self.config_path)
+        result = first.start(env={})
+        self.assertIsNotNone(result.principal)
+        self.assertIsNotNone(result.storage)
+        PrincipalRegistry(result.storage).revoke(
+            result.principal.principal_id, revoked_at=2
+        )
+        first.stop()
+
+        second = GatewayBootstrap(self.config_path)
+        self.addCleanup(second.stop)
+        restarted = second.start(env={})
+        self.assertEqual(restarted.readiness, Readiness.FAILED)
+        self.assertIn("principal_revoked", restarted.error or "")
+        self.assertEqual(self._principal_count(), 1)
+
+    def test_corrupt_principal_store_blocks_start_without_traceback(self) -> None:
+        conn = sqlite3.connect(str(self.data_root / "gateway.sqlite"))
+        try:
+            conn.execute("DROP TABLE principals")
+            conn.execute("CREATE TABLE principals (wrong TEXT)")
+            conn.commit()
+        finally:
+            conn.close()
+
+        second = GatewayBootstrap(self.config_path)
+        self.addCleanup(second.stop)
+        result = second.start(env={})
+
+        self.assertEqual(result.readiness, Readiness.FAILED)
+        self.assertEqual(result.error, "identity:OperationalError")
+        self.assertFalse((self.data_root / "gateway.lock").exists())
+
+    def test_start_is_lookup_only_and_initialize_creates_owner(self) -> None:
+        fresh_root = self.root / "fresh-data"
+        fresh_config = self.root / "fresh.toml"
+        save_config(
+            fresh_config,
+            GatewayConfig(storage=StorageConfig(data_root=fresh_root)),
+        )
+        lookup = GatewayBootstrap(fresh_config)
+        result = lookup.start(env={})
+        self.assertEqual(result.readiness, Readiness.FAILED)
+        self.assertEqual(result.error, "identity:uninitialized")
+        self.assertFalse((fresh_root / "gateway.lock").exists())
+        conn = sqlite3.connect(str(fresh_root / "gateway.sqlite"))
+        try:
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM principals").fetchone()[0], 0
+            )
+        finally:
+            conn.close()
+
+        initializer = GatewayBootstrap(fresh_config)
+        initialized = initializer.initialize(env={})
+        self.addCleanup(initializer.stop)
+        self.assertEqual(initialized.readiness, Readiness.READY)
+        conn = sqlite3.connect(str(fresh_root / "gateway.sqlite"))
+        try:
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM principals").fetchone()[0], 1
+            )
+        finally:
+            conn.close()
+
+    def test_ambiguous_owner_registry_blocks_start(self) -> None:
+        storage = Storage(self.data_root / "gateway.sqlite")
+        storage.open()
+        try:
+            registry = PrincipalRegistry(storage)
+            registry.ensure_owner(
+                "another-owner",
+                "cli",
+                registry.make_owner_scope("another-owner", "local"),
+                created_at=1,
+            )
+        finally:
+            storage.close()
+        bootstrap = GatewayBootstrap(self.config_path)
+        result = bootstrap.start(env={})
+        self.assertEqual(result.readiness, Readiness.FAILED)
+        self.assertEqual(result.error, "identity:ambiguous_principal")
+        self.assertFalse((self.data_root / "gateway.lock").exists())
 
     def test_repeated_start_stop_cycles(self) -> None:
-        """Setup can be repeated after clean shutdown."""
+        """Lookup-only starts can be repeated after clean shutdown."""
         for _ in range(3):
             bootstrap = GatewayBootstrap(self.config_path)
             result = bootstrap.start(env={})

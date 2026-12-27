@@ -190,15 +190,17 @@ class Storage:
 
 class IdentityError(RuntimeError):
     """Stabile Codes: unknown_principal, principal_revoked, scope_denied,
-    duplicate_principal, invalid_owner_scope."""
+    duplicate_principal, invalid_principal, invalid_owner_scope,
+    ambiguous_principal, uninitialized."""
 
 class PrincipalRegistry:
     def __init__(self, storage: Storage) -> None: ...
     @staticmethod
     def make_owner_scope(owner: str, agent: str) -> str:
         """Kanonisch: 'v1:' + json.dumps([owner, agent], ensure_ascii=False,
-        separators=(',', ':')). Beide Werte nicht leer, keine Kontrollzeichen,
-        je maximal 128 Zeichen. Niemals owner + ':' + agent verketten."""
+        separators=(',', ':')). Beide Werte weder leer noch gepaddet, keine
+        Unicode-Kategorien Cc/Cf/Cs/Co/Cn, je maximal 128 Zeichen. Niemals
+        owner + ':' + agent verketten."""
     @staticmethod
     def validate_owner_scope(value: str) -> tuple[str, str]:
         """Prefix und JSON-Array aus genau zwei nicht leeren Strings prüfen;
@@ -211,6 +213,12 @@ class PrincipalRegistry:
         wuerdigen Gateway-Kontext; nie Identitaet aus Policy.Principal rekonstruieren."""
     def ensure_owner(self, subject: str, channel: str,
                      owner_scope: str, created_at: int) -> PrincipalRef: ...
+    def initialize_local_owner(self, uid: int, created_at: int, *,
+                               agent: str = "local", channel: str = "cli") -> PrincipalRef: ...
+        # Einziger Creation-Pfad, nur unter explizitem gateway init + Lock.
+    def resolve_local_owner(self, uid: int, *, agent: str = "local",
+                            channel: str = "cli") -> PrincipalRef: ...
+        # Lookup-only; leere Owner-Registry -> uninitialized, niemals INSERT.
     def get(self, principal_id: str) -> PrincipalRef: ...   # fail closed
     def revoke(self, principal_id: str, revoked_at: int) -> None: ...
     def authorize_scope(self, principal: PrincipalRef,
@@ -258,6 +266,9 @@ class SessionScheduler:
 
 class GatewayBootstrap:
     def start(self, env: dict[str, str] | None = None) -> BootstrapResult: ...
+        # Identity nur auflösen; leere Owner-Registry -> uninitialized ohne INSERT.
+    def initialize(self, env: dict[str, str] | None = None) -> BootstrapResult: ...
+        # Einziger Pfad für die explizite lokale Ersteinrichtung des Owners.
         # neue Reihenfolge: Config -> data_root -> Betriebssystemsperre mit Boot-ID
         # -> Storage.open() (Migrationen) -> Legacy-Pause-Migration (einmalig,
         # transaktional) -> register_boot -> Recovery (recover_incomplete für
@@ -271,7 +282,7 @@ class GatewayBootstrap:
     def boot_id(self) -> str | None: ...
 ```
 
-**Fehlercodes (stabil, englisch):** bestehend `already_running`, `not_started`, `not_open`, `already_open`; neu `unknown_principal`, `scope_denied`, `principal_revoked`, `queue_full`, `invalid_session`, `recovery_required`, `read_only`, `legacy_pause_conflict`, `stale_lock_recovered` (Diagnose-Ereignis, kein Fehler).
+**Fehlercodes (stabil, englisch):** bestehend `already_running`, `not_started`, `not_open`, `already_open`; neu `unknown_principal`, `scope_denied`, `principal_revoked`, `duplicate_principal`, `invalid_principal`, `invalid_owner_scope`, `ambiguous_principal`, `uninitialized`, `invalid_limit`, `queue_full`, `invalid_session`, `recovery_required`, `read_only`, `legacy_pause_conflict`, `stale_lock_recovered` (Diagnose-Ereignis, kein Fehler).
 
 **Validierungsregeln:** `session_type ∈ {primary, side, fork}`; `provenance ∈ {owner, agent, untrusted, system}`; `role ∈ {user, assistant, tool, system}`; `lane ∈ {normal, control}`; `max_depth_per_session` 1–1024 (Default 32, Konfiguration `gateway.queue.max_depth` — Planungsentscheidung PE-2-2 mit Doku-Abgleich in `DESIGN.md` §13); `owner_scope` wird ausschließlich über `PrincipalRegistry.make_owner_scope(owner, agent)` erzeugt und vor dem INSERT mit `validate_owner_scope` geprüft; Doppelpunkt-Verkettungen sind unzulässig (`invalid_owner_scope`).
 
@@ -424,14 +435,14 @@ ON CONFLICT(key) DO NOTHING;
 
 ### AP-2.2 · Principals und Owner/Scope vor jedem Zugriff
 
-- **Voraussetzungen/Dateien:** AP-2.1. Dateien: `src/bloodclaw/gateway/identity.py` (neu), `src/bloodclaw/storage/worker.py`, `tests/component/test_storage.py`, `tests/component/test_gateway_identity.py` (neu).
+- **Voraussetzungen/Dateien:** AP-2.1. Dateien: `src/bloodclaw/gateway/identity.py` (neu), `src/bloodclaw/gateway/bootstrap.py`, `src/bloodclaw/cli.py`, `src/bloodclaw/storage/worker.py`, `tests/component/test_storage.py`, `tests/component/test_gateway_identity.py` (neu), `tests/component/test_gateway_bootstrap.py`, `tests/component/test_cli_gateway.py` (neu).
 - **Klassen/Methoden:** `PrincipalRef`, `PrincipalRegistry` (Abschnitt 6); `Storage.require_principal`, `Storage.authorize_scope`-Aufruf am Anfang jeder bestehenden und neuen Zugriffsmethode (`ensure_session`, `accept_message`, `get_message`, `search_messages`, `list_sessions`, Queue-Methoden, Turn-Methoden).
 - **Doku im selben Paket:** PrincipalRef-/Policy-Mapping und Scope-Grenze in `ARCHITECTURE.md` §3.1/§4.
 - **Implementierungsreihenfolge:**
   1. `PrincipalRegistry` mit `ensure_owner/get/revoke/authorize_scope` implementieren.
   2. `Storage.require_principal(principal_id)` implementieren: Zeile lesen, bei Fehlen `unknown_principal`, bei `revoked_at IS NOT NULL` `principal_revoked`.
   3. Alle Zugriffsmethoden um den Parameter `principal: PrincipalRef` erweitern und zuerst `require_principal` + Scope-Abgleich aufrufen; `list_sessions`/`search_messages` filtrieren in der SQL-Abfrage auf den erlaubten Scope (nicht erst nach dem Lesen).
-  4. Bestehende Aufrufstellen migrieren (Bootstrap legt beim ersten Start einen Owner-Principal an; CLI übergibt ihn).
+  4. Bestehende Aufrufstellen migrieren: Nur `gateway init` ruft `GatewayBootstrap.initialize()` und darf den ersten Owner anlegen; normales `start()` löst nur auf und meldet eine leere Registry als `uninitialized`.
 - **Produktive Verdrahtung:** Nur die lokal verifizierte Ersteinrichtung darf den Owner anlegen. Spätere lokale Bindungen prüfen die konfigurierte UID und den Widerruf. Kanaleingänge lösen ausschließlich bereits autorisierte Bindungen auf. Fehlende, mehrdeutige oder widerrufene Identitäten werden abgewiesen. Ein fremder Sender darf nie über `ensure_owner` zum Eigentümer werden. Negativtest mit unbekanntem Absender und identischem Anzeigenamen.
 - **Fehlercodes/Sicherheitsgrenzen:** `unknown_principal`, `principal_revoked`, `scope_denied`; fail closed vor jeder Nebenwirkung; keine Scope-Prüfung nur im UI.
 - **Tests (exakte Pfade):** `tests/component/test_gateway_identity.py` NEU (Anlegen, Duplikat → `duplicate_principal`, Widerruf → Zugriff `principal_revoked`, Scope-Mismatch → `scope_denied`, `test_owner_scope_canonical_json_and_collision_resistance` mit Doppelpunkt in Owner-/Agent-Werten, `test_invalid_owner_scope_rejected`); `tests/component/test_storage.py` NEU `test_foreign_scope_invisible` (Principal B sieht Sessions/Messages von A nicht, weder lesend noch in der Suche), `test_revoked_principal_rejected`.
@@ -442,9 +453,22 @@ ON CONFLICT(key) DO NOTHING;
 | Feld | Eintrag |
 |---|---|
 | Revision | [ ] |
-| Befehl | [ ] `uv run --locked pytest -q tests/component/test_gateway_identity.py tests/component/test_storage.py` |
+| Befehl | [ ] `uv run --locked pytest -q tests/component/test_gateway_identity.py tests/component/test_storage.py tests/component/test_gateway_bootstrap.py tests/component/test_cli_gateway.py` |
 | Beobachtetes Ergebnis | [ ] |
 | User-Boundary-Nachweis | [ ] Zwei CLI-Profile mit getrennten Datenroots/Scopes: Profil B sieht keine Sessions von Profil A (Prozessprotokoll) |
+
+**AP-2.2-Präzisierungen aus der Implementierungs- und Designprüfung:**
+
+- `PrincipalRef`, `SessionRecord` und die kanonischen Scope-Funktionen bleiben wegen des Importgraphen in `storage/worker.py`; `PrincipalRegistry` delegiert nur. `IdentityError` erbt von `StorageError` und wird aus `gateway/identity.py` re-exportiert, sodass beide öffentlichen Fehlerhierarchien denselben stabilen Code teilen.
+- `ensure_owner` ist create-only und meldet `duplicate_principal`. Nur `initialize_local_owner` über das explizite `GatewayBootstrap.initialize()`/`gateway init` darf unter dem exklusiven Lock den ersten Owner `uid:<OS-uid>` mit Agent `local` anlegen; die Config wird erst nach Erfolg veröffentlicht. Config- und Datenroot werden absolut aufgelöst und der Load-Time-Root auf den publizierten Root gepinnt, damit Env-Overrides oder ein späteres CWD Initialisierung und Config nicht auseinanderlaufen. `resolve_local_owner` und normales `start()` sind lookup-only: leere Owner-Registry → `uninitialized` ohne INSERT. Gezählt werden Owner-Rollen einschließlich widerrufener Zeilen; genau eine passende aktive Owner-Bindung wird wiederverwendet. Nicht-Owner-Bindung oder fremde UID → `scope_denied`, Widerruf → `principal_revoked`, mehrere Owner → `ambiguous_principal`; kein Lookup- oder Fehlerpfad fügt einen Principal ein.
+- `sessions.owner_principal` speichert die Principal-ID, autorisiert wird über deren `owner_scope` per SQL-Join. Ein übergebener `PrincipalRef` liefert nur die ID; Subject, Rolle, Channel und Scope werden stets aus der Datenbank gelesen. Listen, Suche und Statistiken filtern vor `LIMIT`.
+- Fachlich getrennte Legacy-Fälle: Eine echte verwaiste Message ohne passende Session löst bei Direktzugriff und FTS-Suche `invalid_session` aus. Eine vorhandene, aber noch nicht zugeordnete Session (`owner_principal=NULL`) ist lesend unsichtbar und schreibend `scope_denied`. Es gibt keine automatische Legacy-Übernahme. Der noch zu spezifizierende explizite `claim_legacy_sessions`-Flow wird in AP-2.3 als offener Punkt geführt.
+- Orphan-Adoption ist gesperrt: Vor jedem neuen Session-INSERT prüft `ensure_session` denselben Vierling in `messages` und lehnt einen vorhandenen Orphan mit `invalid_session` ab; die Session-Zahl bleibt unverändert. Auch eine bereits vorhandene Orphan-`message_id` kann nicht über eine gültige Zielsession eingefügt oder überschrieben werden.
+- `authorize_scope` ist keine reine Record-Prüfung mehr: Session-Vierling, `session_id` und Owner werden gegen die SQLite-Zeile verifiziert. Vor AP-2.3 repräsentiert eine leere Record-`session_id` genau eine DB-Zeile mit `session_id=NULL`; jede abweichende oder gefälschte Angabe wird mit `scope_denied` abgelehnt.
+- Review-Härtung: Owner-Zeilenfehler auf Schreibpfaden werden einheitlich als `scope_denied` gemeldet. `insert_principal` validiert Subject/Channel/Scope und genau die Schema-Rollen `owner/admin/agent/channel`, unterscheidet Duplikate von anderen Constraints (`invalid_principal`); direktes Revoke einer fehlenden ID meldet `unknown_principal`. Identity-Werte mit führendem/folgendem Whitespace sowie Unicode Cc/Cf/Cs/Co/Cn werden abgelehnt. `search_messages` erzwingt `1..100` (`invalid_limit`). SQLite-Fehler bei Identity, Pause-State und Diagnose melden nur stabile Codes mit Exception-Typ, niemals rohen Datenbanktext an die CLI. Startup-Fehler schließen Storage und Lock; alle CLI-Gateway-Kommandos räumen zusätzlich über `finally` auf.
+- Ausdrücklich verbleibende Risiken/AP-2.3-Grenzen: Ein passender echter FTS-Orphan bricht fail-closed die gesamte Suche für alle Scopes ab (Verfügbarkeitsrisiko, in `ARCHITECTURE.md` dokumentiert; keine stille Unsichtbarmachung). Die globale `message_id`-Deduplikation liefert derzeit bei gleicher Scope/abweichender Session `False` und bei Scope-Wechsel `scope_denied`; die verfeinerte Deduplikation nur innerhalb derselben Session und ihre Existenzsignal-Prüfung gehören zu AP-2.3, ein Cross-Scope-No-Insert-Test ist vorhanden. Die Umstellung vom Vierling-Join auf atomar befüllte `session_id`-Joins ist ebenfalls AP-2.3 und darf nicht schrittweise ohne Übergangstransaktion erfolgen. Globales Pause bleibt bis zu einem eigenen Multi-Owner-Design auf die vom Bootstrap erlaubte eindeutige Owner-Registry beschränkt. Thread-/Subagent-Identität bleibt Phase 9 vorbehalten. Deterministische Principal-IDs sind innerhalb der bisherigen Prozessvertrauensgrenze akzeptabel und vor jeder externen RPC-/Channel-Exposition neu zu bewerten. Zwei präexistente Low-Befunde bleiben explizit terminiert: TOML-String-Escaping in `save_config` gehört zur Loader-Überarbeitung AP-2.4; die stabile Übersetzung fehlerhafter FTS-`MATCH`-Queries muss vor der produktiven Suche in AP-2.3 erfolgen. Beide Pfade fail-closed, sollen aber keine rohen Datenbankfehler als stabile API etablieren. Die stabile SQLite-Fehlerhülle für `pause`/`resume` wird mit der kanonischen Pause in AP-2.4 nachgezogen; broken-symlink Config-Fälle und No-Symlink-Öffnungen für Config/Lock bleiben ausdrücklich AP-2.6 vorbehalten. Bis dahin gibt `finally` den Lock auch auf diesen Fehlerpfaden frei.
+- Trusted-interne Ausnahmen sind explizit: `open`/`close`, `schema_version`, `is_paused` und die Identity-Row-Primitiven sind Lifecycle-/Authentifizierungssubstrat, keine allgemeinen Daten-APIs. `stats` sowie alle fachlichen Datenzugriffe verlangen einen Principal; `set_paused` verlangt zusätzlich Rolle `owner` oder `admin`.
+- Bis AP-2.3 bleiben `ensure_session -> None`, `accept_message -> bool`, die Join-Schlüssel aus dem Bestands-Vierling sowie `session_id=NULL`/`seq=NULL` bei neuen Zeilen unverändert. Keine vorzeitige UUID-/Seq-Vergabe, kein `SessionRecord`-Rückgabepfad und keine Queue-/Turn-Methoden.
 
 ### AP-2.3 · Session-/Turn-/Message-Metadaten produktiv verdrahten
 
@@ -452,7 +476,7 @@ ON CONFLICT(key) DO NOTHING;
 - **Klassen/Methoden:** `SessionRecord`, `Storage.ensure_session` (vergibt `session_id` als `sess-<uuid4>` bei Neuanlage, Backfill-Bestand bleibt), `Storage.accept_message` (vergibt `seq` aus `next_message_seq` in derselben Transaktion; setzt `session_id`, `role`, `provenance`, `turn_id`), `Storage.begin_turn/finish_turn`.
 - **Doku im selben Paket:** PE-2-5 `messages.seq` und den eindeutigen `GatewayTurnRunner`/`record_turn`-Pfad in `ARCHITECTURE.md` §7.8/§13.
 - **Implementierungsreihenfolge:**
-  1. Bei Bestandszeilen ohne Eigentümer keine automatische Zuordnung. Erst nach geprüfter lokaler Zuordnung zur Nutzung freigeben. `ensure_session` auf `SessionRecord`-Rückgabe umstellen; `session_type`/`parent_session_id`/`provenance` validieren (Abschnitt 6).
+  1. Bei Bestandszeilen ohne Eigentümer keine automatische Zuordnung. Der explizite `claim_legacy_sessions`-Flow ist in diesem Paket vor produktiver Freigabe zu spezifizieren und zu testen: aufrufender lokaler Owner, exklusiver Lock, ausschließlich `owner_principal=NULL`-Zeilen sowie Vorher/Nachher-Scope- und Fremdzugriffstests. Bis dahin bleiben diese Bestandszeilen unsichtbar. `ensure_session` auf `SessionRecord`-Rückgabe umstellen; `session_type`/`parent_session_id`/`provenance` validieren (Abschnitt 6).
   2. `accept_message` innerhalb der Transaktion von `submit` aufrufen. Principal, Bindung und Scope prüfen. Duplikat vor Zählervergabe erkennen und nur bei gleicher Session als solches beantworten. Bei abweichendem Scope ohne Datenrückgabe ablehnen. Neue Nachrichten bekommen die nächste Sequenznummer. Fehler rollen auch den Zähler zurück. Kein internes Commit.
   3. `begin_turn` legt eine `turns`-Zeile an (`state='open'`, `boot_id`); `finish_turn` setzt terminalen Zustand per Compare-and-Set nur aus `open`.
   4. `GatewayTurnRunner` bindet bei `begin_turn` die bereits akzeptierte Nutzerzeile an den Turn. Vor dem ersten externen Versuch dauerhaft `dispatch_started=1` am beanspruchten Queue-Item setzen. Nach `run_turn` ergänzt `record_turn` nur neue Assistant- und Toolzeilen. In derselben Transaktion `finish_turn` und `complete` per CAS ausführen. Kein zweiter Nutzer-Insert. Bei fehlgeschlagenem CAS alles zurückrollen. Tests prüfen genau eine Nutzerzeile und keinen halbfertigen Abschluss.

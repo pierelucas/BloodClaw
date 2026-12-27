@@ -12,10 +12,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from bloodclaw.gateway.identity import PrincipalRegistry
 from bloodclaw.storage.migrations import MIGRATIONS, MigrationError, apply_migrations
 from bloodclaw.storage.worker import (
     SCHEMA_VERSION,
+    IdentityError,
     IncomingMessage,
+    PrincipalRef,
     SessionKey,
     Storage,
     StorageError,
@@ -42,12 +45,21 @@ class StorageTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
         self.db_path = self.root / "test.sqlite"
+        self.principal: PrincipalRef
 
     def _open(self) -> Storage:
         storage = Storage(self.db_path)
         storage.open()
+        self.principal = PrincipalRegistry(storage).initialize_local_owner(
+            uid=1000, created_at=1
+        )
         self.addCleanup(storage.close)
         return storage
+
+    def _create_owner(self, storage: Storage, subject: str) -> PrincipalRef:
+        registry = PrincipalRegistry(storage)
+        owner_scope = registry.make_owner_scope(subject, "local")
+        return registry.ensure_owner(subject, "cli", owner_scope, created_at=1)
 
     def _create_v4(self, *, orphan: bool = False) -> None:
         """Create a v4 database with the superseded migration mechanics."""
@@ -227,6 +239,11 @@ class StorageTests(unittest.TestCase):
             ).fetchone()[0]
             integrity = conn.execute("PRAGMA integrity_check").fetchall()
             foreign_keys = conn.execute("PRAGMA foreign_key_check").fetchall()
+            fts_rows = conn.execute(
+                "SELECT m.message_id FROM messages_fts f "
+                "JOIN messages m ON m.rowid = f.rowid "
+                "WHERE messages_fts MATCH 'programming' ORDER BY m.message_id"
+            ).fetchall()
         finally:
             conn.close()
 
@@ -240,10 +257,7 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(next_seq, "4")
         self.assertEqual(integrity, [("ok",)])
         self.assertEqual(foreign_keys, [])
-        self.assertEqual(
-            {message.message_id for message in storage.search_messages("programming")},
-            {"m1", "m3"},
-        )
+        self.assertEqual(fts_rows, [("m1",), ("m3",)])
 
     def test_migration_5_idempotent(self) -> None:
         self._create_v4()
@@ -322,18 +336,12 @@ class StorageTests(unittest.TestCase):
             ).fetchone()
             self.assertEqual(orphan, (None, 4))
             with self.assertRaises(StorageError) as ctx:
-                storage.get_message("orphan")
+                storage.get_message("orphan", self.principal)
             self.assertEqual(str(ctx.exception), "invalid_session")
             with self.assertRaises(StorageError) as search_ctx:
-                storage.search_messages("orphan")
+                storage.search_messages("orphan", self.principal)
             self.assertEqual(str(search_ctx.exception), "invalid_session")
-            self.assertEqual(
-                {
-                    message.message_id
-                    for message in storage.search_messages("programming")
-                },
-                {"m1", "m3"},
-            )
+            self.assertEqual(storage.search_messages("programming", self.principal), [])
             self.assertEqual(
                 conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0],
                 4,
@@ -419,7 +427,7 @@ class StorageTests(unittest.TestCase):
     def test_pause_persists_across_reopen(self) -> None:
         storage = self._open()
         self.assertFalse(storage.is_paused())
-        storage.set_paused(True)
+        storage.set_paused(True, self.principal)
         self.assertTrue(storage.is_paused())
         storage.close()
 
@@ -430,8 +438,8 @@ class StorageTests(unittest.TestCase):
 
     def test_resume_clears_pause(self) -> None:
         storage = self._open()
-        storage.set_paused(True)
-        storage.set_paused(False)
+        storage.set_paused(True, self.principal)
+        storage.set_paused(False, self.principal)
         self.assertFalse(storage.is_paused())
 
     def test_session_separation(self) -> None:
@@ -441,27 +449,29 @@ class StorageTests(unittest.TestCase):
         s3 = SessionKey(account="a2", channel="telegram", conversation="c1")
         s4 = SessionKey(account="a1", channel="telegram", conversation="c1", topic="t1")
         for s in (s1, s2, s3, s4):
-            storage.ensure_session(s)
-        sessions = storage.list_sessions()
+            storage.ensure_session(s, self.principal)
+        sessions = storage.list_sessions(self.principal)
         self.assertEqual(len(sessions), 4)
 
     def test_message_deduplication(self) -> None:
         """A duplicate message_id is accepted exactly once."""
         storage = self._open()
         session = SessionKey(account="a1", channel="cli", conversation="c1")
+        storage.ensure_session(session, self.principal)
         msg = IncomingMessage(
             message_id="msg-001",
             session=session,
             sender="user",
             content="Hello",
         )
-        self.assertTrue(storage.accept_message(msg))
-        self.assertFalse(storage.accept_message(msg))
-        self.assertFalse(storage.accept_message(msg))
+        self.assertTrue(storage.accept_message(msg, self.principal))
+        self.assertFalse(storage.accept_message(msg, self.principal))
+        self.assertFalse(storage.accept_message(msg, self.principal))
 
     def test_duplicate_produces_exactly_one_record(self) -> None:
         storage = self._open()
         session = SessionKey(account="a1", channel="cli", conversation="c1")
+        storage.ensure_session(session, self.principal)
         for i in range(5):
             msg = IncomingMessage(
                 message_id="msg-dup",
@@ -469,21 +479,22 @@ class StorageTests(unittest.TestCase):
                 sender="user",
                 content=f"Attempt {i}",
             )
-            storage.accept_message(msg)
-        stats = storage.stats()
+            storage.accept_message(msg, self.principal)
+        stats = storage.stats(self.principal)
         self.assertEqual(stats["messages"], 1)
 
     def test_get_message_roundtrip(self) -> None:
         storage = self._open()
         session = SessionKey(account="a1", channel="cli", conversation="c1", topic="t1")
+        storage.ensure_session(session, self.principal)
         msg = IncomingMessage(
             message_id="msg-042",
             session=session,
             sender="user",
             content="Test content",
         )
-        storage.accept_message(msg)
-        loaded = storage.get_message("msg-042")
+        storage.accept_message(msg, self.principal)
+        loaded = storage.get_message("msg-042", self.principal)
         assert loaded is not None
         self.assertEqual(loaded.message_id, "msg-042")
         self.assertEqual(loaded.session.account, "a1")
@@ -492,32 +503,395 @@ class StorageTests(unittest.TestCase):
 
     def test_get_nonexistent_message(self) -> None:
         storage = self._open()
-        self.assertIsNone(storage.get_message("nonexistent"))
+        self.assertIsNone(storage.get_message("nonexistent", self.principal))
 
     def test_fts5_search(self) -> None:
         storage = self._open()
         session = SessionKey(account="a1", channel="cli", conversation="c1")
+        storage.ensure_session(session, self.principal)
         storage.accept_message(
-            IncomingMessage("m1", session, "user", "Python is a programming language")
+            IncomingMessage("m1", session, "user", "Python is a programming language"),
+            self.principal,
         )
         storage.accept_message(
-            IncomingMessage("m2", session, "user", "Java is another language")
+            IncomingMessage("m2", session, "user", "Java is another language"),
+            self.principal,
         )
-        storage.accept_message(IncomingMessage("m3", session, "user", "Cooking is fun"))
-        results = storage.search_messages("programming")
+        storage.accept_message(
+            IncomingMessage("m3", session, "user", "Cooking is fun"), self.principal
+        )
+        results = storage.search_messages("programming", self.principal)
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0].message_id, "m1")
 
     def test_stats_reflect_state(self) -> None:
         storage = self._open()
         session = SessionKey(account="a1", channel="cli", conversation="c1")
-        storage.ensure_session(session)
-        storage.accept_message(IncomingMessage("m1", session, "user", "Hello"))
-        stats = storage.stats()
+        storage.ensure_session(session, self.principal)
+        storage.accept_message(
+            IncomingMessage("m1", session, "user", "Hello"), self.principal
+        )
+        stats = storage.stats(self.principal)
         self.assertEqual(stats["schema_version"], SCHEMA_VERSION)
         self.assertFalse(stats["paused"])
         self.assertEqual(stats["messages"], 1)
         self.assertEqual(stats["sessions"], 1)
+
+    def test_foreign_scope_invisible(self) -> None:
+        storage = self._open()
+        other = self._create_owner(storage, "owner-b")
+        session = SessionKey(account="a1", channel="cli", conversation="c1")
+        storage.ensure_session(session, self.principal)
+        storage.accept_message(
+            IncomingMessage("m1", session, "user", "Hello"), self.principal
+        )
+
+        self.assertEqual(len(storage.list_sessions(self.principal)), 1)
+        self.assertEqual(storage.list_sessions(other), [])
+        self.assertIsNone(storage.get_message("m1", other))
+        self.assertEqual(storage.search_messages("Hello", other), [])
+        other_stats = storage.stats(other)
+        self.assertEqual(other_stats["messages"], 0)
+        self.assertEqual(other_stats["sessions"], 0)
+
+        with self.assertRaises(IdentityError) as ensure_ctx:
+            storage.ensure_session(session, other)
+        self.assertEqual(str(ensure_ctx.exception), "scope_denied")
+        with self.assertRaises(IdentityError) as accept_ctx:
+            storage.accept_message(
+                IncomingMessage("foreign-write", session, "user", "Denied"), other
+            )
+        self.assertEqual(str(accept_ctx.exception), "scope_denied")
+
+    def test_revoked_principal_rejected(self) -> None:
+        storage = self._open()
+        session = SessionKey(account="a1", channel="cli", conversation="c1")
+        storage.ensure_session(session, self.principal)
+        PrincipalRegistry(storage).revoke(self.principal.principal_id, revoked_at=2)
+        operations = [
+            ("list", lambda: storage.list_sessions(self.principal)),
+            ("get", lambda: storage.get_message("m1", self.principal)),
+            ("search", lambda: storage.search_messages("Hello", self.principal)),
+            ("stats", lambda: storage.stats(self.principal)),
+            ("ensure", lambda: storage.ensure_session(session, self.principal)),
+            (
+                "accept",
+                lambda: storage.accept_message(
+                    IncomingMessage("after-revoke", session, "user", "Denied"),
+                    self.principal,
+                ),
+            ),
+            ("pause", lambda: storage.set_paused(True, self.principal)),
+        ]
+        for name, operation in operations:
+            with self.subTest(operation=name):
+                with self.assertRaises(IdentityError) as ctx:
+                    operation()
+                self.assertEqual(str(ctx.exception), "principal_revoked")
+
+    def test_unknown_principal_rejected(self) -> None:
+        storage = self._open()
+        forged = PrincipalRef(
+            principal_id="missing",
+            subject="missing",
+            role="owner",
+            channel="cli",
+            owner_scope=self.principal.owner_scope,
+        )
+        with self.assertRaises(IdentityError) as ctx:
+            storage.list_sessions(forged)
+        self.assertEqual(str(ctx.exception), "unknown_principal")
+
+    def test_forged_principal_fields_are_ignored(self) -> None:
+        storage = self._open()
+        session = SessionKey(account="a1", channel="cli", conversation="c1")
+        storage.ensure_session(session, self.principal)
+        forged = PrincipalRef(
+            principal_id=self.principal.principal_id,
+            subject="forged",
+            role="admin",
+            channel="other",
+            owner_scope=PrincipalRegistry.make_owner_scope("forged", "local"),
+        )
+        self.assertEqual(
+            storage.list_sessions(forged), storage.list_sessions(self.principal)
+        )
+
+    def test_legacy_sessions_invisible_until_claimed(self) -> None:
+        self._create_v4()
+        storage = self._open()
+
+        self.assertEqual(storage.list_sessions(self.principal), [])
+        self.assertIsNone(storage.get_message("m1", self.principal))
+        self.assertEqual(storage.search_messages("programming", self.principal), [])
+        stats = storage.stats(self.principal)
+        self.assertEqual(stats["messages"], 0)
+        self.assertEqual(stats["sessions"], 0)
+
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 2
+            )
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 3
+            )
+            self.assertEqual(
+                conn.execute(
+                    "SELECT COUNT(*) FROM sessions WHERE owner_principal IS NULL"
+                ).fetchone()[0],
+                2,
+            )
+        finally:
+            conn.close()
+
+    def test_accept_message_requires_owned_session(self) -> None:
+        storage = self._open()
+        session = SessionKey(account="missing", channel="cli", conversation="none")
+        message = IncomingMessage("m1", session, "user", "Hello")
+        with self.assertRaises(StorageError) as missing_ctx:
+            storage.accept_message(message, self.principal)
+        self.assertEqual(str(missing_ctx.exception), "invalid_session")
+
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            conn.execute(
+                "INSERT INTO sessions "
+                "(account, channel, conversation, topic, created_at) "
+                "VALUES ('missing', 'cli', 'none', '', 1)"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        with self.assertRaises(IdentityError) as unowned_ctx:
+            storage.accept_message(message, self.principal)
+        self.assertEqual(str(unowned_ctx.exception), "scope_denied")
+
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 0
+            )
+        finally:
+            conn.close()
+
+    def test_set_paused_requires_owner(self) -> None:
+        storage = self._open()
+        agent = PrincipalRef(
+            principal_id="agent-1",
+            subject="agent-1",
+            role="agent",
+            channel="cli",
+            owner_scope=self.principal.owner_scope,
+        )
+        storage.insert_principal(agent, created_at=1)
+        with self.assertRaises(IdentityError) as ctx:
+            storage.set_paused(True, agent)
+        self.assertEqual(str(ctx.exception), "scope_denied")
+        forged_admin = PrincipalRef(
+            principal_id=agent.principal_id,
+            subject=agent.subject,
+            role="admin",
+            channel=agent.channel,
+            owner_scope=agent.owner_scope,
+        )
+        with self.assertRaises(IdentityError) as forged_ctx:
+            storage.set_paused(True, forged_admin)
+        self.assertEqual(str(forged_ctx.exception), "scope_denied")
+        self.assertFalse(storage.is_paused())
+
+        storage.set_paused(True, self.principal)
+        self.assertTrue(storage.is_paused())
+
+    def test_ensure_session_rejects_orphan_key(self) -> None:
+        self._create_v4(orphan=True)
+        storage = self._open()
+        orphan_key = SessionKey("missing", "cli", "none", "")
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            before = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+        finally:
+            conn.close()
+
+        with self.assertRaises(StorageError) as ctx:
+            storage.ensure_session(orphan_key, self.principal)
+        self.assertEqual(str(ctx.exception), "invalid_session")
+        with self.assertRaises(StorageError) as get_ctx:
+            storage.get_message("orphan", self.principal)
+        self.assertEqual(str(get_ctx.exception), "invalid_session")
+        with self.assertRaises(StorageError) as search_ctx:
+            storage.search_messages("orphan", self.principal)
+        self.assertEqual(str(search_ctx.exception), "invalid_session")
+
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], before
+            )
+            self.assertEqual(
+                conn.execute(
+                    "SELECT COUNT(*) FROM sessions WHERE account = 'missing'"
+                ).fetchone()[0],
+                0,
+            )
+        finally:
+            conn.close()
+
+    def test_existing_orphan_id_is_rejected_before_insert(self) -> None:
+        self._create_v4(orphan=True)
+        storage = self._open()
+        valid = SessionKey("valid", "cli", "session", "")
+        storage.ensure_session(valid, self.principal)
+        with self.assertRaises(StorageError) as ctx:
+            storage.accept_message(
+                IncomingMessage("orphan", valid, "user", "replacement"), self.principal
+            )
+        self.assertEqual(str(ctx.exception), "invalid_session")
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 4
+            )
+            self.assertEqual(
+                conn.execute(
+                    "SELECT content FROM messages WHERE message_id = 'orphan'"
+                ).fetchone()[0],
+                "orphan content",
+            )
+        finally:
+            conn.close()
+
+    def test_legacy_unowned_session_cannot_be_claimed(self) -> None:
+        self._create_v4()
+        storage = self._open()
+        legacy = SessionKey("account-a", "cli", "one", "")
+        with self.assertRaises(IdentityError) as ctx:
+            storage.ensure_session(legacy, self.principal)
+        self.assertEqual(str(ctx.exception), "scope_denied")
+        self.assertIsNone(storage.get_message("m1", self.principal))
+        self.assertEqual(storage.search_messages("programming", self.principal), [])
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            self.assertEqual(
+                conn.execute(
+                    "SELECT COUNT(*) FROM sessions WHERE owner_principal IS NULL"
+                ).fetchone()[0],
+                2,
+            )
+        finally:
+            conn.close()
+
+    def test_shared_scope_channel_principal_and_owner_revocation(self) -> None:
+        storage = self._open()
+        registry = PrincipalRegistry(storage)
+        other_channel = registry.ensure_owner(
+            self.principal.subject,
+            "other",
+            self.principal.owner_scope,
+            created_at=1,
+        )
+        session = SessionKey("shared", "cli", "session", "")
+        storage.ensure_session(session, self.principal)
+        storage.accept_message(
+            IncomingMessage("shared-message", session, "user", "Hello"),
+            self.principal,
+        )
+        self.assertEqual(len(storage.list_sessions(other_channel)), 1)
+        self.assertIsNotNone(storage.get_message("shared-message", other_channel))
+
+        registry.revoke(self.principal.principal_id, revoked_at=2)
+        self.assertEqual(storage.list_sessions(other_channel), [])
+        self.assertIsNone(storage.get_message("shared-message", other_channel))
+        self.assertEqual(storage.search_messages("Hello", other_channel), [])
+        self.assertEqual(storage.stats(other_channel)["messages"], 0)
+        with self.assertRaises(IdentityError) as ensure_ctx:
+            storage.ensure_session(session, other_channel)
+        self.assertEqual(str(ensure_ctx.exception), "scope_denied")
+        with self.assertRaises(IdentityError) as accept_ctx:
+            storage.accept_message(
+                IncomingMessage("after-owner-revoke", session, "user", "Denied"),
+                other_channel,
+            )
+        self.assertEqual(str(accept_ctx.exception), "scope_denied")
+
+    def test_cross_scope_duplicate_is_denied_without_insert(self) -> None:
+        storage = self._open()
+        other = self._create_owner(storage, "owner-b")
+        own_session = SessionKey("own", "cli", "session", "")
+        other_session = SessionKey("other", "cli", "session", "")
+        storage.ensure_session(own_session, self.principal)
+        storage.ensure_session(other_session, other)
+        self.assertTrue(
+            storage.accept_message(
+                IncomingMessage("shared-id", own_session, "user", "original"),
+                self.principal,
+            )
+        )
+        with self.assertRaises(IdentityError) as ctx:
+            storage.accept_message(
+                IncomingMessage("shared-id", other_session, "user", "replacement"),
+                other,
+            )
+        self.assertEqual(str(ctx.exception), "scope_denied")
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 1
+            )
+            self.assertEqual(
+                conn.execute(
+                    "SELECT COUNT(*) FROM messages WHERE account = 'other'"
+                ).fetchone()[0],
+                0,
+            )
+        finally:
+            conn.close()
+
+    def test_forged_principal_cannot_write_in_another_scope(self) -> None:
+        storage = self._open()
+        other = self._create_owner(storage, "owner-b")
+        session = SessionKey("own", "cli", "session", "")
+        storage.ensure_session(session, self.principal)
+        forged = PrincipalRef(
+            principal_id=other.principal_id,
+            subject=self.principal.subject,
+            role="owner",
+            channel="cli",
+            owner_scope=self.principal.owner_scope,
+        )
+        with self.assertRaises(IdentityError) as ctx:
+            storage.accept_message(
+                IncomingMessage("forged-write", session, "user", "Denied"), forged
+            )
+        self.assertEqual(str(ctx.exception), "scope_denied")
+        self.assertEqual(storage.stats(self.principal)["messages"], 0)
+
+    def test_search_limit_is_bounded(self) -> None:
+        storage = self._open()
+        for limit in (0, -1, 101, True):
+            with self.subTest(limit=limit):
+                with self.assertRaises(StorageError) as ctx:
+                    storage.search_messages("Hello", self.principal, limit=limit)
+                self.assertEqual(str(ctx.exception), "invalid_limit")
+        session = SessionKey("own", "cli", "session", "")
+        storage.ensure_session(session, self.principal)
+        for message_id in ("m1", "m2"):
+            storage.accept_message(
+                IncomingMessage(message_id, session, "user", "Hello"), self.principal
+            )
+        self.assertEqual(len(storage.search_messages("Hello", self.principal, 1)), 1)
+        self.assertEqual(len(storage.search_messages("Hello", self.principal, 100)), 2)
+
+    def test_data_method_requires_principal_argument(self) -> None:
+        storage = self._open()
+        with self.assertRaises(TypeError):
+            getattr(storage, "list_sessions")()
+
+    def test_revoke_nonexistent_principal_is_unknown(self) -> None:
+        storage = self._open()
+        with self.assertRaises(IdentityError) as ctx:
+            storage.revoke_principal("missing", revoked_at=1)
+        self.assertEqual(str(ctx.exception), "unknown_principal")
 
 
 if __name__ == "__main__":
