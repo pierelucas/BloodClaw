@@ -11,3 +11,6 @@ explicit opt-in with `pytest -m live` after reviewing the individual test.
   permission for irreversible effects.
 - Phase 1 intentionally contains no live test cases. The directory and this
   contract are structural evidence only, not a live-validation claim.
+- For this intentionally empty suite, pytest's standard exit 5 (`no tests ran`)
+  is the accepted not-executed result for Phase 1. It is not a passing live
+  validation. Do not add a placeholder test or weaken the command to hide it.

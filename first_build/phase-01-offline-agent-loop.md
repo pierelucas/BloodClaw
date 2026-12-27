@@ -289,10 +289,10 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
 
 | Feld | Eintrag |
 |---|---|
-| Revision | [x] `ae33fb9` lokal; CI-Revision ausstehend |
-| Befehl | [x] `python3 tests/manual/wheel_smoke.py`; [ ] CI-Lauf des PR |
-| Beobachtetes Ergebnis | [x] Lokal Exit 0: Wheel-Fixtures `3/3`, frische `uv`-venv, Import ohne Checkout, installierter Eval `3/3`, Systemtest `1 OK`; [ ] CI-Ergebnis |
-| User-Boundary-Nachweis | [x] Installierter Prozess aus Temp-Verzeichnis ohne `PYTHONPATH`: Exit 0 und `3/3 fixtures passed`; [ ] `$RUNNER_TEMP`-CI-Nachweis |
+| Revision | [x] `2b9fa9e` (Review-Fixes `c852520`) lokal und in CI |
+| Befehl | [x] `.venv/bin/python tests/manual/wheel_smoke.py`; [x] PR-#24-CI-Lauf |
+| Beobachtetes Ergebnis | [x] Lokal Exit 0 unter CPython 3.12.3; CI Exit 0 unter CPython 3.12.16. Wheel-Fixtures `3/3`, Zip-Import `3/3`, frische Offline-`uv`-venv, Import ohne Checkout, installierter Eval `3/3`, Systemtest `1 OK`; alle 14 PR-Checks grün |
+| User-Boundary-Nachweis | [x] Installierter Prozess aus Temp-Verzeichnis ohne Checkout-`PYTHONPATH`: lokal und in CI Exit 0 mit `3/3 fixtures passed`; CI-Log `[52162643428](https://github.com/pierelucas/BloodClaw/actions/runs/52162643428)` belegt zusätzlich `zipped_resource_check=3/3` und `wheel_smoke_ok` |
 
 ### AP-1.6 · Test-Taxonomieverzeichnisse anlegen und befüllen (L6)
 
@@ -313,10 +313,10 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
 
 | Feld | Eintrag |
 |---|---|
-| Revision | [x] `ae33fb9` |
-| Befehl | [x] `uv run --locked pytest --collect-only -q tests`; [x] `uv run --locked pytest -q -m live tests/live` |
-| Beobachtetes Ergebnis | [x] `201 tests collected`, Exit 0; Unit/Integration/System vorhanden, System ohne Gate `1 skipped`; Live-Verzeichnis leer, aber pytest Exit 5 (`no tests ran`) statt Plan-Erwartung Exit 0 — offen |
-| User-Boundary-Nachweis | [x] Reine Strukturänderung: nicht anwendbar; Verhaltensnachweise liegen in AP-1.1–AP-1.5; Live-Opt-in-Vertrag in `tests/live/README.md` |
+| Revision | [x] `2b9fa9e` |
+| Befehl | [x] `uv run --locked pytest --collect-only -q tests`; [x] `uv run --locked pytest --collect-only -q -m 'not live' tests/live`; [x] `uv run --locked pytest -q -m live tests/live` |
+| Beobachtetes Ergebnis | [x] `207 tests collected`, Exit 0; Unit/Integration/System vorhanden, System ohne Gate `1 skipped`. Beide Live-Verzeichnis-Abfragen liefern null Tests und pytest Exit 5; der Owner akzeptiert Exit 5 ausdrücklich als Nicht-ausgeführt-Ergebnis, nicht als Live-Erfolg |
+| User-Boundary-Nachweis | [x] Reine Strukturänderung: nicht anwendbar; Verhaltensnachweise liegen in AP-1.1–AP-1.5; Live-Opt-in- und Exit-5-Vertrag in `tests/live/README.md` |
 
 ### AP-1.7 · Dokumentationsabgleich und Phasenabschluss
 
@@ -337,17 +337,17 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
 
 | Feld | Eintrag |
 |---|---|
-| Revision | [x] `ae33fb9` |
+| Revision | [x] `2b9fa9e` plus finale Dokumentationsrevision |
 | Befehl | [x] `git diff --check && python3 .github/scripts/check.py "$(git branch --show-current)"` |
-| Beobachtetes Ergebnis | [x] Beide Checks Exit 0; `BUILD_PLAN.md` unverändert; PE-1-1–PE-1-3 in `ARCHITECTURE.md` und `DESIGN.md` synchronisiert |
+| Beobachtetes Ergebnis | [x] Beide Checks Exit 0 für den finalen Dokumentationsdiff; `BUILD_PLAN.md` unverändert; PE-1-1–PE-1-3 in `ARCHITECTURE.md` und `DESIGN.md` synchronisiert |
 | User-Boundary-Nachweis | [x] Reine Doku-Änderung: nicht anwendbar; Verhaltensnachweise liegen in AP-1.1–AP-1.5 |
 
-### Implementierungsnachweise und Abweichungen in `ae33fb9`
+### Implementierungsnachweise und Abweichungen (historisch `ae33fb9`; final siehe §14)
 
 - Hatchling enthält die drei JSON-Dateien über die vorhandene `packages = ["src/bloodclaw"]`-Konfiguration bereits. Ein zusätzlicher `force-include`-Eintrag erzeugte nachweislich doppelte Wheel-Pfade und wurde entfernt. Der anschließende Wheel-Bau und die Archivprüfung belegen `3/3` Paket-Fixtures; die fachliche Anforderung ist damit ohne doppelte Registrierung erfüllt.
 - `uv venv --no-python-downloads` ersetzt `python3 -m venv`, weil auf dem Nachweis-Host `ensurepip` fehlt. Derselbe portable Mechanismus steht im CI-Schritt. Die Installation erfolgt offline aus dem gebauten Wheel.
-- Der finale lokale Lauf umfasst `200 passed, 1 skipped`, Mypy für 27 Quelldateien, Ruff/Format, kanonischen Replay `3/3`, Deadline-Smoke und Wheel-/System-Smoke. Der CI-Lauf steht noch aus.
-- Der leere Live-Lauf liefert bei pytest 9.2.0 Exit 5 (`no tests ran`). Die wörtliche Planerwartung Exit 0 ist nicht durch einen Platzhalter-Test oder eine abgeschwächte Assertion „repariert“ worden; dieser Punkt bleibt offen.
+- Der historische lokale Lauf `ae33fb9` umfasste `200 passed, 1 skipped`; der aktualisierte lokale und CI-Nachweis mit `207 collected`, `206 passed, 1 skipped` und grünem Wheel-Schritt steht in §14.
+- Der leere Live-Lauf liefert bei pytest 9.2.0 Exit 5 (`no tests ran`). Die wörtliche Planerwartung Exit 0 wurde nicht durch einen Platzhalter-Test oder eine abgeschwächte Assertion „repariert“; der Owner hat Exit 5 ausdrücklich als Nicht-ausgeführt-Ergebnis akzeptiert (§14).
 
 ## 9. End-to-End-Abläufe
 
@@ -384,9 +384,9 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
 - [x] AP-1.2 Kein Tool-Dispatch nach Deadline, Handler-Zähler-Tests grün; manueller CLI-Smoke mit Positivkontrolle grün.
 - [x] AP-1.3 `session_id` validiert und attribuiert, Unit- und Komponententests grün (`38 passed, 10 subtests`).
 - [x] AP-1.4 Default-Suite aus Paketressourcen, Sync-Test grün, fremder CWD nachgewiesen (`15 passed, 3 subtests`; CLI `3/3`).
-- [ ] AP-1.5 Lokaler Wheel-/System-Smoke grün (`ae33fb9`); CI-Wheel-Schritt noch ausstehend.
-- [ ] AP-1.6 Taxonomieverzeichnisse versioniert und Collection `201 tests` nachgewiesen; der leere Live-Lauf endet mit pytest Exit 5 statt des im Plan genannten Exit 0 und bleibt zur Klärung offen.
-- [x] AP-1.7 Doku-Abgleich PE-1-1–PE-1-3 synchron, `git diff --check` und Repository-Check grün; finale Phasenfreigabe wartet auf die offenen Punkte oben.
+- [x] AP-1.5 Lokaler Wheel-/Zip-/System-Smoke und CI-Wheel-Schritt grün (`2b9fa9e`; lokal CPython 3.12.3, CI CPython 3.12.16).
+- [x] AP-1.6 Taxonomieverzeichnisse versioniert und Collection `207 tests` nachgewiesen; der leere Live-Lauf endet mit pytest Exit 5, das der Owner ausdrücklich als Nicht-ausgeführt-Ergebnis akzeptiert hat.
+- [x] AP-1.7 Doku-Abgleich PE-1-1–PE-1-3 synchron, `git diff --check` und Repository-Check grün; finale Ergebnisse und Revisionsgrenze stehen in §14.
 
 **Migrationen:** keine (Abschnitt 7).
 
@@ -394,7 +394,7 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
 
 **Doku:** `ARCHITECTURE.md` §12.3/§12.4 und `DESIGN.md` §10.6/§13 synchronisiert; `BUILD_PLAN.md` bleibt unverändert.
 
-**Offene Fremdnachweise:** CI-Lauf des PR (Wheel-Schritt) — lokaler Ersatz nur einmal am Ende gemäß High-Throughput-Regel 5; Ergebnisse früherer Revisionen gelten nicht für geänderten Code.
+**Externe Nachweise:** Für die Code-Revision `2b9fa9e` sind alle 14 PR-#24-Checks grün; der Quality-Lauf `52162643428` enthält Offline-Tests, Repo-Replay sowie Wheel-, Zip- und installierten-Systemtest. Die abschließende reine Dokumentationsrevision wird ebenfalls in PR #24 geprüft; ihr finales CI-Ergebnis wird in der PR-Beschreibung geführt. Spätere native/Kiri/Live-/Viewport-Gates bleiben ausdrücklich in `first_build/phase-00-audit.md` offen.
 
 ## 13. Rollback, Dokumentationsabgleich und Handoff
 
@@ -412,3 +412,25 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
 - **PE-1-2:** Die Default-Suite wird als Bytekopie unter `src/bloodclaw/eval/default_suite/` paketgebündelt; `tests/fixtures/traces` bleibt kanonische CI-Suite; ein Byt-Sync-Test verhindert doppelte Wahrheit. Der Verzeichnisname `default_suite` vermeidet eine Importkollision mit dem in der Zielstruktur vorgesehenen Modul `eval/fixtures.py`. Diese Paket-Zusatzdatei ist in der Zielstruktur aus `first_build/README.md` §4 aufgeführt und ist in `ARCHITECTURE.md` §12.3 zu synchronisieren.
 - **PE-1-3:** `BLOODCLAW_EVAL_SUITE` akzeptiert nur absolute Pfade (fail closed gegen CWD-abhängiges Verhalten).
 - **PE-1-4:** Der Wheel-Nachweis wird als eigener CI-Schritt plus Env-gesteuertem Systemtest plus manuellem Skript geführt; `tests/live` bleibt in Phase 1 bewusst leer (Opt-in-Vertrag in `tests/live/README.md`).
+
+## 14. Review-Nachtrag und Phasenabschluss (`c852520`/`2b9fa9e`)
+
+### Tatsächlich ausgeführte Nachweise
+
+- Die Review-Korrekturen sind in `c852520` (`fix: harden eval fixture boundaries`) enthalten. Der CI-Wheel-Schritt ruft dasselbe `tests/manual/wheel_smoke.py` wie der lokale Nachweis auf; dadurch entfallen abweichende CI-/Manual-Logik und der Zip-Import-Pfad wird mitgeprüft. Ungültige Fixture-Dateinamen und ungültige `response_matches`-Regexe werden als `FixtureError` mit `invalid_session_id` beziehungsweise `invalid_regex` abgelehnt; die CLI endet mit Exit 1 ohne Traceback. Die normalisierte Fixture-Session-ID wird einmal berechnet und für alle Turns sowie das kombinierte Ergebnis verwendet.
+- `2b9fa9e` (`fix: run wheel smoke with locked Python`) ändert ausschließlich den CI-Aufruf auf `.venv/bin/python tests/manual/wheel_smoke.py`. Das CI-Log von `c852520` hatte gezeigt, dass das vorherige `python3` dort /usr/bin/python3 3.14.4 statt der gesperrten Python-3.12-Umgebung benutzte. Produktionscode wurde durch `2b9fa9e` nicht geändert.
+- Gezielter Lauf über `test_eval_replay.py`, `test_cli_eval.py`, `test_turn.py` und `test_eval_package_suite.py` am unveränderten Produktionscode-Stand: **53 passed, 6 subtests passed**, Exit 0.
+- `ruff check . .github/scripts`: Exit 0; `ruff format --check . .github/scripts`: **58 files already formatted**. `mypy .`: **Success: no issues found in 27 source files**. Der isolierte Ruff-S-Security-Lauf mit den dokumentierten engen Test-Ausnahmen: Exit 0.
+- Lokaler Offline-Lauf `c852520` nach `uv sync --locked`: **207 collected, 206 passed, 1 skipped**. Der Skip ist der ohne explizites Env-Gate deaktivierte installierte-CLI-Systemtest; derselbe Test läuft im Wheel-Smoke und wird dort mit `Ran 1 test … OK` ausgeführt. Der finale CI-Lauf `2b9fa9e` bestätigt unabhängig **206 passed, 1 skipped** und Repo-Replay **3/3**.
+- Lokal `bloodclaw eval run` mit paketgebündelter Default-Suite und `bloodclaw eval run --suite tests/fixtures/traces`: jeweils **3/3 fixtures passed**, Exit 0.
+- `pytest --collect-only -q tests`: **207 tests collected**, Exit 0. `pytest --collect-only -q -m 'not live' tests/live`: null Tests, Exit 5. `pytest -q -m live tests/live`: `no tests ran`, Exit 5. Der Owner hat Exit 5 für die absichtlich leere Live-Suite ausdrücklich akzeptiert. Das ist ein dokumentierter **nicht ausgeführter** Live-Nachweis, kein bestandener Live-Test; ein Platzhalter-Test wurde nicht hinzugefügt. Die Semantik steht auch in `tests/live/README.md`.
+- `python3 tests/manual/deadline_smoke.py`: Exit 0 (`deadline_smoke_ok`). Der Wheel-Smoke endet lokal mit `python3` und nach der CI-Korrektur mit `.venv/bin/python` jeweils Exit 0 unter CPython 3.12.3 (`wheel_smoke_ok`) mit `wheel_fixture_check=3/3`, `zipped_resource_check=3/3`, installiertem Eval `3/3` und Systemtest `Ran 1 test … OK`.
+- **Finale Code-CI `2b9fa9e`:** alle **14/14 PR-#24-Checks erfolgreich**. Der Quality-Lauf [52162643428](https://github.com/pierelucas/BloodClaw/actions/runs/52162643428) belegt CPython **3.12.16**, **206 passed, 1 skipped**, Repo-Replay **3/3**, `wheel_fixture_check=3/3`, `zipped_resource_check=3/3`, installierten Eval **3/3**, Systemtest **OK** und `wheel_smoke_ok`.
+- Die abschließende Revision nach diesem Eintrag ändert nur Nachweise/Dokumentation. Ihr eigener CI-Lauf wird wie jede Revision in PR #24 geführt; das finale Ergebnis wird in der PR-Beschreibung ergänzt, ohne dass diese Datei einen selbstreferenziellen Commit-Hash enthalten muss.
+
+### Bewusst an spätere Phasen übergebenene Review-Befunde
+
+- Die Deadline-Prüfungen sind kooperative Checkpoints. Ein ewig blockierender awaited `model.complete`- oder `handler.call`-Aufruf hat noch keinen harten Watchdog. Außerdem kann das breite `except Exception` in `_dispatch` `TurnAbortedError`/`DeadlineExceededError` in `tool_error` umwandeln. Das wurde in dieser kleinen Phase-1-Korrektur nicht umgebaut; die Provider-/Worker-Phasen müssen das zusammen mit der Whole-Call/Result-Behandlung ausdrücklich entwerfen und testen.
+- `validate_session_id` erfüllt weiterhin genau den Phase-1-Vertrag (Trim, 1–128 Zeichen, Ablehnung von Kontrollzeichen unter `0x20`). `/`, `\`, `..`, DEL und C1-Controlzeichen sind nicht zusätzlich verboten. Vor einer Verschärfung für die Phase-2-Persistenz müssen Spezifikation und Tests synchron geändert werden; stillschweigende Verschärfung ist nicht erfolgt.
+- `max_steps` zählt weiterhin Modellaufrufe, nicht einzelne Tool-Aufrufe.
+- Zusätzliche Replay-Schema-Härtung bleibt für die später betroffene Eval-/Provider-Arbeit offen: `exact_tool_calls`, Unterschied zwischen fehlendem Schlüssel und `null`, Fehlerhaltung über mehrere Turns sowie aborted Ergebnisse mit `error=None`.
