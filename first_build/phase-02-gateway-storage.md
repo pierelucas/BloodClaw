@@ -564,10 +564,12 @@ Die statischen AP-2.3-Reviews haben eine zirkuläre Abhängigkeitskette und eine
 
 | Feld | Eintrag |
 |---|---|
-| Revision | [ ] |
-| Befehl | [ ] `uv run --locked pytest -q tests/component/test_config.py tests/component/test_gateway_bootstrap.py -k pause` |
-| Beobachtetes Ergebnis | [ ] |
-| User-Boundary-Nachweis | [ ] Echter Prozess: `gateway pause`, Prozess beenden, neu starten, `gateway status` zeigt `paused` (Prozessprotokoll mit Revision) |
+| Revision | [x] Code `9ba4da249957995ee98cd73ebefa2ecf3ad39d7f` (`feat: make gateway pause canonical`). This evidence revision changes only acceptance and audit documentation; its exact hash and CI are recorded in PR #24. Independent static review and follow-up found no high/medium blockers, and all six low findings were addressed. |
+| Befehl | [x] Exact plan command: `uv run --locked pytest -q tests/component/test_config.py tests/component/test_gateway_bootstrap.py -k pause`; broader focused selection; full offline suite; Mypy, Ruff check/format, isolated S scan, both eval replays, wheel/zip/installed and deadline smoke. Independent Laptop-2 verification used a `git archive` of `9ba4da2` and ran locked offline pytest, Mypy, Ruff check/format, and both eval replays. Both CI quality logs were inspected. |
+| Beobachtetes Ergebnis | [x] Exact plan command: **15 passed, 33 deselected, 2 subtests passed**. Broader focused selection: **131 passed, 21 subtests passed**. Local full offline: **300 passed, 1 skipped, 81 subtests passed in 15.93s**; Mypy **29 source files** clean; Ruff/format **63 files** clean; security, both replays **3/3**, wheel/zip/installed eval **3/3**, system test OK, `wheel_smoke_ok`, and `deadline_smoke_ok`. The final direct `complete_legacy_pause_migration` agent-denial assertion passed **1 test**, with Ruff, format, and `git diff --check` clean. Laptop-2 under CPython **3.12.3**: **300 passed, 1 skipped, 81 subtests passed in 10.33s**, Mypy **29** clean, Ruff clean, **63 files** formatted, both replays **3/3**, marker `laptop2_ap24_verify_ok`; local and remote temporary-directory counts after cleanup were both **0**. Code CI: **14/14 checks**; quality runs [52243515759](https://github.com/pierelucas/BloodClaw/actions/runs/52243515759) (push) and [52243522044](https://github.com/pierelucas/BloodClaw/actions/runs/52243522044) (pull request) both logged CPython **3.12.16**, **300 passed, 1 skipped**, Mypy **29** clean, replay/wheel/zip/installed eval **3/3**, system test OK, and `wheel_smoke_ok`. |
+| User-Boundary-Nachweis | [x] Real separate CLI processes from a foreign CWD with synthetic UID 1000 and temporary roots proved two pause restarts, resume readiness, legacy paused migration, and the stable conflict path on the AP-2.4 production tree committed as `9ba4da2`: `ap24_pause_cli_smoke_ok restarts=2 resume=ready legacy=paused conflict=storage:legacy_pause_conflict`. No production data or live service was used. |
+
+- **Review and residual risk:** The independent reviewer performed static read-only review, not test execution; all execution evidence above comes from main-agent local, Laptop-2, real-CLI, or CI commands. Optional low-risk residuals are OSError reporting asymmetry and deliberate hook-cause collapse to exception types. The previously missing direct agent-denial assertion for `complete_legacy_pause_migration` was added and passed without changing production code after the full local run.
 
 ### AP-2.5 · Rein lesende Diagnose ohne Lock-/Migrationseiteneffekt
 
@@ -707,7 +709,7 @@ Die statischen AP-2.3-Reviews haben eine zirkuläre Abhängigkeitskette und eine
 - [x] AP-2.1 Migration 5 gegen echte SQLite inkl. Upgrade/Interrupt/Idempotenz grün; Code `af7f346`, Evidence `d489067` und 14/14 CI in der AP-2.1-Checkliste.
 - [x] AP-2.2 Principals und Owner/Scope vor jedem Zugriff erzwungen und negativ getestet; Code `8171223`, lokale/CLI-/Review-Nachweise und 14/14 CI oben in dieser Checkliste.
 - [x] AP-2.3A Storage-Metadaten, atomare AP-2.2-Transition, Seq/Dedup und Turn-Primitive gegen echte SQLite grün; Code `ae99f5e`, Review-, Boundary- und 14/14-CI-Nachweise in der AP-2.3A-Checkliste. Produktives AP-2.3 bleibt offen.
-- [ ] AP-2.4 Pause kanonisch in `gateway_state`; Legacy-Migration genau einmal transaktional; Konflikt fail closed.
+- [x] **AP-2.4:** canonical pause in `gateway_state`, exactly-once transactional legacy migration, and fail-closed conflicts accepted at code `9ba4da2`; local, Laptop-2, real-CLI, independent-review, and 14/14 CI evidence are recorded in its checklist. The evidence-revision hash and CI are recorded in PR #24.
 - [ ] AP-2.5 Read-only-Diagnose ohne Lock-/Migration-/WAL-Effekt nachgewiesen.
 - [ ] AP-2.6 Exklusiver Besitz, sichere Wiederaufnahme, unbekannte Ergebnisse und expliziter Legacy-Claim geprüft.
 - [ ] AP-2.7 Begrenzte FIFO-Queues, faire Planung, Control-Lane, Dedup vor Enqueue und GatewayTurnRunner.
