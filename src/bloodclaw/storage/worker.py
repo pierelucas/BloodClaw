@@ -2,8 +2,9 @@
 
 All database access goes through one connection and short transactions.
 Data methods require an authoritative principal. Open/close, schema version,
-global pause reads, and the identity-row primitives are trusted lifecycle or
-authentication substrate, not general-purpose data APIs.
+global pause reads, identity-row primitives, and boot/recovery methods are
+trusted lifecycle or authentication substrate, not general-purpose data APIs.
+Boot/recovery methods require the bootstrap caller's exclusive OS lock.
 """
 
 from __future__ import annotations
@@ -57,6 +58,28 @@ class PrincipalRef:
     role: str
     channel: str
     owner_scope: str
+
+
+@dataclass(frozen=True)
+class BootRecord:
+    """Persistent gateway boot lifecycle metadata."""
+
+    boot_id: str
+    pid: int
+    started_at: int
+    ended_at: int | None
+    clean_shutdown: bool
+
+
+@dataclass(frozen=True)
+class RecoveryReport:
+    """Atomic recovery outcome; pending counts block readiness."""
+
+    recovered_boots: int
+    requeued: int
+    outcome_unknown: int
+    boot_lost: int
+    pending: int
 
 
 @dataclass(frozen=True)
@@ -376,6 +399,92 @@ class Storage:
         conn = self._require_conn()
         row = conn.execute("SELECT version FROM schema_version").fetchone()
         return int(row[0]) if row else 0
+
+    # --- Trusted boot lifecycle substrate: caller must hold the OS lock ---
+
+    @staticmethod
+    def _validate_boot_id(value: object, error_code: str) -> str:
+        if not isinstance(value, str):
+            raise StorageError(error_code)
+        try:
+            normalized = validate_session_id(value)
+        except ValueError as exc:
+            raise StorageError(error_code) from exc
+        if normalized != value or not value.startswith("boot-"):
+            raise StorageError(error_code)
+        return value
+
+    @staticmethod
+    def _boot_record_from_row(row: tuple[Any, ...]) -> BootRecord:
+        boot_id = Storage._validate_boot_id(row[0], "recovery_required")
+        pid, started_at, ended_at, clean_shutdown = row[1:]
+        if type(pid) is not int or pid <= 0:
+            raise StorageError("recovery_required")
+        if type(started_at) is not int or started_at < 0:
+            raise StorageError("recovery_required")
+        if ended_at is not None and (type(ended_at) is not int or ended_at < 0):
+            raise StorageError("recovery_required")
+        if type(clean_shutdown) is not int or clean_shutdown not in {0, 1}:
+            raise StorageError("recovery_required")
+        return BootRecord(
+            boot_id=boot_id,
+            pid=pid,
+            started_at=started_at,
+            ended_at=ended_at,
+            clean_shutdown=bool(clean_shutdown),
+        )
+
+    def register_boot(self, boot_id: str, pid: int, started_at: int) -> None:
+        """Register one open boot while the caller holds exclusive ownership."""
+        boot_id = self._validate_boot_id(boot_id, "recovery_required")
+        if type(pid) is not int or pid <= 0:
+            raise StorageError("recovery_required")
+        started_at = self._validate_timestamp(started_at, "recovery_required")
+        with self._immediate() as conn:
+            try:
+                conn.execute(
+                    "INSERT INTO gateway_boots "
+                    "(boot_id, pid, started_at, ended_at, clean_shutdown) "
+                    "VALUES (?, ?, ?, NULL, 0)",
+                    (boot_id, pid, started_at),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise StorageError("recovery_required") from exc
+
+    def finish_boot(self, boot_id: str, ended_at: int, *, clean_shutdown: bool) -> None:
+        """Close one open boot once, before the caller releases its lock."""
+        boot_id = self._validate_boot_id(boot_id, "recovery_required")
+        ended_at = self._validate_timestamp(ended_at, "recovery_required")
+        if not isinstance(clean_shutdown, bool):
+            raise StorageError("recovery_required")
+        with self._immediate() as conn:
+            cursor = conn.execute(
+                "UPDATE gateway_boots SET ended_at = ?, clean_shutdown = ? "
+                "WHERE boot_id = ? AND ended_at IS NULL",
+                (ended_at, int(clean_shutdown), boot_id),
+            )
+            if cursor.rowcount != 1:
+                raise StorageError("recovery_required")
+
+    def last_boot(self) -> BootRecord | None:
+        """Return the newest persistent boot record for redacted diagnosis."""
+        row = self._require_conn()
+        record = row.execute(
+            "SELECT boot_id, pid, started_at, ended_at, clean_shutdown "
+            "FROM gateway_boots ORDER BY rowid DESC LIMIT 1"
+        ).fetchone()
+        return None if record is None else self._boot_record_from_row(record)
+
+    def recovery_pending(self) -> bool:
+        """Read the validated recovery blocker without changing it."""
+        conn = self._require_conn()
+        record = conn.execute(
+            "SELECT value FROM gateway_state WHERE key = 'recovery_pending'"
+        ).fetchone()
+        value: object = None if record is None else record[0]
+        if not isinstance(value, str) or value not in {"0", "1"}:
+            raise StorageError("recovery_required")
+        return value == "1"
 
     # --- Trusted identity substrate: sole caller is PrincipalRegistry ---
 
@@ -1114,8 +1223,9 @@ class Storage:
         session_id = self._existing_id(session_id, "invalid_session")
         message_id = self._existing_id(message_id, "invalid_message")
         self._validate_timestamp(started_at, "invalid_turn")
-        if boot_id is not None:
-            raise StorageError("invalid_turn")
+        valid_boot_id = (
+            None if boot_id is None else self._validate_boot_id(boot_id, "invalid_turn")
+        )
         with self._immediate() as conn:
             current = self._require_current(principal)
             session_row = self._session_by_id_row(conn, session_id)
@@ -1153,8 +1263,14 @@ class Storage:
                 conn.execute(
                     "INSERT INTO turns "
                     "(turn_id, session_id, seq, state, started_at, boot_id) "
-                    "VALUES (?, ?, ?, 'open', ?, NULL)",
-                    (turn_id, session_id, seq_row[0] + 1, started_at),
+                    "VALUES (?, ?, ?, 'open', ?, ?)",
+                    (
+                        turn_id,
+                        session_id,
+                        seq_row[0] + 1,
+                        started_at,
+                        valid_boot_id,
+                    ),
                 )
             except sqlite3.IntegrityError as exc:
                 raise StorageError("duplicate_turn") from exc
@@ -1343,15 +1459,24 @@ class Storage:
     # --- Explicit legacy claim primitive; local UID/lock wiring is AP-2.6 ---
 
     def claim_legacy_sessions(
-        self, principal: PrincipalRef, claimed_at: int = 0
+        self,
+        principal: PrincipalRef,
+        claimed_at: int = 0,
+        *,
+        lock_held: Callable[[], bool] | None = None,
     ) -> int:
         """Claim NULL-owner rows as an active owner, never adopting orphans.
 
         Only ``owner_principal`` and ``updated_at`` change; IDs and provenance
         remain stable, and already-owned or revoked-owned rows are untouched.
+        Production callers supply a lock check inside this same transaction.
         """
         self._validate_timestamp(claimed_at, "invalid_session")
+        if lock_held is not None and not callable(lock_held):
+            raise StorageError("already_running")
         with self._immediate() as conn:
+            if lock_held is not None and not lock_held():
+                raise StorageError("already_running")
             current = self._require_current(principal)
             if current.role != "owner":
                 raise IdentityError("scope_denied")
@@ -1360,7 +1485,179 @@ class Storage:
                 "WHERE owner_principal IS NULL",
                 (current.principal_id, claimed_at),
             )
+            if lock_held is not None and not lock_held():
+                raise StorageError("already_running")
             return cursor.rowcount
+
+    def recover_incomplete(
+        self,
+        current_boot_id: str,
+        recovered_at: int,
+        *,
+        lock_held: Callable[[], bool],
+    ) -> RecoveryReport:
+        """Recover proven dead work without replaying uncertain dispatch.
+
+        The caller must hold the exclusive OS lock. Only unstarted queue rows
+        from unclean predecessor boots are requeued. Started dispatches become
+        ``failed/outcome_unknown`` and open turns become ``failed/boot_lost``.
+        Every remaining active or contradictory ownership row blocks readiness.
+        """
+        current_boot_id = self._validate_boot_id(current_boot_id, "recovery_required")
+        recovered_at = self._validate_timestamp(recovered_at, "recovery_required")
+        if not callable(lock_held):
+            raise StorageError("recovery_required")
+        with self._immediate() as conn:
+            if not lock_held():
+                raise StorageError("recovery_required")
+            current_row = conn.execute(
+                "SELECT boot_id, pid, started_at, ended_at, clean_shutdown "
+                "FROM gateway_boots WHERE boot_id = ?",
+                (current_boot_id,),
+            ).fetchone()
+            if current_row is None:
+                raise StorageError("recovery_required")
+            current = self._boot_record_from_row(current_row)
+            if current.ended_at is not None or current.clean_shutdown:
+                raise StorageError("recovery_required")
+            marker = conn.execute(
+                "SELECT value FROM gateway_state WHERE key = 'recovery_pending'"
+            ).fetchone()
+            if marker is None or marker[0] not in {"0", "1"}:
+                raise StorageError("recovery_required")
+
+            dead_rows = conn.execute(
+                "SELECT boot_id, pid, started_at, ended_at, clean_shutdown "
+                "FROM gateway_boots "
+                "WHERE clean_shutdown = 0 AND boot_id <> ? ORDER BY rowid",
+                (current_boot_id,),
+            ).fetchall()
+            dead_boots = [self._boot_record_from_row(row) for row in dead_rows]
+            requeued = 0
+            outcome_unknown = 0
+            boot_lost = 0
+
+            for boot in dead_boots:
+                queue_rows = conn.execute(
+                    "SELECT queue_id, dispatch_started, state, started_at, "
+                    "finished_at, error_code FROM queue_items "
+                    "WHERE boot_id = ? ORDER BY rowid",
+                    (boot.boot_id,),
+                ).fetchall()
+                for row in queue_rows:
+                    queue_id, dispatch, state, started, finished, error = row
+                    if (
+                        type(dispatch) is not int
+                        or dispatch not in {0, 1}
+                        or not isinstance(state, str)
+                    ):
+                        continue
+                    if state in {"done", "failed", "discarded"}:
+                        continue
+                    if state not in {"queued", "running"}:
+                        continue
+                    if dispatch == 0:
+                        if (
+                            started is not None
+                            or finished is not None
+                            or error is not None
+                        ):
+                            continue
+                        cursor = conn.execute(
+                            "UPDATE queue_items SET state = 'queued', "
+                            "dispatch_started = 0, boot_id = NULL, "
+                            "started_at = NULL, finished_at = NULL, "
+                            "error_code = NULL WHERE queue_id = ? AND boot_id = ? "
+                            "AND dispatch_started = 0 "
+                            "AND state IN ('queued', 'running')",
+                            (queue_id, boot.boot_id),
+                        )
+                        if cursor.rowcount != 1:
+                            raise StorageError("recovery_required")
+                        requeued += 1
+                    else:
+                        if started is None or finished is not None or error is not None:
+                            continue
+                        cursor = conn.execute(
+                            "UPDATE queue_items SET state = 'failed', "
+                            "error_code = 'outcome_unknown', finished_at = ? "
+                            "WHERE queue_id = ? AND boot_id = ? "
+                            "AND dispatch_started = 1 "
+                            "AND state IN ('queued', 'running')",
+                            (recovered_at, queue_id, boot.boot_id),
+                        )
+                        if cursor.rowcount != 1:
+                            raise StorageError("recovery_required")
+                        outcome_unknown += 1
+
+                turn_rows = conn.execute(
+                    "SELECT turn_id, ended_at, error_code FROM turns "
+                    "WHERE boot_id = ? AND state = 'open' ORDER BY rowid",
+                    (boot.boot_id,),
+                ).fetchall()
+                for turn_id, ended_at, error_code in turn_rows:
+                    if ended_at is not None or error_code is not None:
+                        continue
+                    cursor = conn.execute(
+                        "UPDATE turns SET state = 'failed', ended_at = ?, "
+                        "error_code = 'boot_lost' "
+                        "WHERE turn_id = ? AND boot_id = ? AND state = 'open'",
+                        (recovered_at, turn_id, boot.boot_id),
+                    )
+                    if cursor.rowcount != 1:
+                        raise StorageError("recovery_required")
+                    boot_lost += 1
+
+            pending = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM queue_items WHERE "
+                    "state IS NULL "
+                    "OR state NOT IN "
+                    "('queued', 'running', 'done', 'failed', 'discarded') "
+                    "OR dispatch_started IS NULL "
+                    "OR dispatch_started NOT IN (0, 1) "
+                    "OR state = 'running' "
+                    "OR (state = 'queued' AND (boot_id IS NOT NULL "
+                    "OR dispatch_started <> 0 OR started_at IS NOT NULL "
+                    "OR finished_at IS NOT NULL OR error_code IS NOT NULL)) "
+                    "OR (state IN ('done', 'failed', 'discarded') AND "
+                    "(finished_at IS NULL "
+                    "OR (dispatch_started = 1 AND started_at IS NULL)))"
+                ).fetchone()[0]
+            )
+            pending += int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM turns WHERE state IS NULL "
+                    "OR state NOT IN ('open', 'completed', 'aborted', 'failed') "
+                    "OR state = 'open' "
+                    "OR (state IN ('completed', 'aborted', 'failed') "
+                    "AND ended_at IS NULL)"
+                ).fetchone()[0]
+            )
+            pending += int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM gateway_boots WHERE boot_id <> ? "
+                    "AND (clean_shutdown IS NULL "
+                    "OR clean_shutdown NOT IN (0, 1) "
+                    "OR (clean_shutdown = 1 AND ended_at IS NULL))",
+                    (current_boot_id,),
+                ).fetchone()[0]
+            )
+            cursor = conn.execute(
+                "UPDATE gateway_state SET value = ? WHERE key = 'recovery_pending'",
+                ("1" if pending else "0",),
+            )
+            if cursor.rowcount != 1:
+                raise StorageError("recovery_required")
+            if not lock_held():
+                raise StorageError("recovery_required")
+            return RecoveryReport(
+                recovered_boots=len(dead_boots),
+                requeued=requeued,
+                outcome_unknown=outcome_unknown,
+                boot_lost=boot_lost,
+                pending=pending,
+            )
 
     # --- Diagnostics ---
 

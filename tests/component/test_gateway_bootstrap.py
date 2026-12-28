@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
+import json
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 
@@ -24,6 +30,9 @@ from bloodclaw.gateway.bootstrap import (
 )
 from bloodclaw.gateway.identity import PrincipalRegistry
 from bloodclaw.storage.worker import Storage, StorageError
+
+REPO_ROOT = Path(__file__).parents[2]
+GATEWAY_PROCESS = Path(__file__).parents[1] / "support" / "gateway_process.py"
 
 
 class BootstrapTests(unittest.TestCase):
@@ -45,10 +54,108 @@ class BootstrapTests(unittest.TestCase):
             bootstrap.stop()
         self.assertEqual(result.readiness, Readiness.READY)
 
+    @staticmethod
+    def _process_env() -> dict[str, str]:
+        return {
+            "PYTHONPATH": str(REPO_ROOT / "src"),
+            "PATH": "/usr/bin:/bin",
+        }
+
+    @staticmethod
+    def _reap_process(process: subprocess.Popen[str]) -> None:
+        if process.poll() is None:
+            process.kill()
+        try:
+            process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate(timeout=5)
+
+    def _launch_gateway(self, work: str = "none") -> tuple[subprocess.Popen[str], Path]:
+        ready = self.root / f"ready-{uuid.uuid4().hex}.json"
+        process = subprocess.Popen(  # noqa: S603
+            [
+                sys.executable,
+                str(GATEWAY_PROCESS),
+                "hold",
+                "--config",
+                str(self.config_path),
+                "--ready",
+                str(ready),
+                "--work",
+                work,
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            cwd=self.root,
+            env=self._process_env(),
+        )
+        self.addCleanup(self._reap_process, process)
+        return process, ready
+
+    def _wait_ready(
+        self, process: subprocess.Popen[str], ready: Path
+    ) -> dict[str, object]:
+        deadline = time.monotonic() + 10
+        while not ready.exists():
+            if process.poll() is not None:
+                stdout, stderr = process.communicate(timeout=5)
+                self.fail(f"gateway exited early: {stdout} {stderr}")
+            if time.monotonic() >= deadline:
+                self.fail("gateway ready timeout")
+            time.sleep(0.02)
+        return json.loads(ready.read_text(encoding="utf-8"))
+
+    def _spawn_gateway(
+        self, work: str = "none"
+    ) -> tuple[subprocess.Popen[str], dict[str, object]]:
+        process, ready = self._launch_gateway(work)
+        return process, self._wait_ready(process, ready)
+
+    def _stop_gateway(self, process: subprocess.Popen[str]) -> None:
+        stdout, stderr = process.communicate(input="", timeout=10)
+        self.assertEqual(process.returncode, 0, stdout + stderr)
+
+    def _dead_pid(self) -> int:
+        process = subprocess.Popen(  # noqa: S603
+            [sys.executable, str(GATEWAY_PROCESS), "--help"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=self._process_env(),
+        )
+        process.communicate(timeout=10)
+        self.assertEqual(process.returncode, 0)
+        try:
+            os.kill(process.pid, 0)
+        except ProcessLookupError:
+            return process.pid
+        raise AssertionError("dead PID was reused before the lock fixture")
+
+    def _fresh_gateway(self, name: str) -> tuple[Path, Path]:
+        data_root = self.root / name
+        data_root.mkdir()
+        config_path = self.root / f"{name}.toml"
+        save_config(
+            config_path,
+            GatewayConfig(storage=StorageConfig(data_root=data_root)),
+        )
+        return config_path, data_root
+
     def _principal_count(self) -> int:
         conn = sqlite3.connect(str(self.data_root / "gateway.sqlite"))
         try:
             return int(conn.execute("SELECT COUNT(*) FROM principals").fetchone()[0])
+        finally:
+            conn.close()
+
+    def _rows(
+        self, sql: str, parameters: tuple[object, ...] = ()
+    ) -> list[tuple[object, ...]]:
+        conn = sqlite3.connect(str(self.data_root / "gateway.sqlite"))
+        try:
+            return conn.execute(sql, parameters).fetchall()
         finally:
             conn.close()
 
@@ -152,6 +259,7 @@ class BootstrapTests(unittest.TestCase):
         result = bootstrap.start(env={})
         self.assertEqual(result.readiness, Readiness.FAILED)
         self.assertIsNotNone(result.error)
+        self.assertIsNone(bootstrap.boot_id)
 
     def test_unknown_config_key_blocks_start(self) -> None:
         self.config_path.write_text(
@@ -253,7 +361,7 @@ class BootstrapTests(unittest.TestCase):
 
         self.assertEqual(result.readiness, Readiness.FAILED)
         self.assertEqual(result.error, "identity:OperationalError")
-        self.assertFalse((self.data_root / "gateway.lock").exists())
+        self.assertTrue((self.data_root / "gateway.lock").exists())
 
     def test_start_is_lookup_only_and_initialize_creates_owner(self) -> None:
         fresh_root = self.root / "fresh-data"
@@ -266,7 +374,7 @@ class BootstrapTests(unittest.TestCase):
         result = lookup.start(env={})
         self.assertEqual(result.readiness, Readiness.FAILED)
         self.assertEqual(result.error, "identity:uninitialized")
-        self.assertFalse((fresh_root / "gateway.lock").exists())
+        self.assertTrue((fresh_root / "gateway.lock").exists())
         conn = sqlite3.connect(str(fresh_root / "gateway.sqlite"))
         try:
             self.assertEqual(
@@ -304,7 +412,7 @@ class BootstrapTests(unittest.TestCase):
         result = bootstrap.start(env={})
         self.assertEqual(result.readiness, Readiness.FAILED)
         self.assertEqual(result.error, "identity:ambiguous_principal")
-        self.assertFalse((self.data_root / "gateway.lock").exists())
+        self.assertTrue((self.data_root / "gateway.lock").exists())
 
     def test_repeated_start_stop_cycles(self) -> None:
         """Lookup-only starts can be repeated after clean shutdown."""
@@ -647,6 +755,392 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse(bootstrap.is_paused())
         self.assertTrue(abort_event.is_set())
         self.assertEqual(epochs, [1])
+
+    def test_boot_history_and_lock_metadata_survive_restart(self) -> None:
+        bootstrap = GatewayBootstrap(self.config_path)
+        result = bootstrap.start(env={})
+        self.assertEqual(result.readiness, Readiness.READY)
+        boot_id = bootstrap.boot_id
+        self.assertIsNotNone(boot_id)
+        lock_path = self.data_root / "gateway.lock"
+        inode = lock_path.stat().st_ino
+        metadata = json.loads(lock_path.read_text(encoding="utf-8"))
+        self.assertEqual(set(metadata), {"boot_id", "pid", "started_at"})
+        self.assertEqual(metadata["boot_id"], boot_id)
+        self.assertEqual(metadata["pid"], os.getpid())
+        self.assertEqual(
+            self._rows(
+                "SELECT ended_at, clean_shutdown FROM gateway_boots WHERE boot_id = ?",
+                (boot_id,),
+            ),
+            [(None, 0)],
+        )
+        diagnostic = bootstrap.diagnose()
+        self.assertEqual(diagnostic["boot_id"], boot_id)
+        self.assertFalse(diagnostic["recovery_pending"])
+        self.assertFalse(diagnostic["stale_lock_recovered"])
+        self.assertEqual(diagnostic["last_boot"]["boot_id"], boot_id)
+        bootstrap.stop()
+
+        self.assertTrue(lock_path.exists())
+        self.assertEqual(lock_path.stat().st_ino, inode)
+        self.assertEqual(
+            self._rows(
+                "SELECT ended_at IS NOT NULL, clean_shutdown "
+                "FROM gateway_boots WHERE boot_id = ?",
+                (boot_id,),
+            ),
+            [(1, 1)],
+        )
+        restarted = GatewayBootstrap(self.config_path)
+        self.assertEqual(restarted.start(env={}).readiness, Readiness.READY)
+        self.assertNotEqual(restarted.boot_id, boot_id)
+        restarted.stop()
+        self.assertEqual(
+            self._rows("SELECT COUNT(*) FROM gateway_boots"),
+            [(3,)],
+        )
+
+    def test_lock_rejects_symlink_mode_and_empty_metadata(self) -> None:
+        config_path, data_root = self._fresh_gateway("lock-symlink")
+        target = self.root / "lock-target"
+        target.write_text("unchanged", encoding="utf-8")
+        os.symlink(target, data_root / "gateway.lock")
+        symlink = GatewayBootstrap(config_path)
+        result = symlink.start(env={})
+        symlink.stop()
+        self.assertEqual(result.readiness, Readiness.FAILED)
+        self.assertEqual(result.error, "lock:unsafe_file")
+        self.assertEqual(target.read_text(encoding="utf-8"), "unchanged")
+
+        config_path, data_root = self._fresh_gateway("lock-mode")
+        lock_path = data_root / "gateway.lock"
+        lock_path.write_text("", encoding="utf-8")
+        lock_path.chmod(0o644)
+        unsafe = GatewayBootstrap(config_path)
+        result = unsafe.start(env={})
+        unsafe.stop()
+        self.assertEqual(result.readiness, Readiness.FAILED)
+        self.assertEqual(result.error, "lock:unsafe_file")
+
+        config_path, data_root = self._fresh_gateway("lock-empty")
+        (data_root / "gateway.lock").write_text("", encoding="utf-8")
+        (data_root / "gateway.lock").chmod(0o600)
+        empty = GatewayBootstrap(config_path)
+        result = empty.start(env={})
+        empty.stop()
+        self.assertEqual(result.readiness, Readiness.FAILED)
+        self.assertEqual(result.error, "lock:metadata_conflict")
+
+    def test_legacy_lock_pid_liveness_guards_mixed_versions(self) -> None:
+        config_path, data_root = self._fresh_gateway("legacy-live")
+        lock_path = data_root / "gateway.lock"
+        lock_path.write_text(str(os.getpid()), encoding="utf-8")
+        lock_path.chmod(0o600)
+        live = GatewayBootstrap(config_path)
+        result = live.start(env={})
+        live.stop()
+        self.assertEqual(result.readiness, Readiness.FAILED)
+        self.assertEqual(result.error, "already_running")
+        self.assertEqual(lock_path.read_text(encoding="utf-8"), str(os.getpid()))
+
+        config_path, data_root = self._fresh_gateway("legacy-dead")
+        lock_path = data_root / "gateway.lock"
+        lock_path.write_text(str(self._dead_pid()), encoding="utf-8")
+        lock_path.chmod(0o600)
+        recovered = GatewayBootstrap(config_path)
+        result = recovered.initialize(env={})
+        self.assertEqual(result.readiness, Readiness.READY)
+        self.assertTrue(recovered.diagnose()["stale_lock_recovered"])
+        recovered.stop()
+        metadata = json.loads(lock_path.read_text(encoding="utf-8"))
+        self.assertEqual(set(metadata), {"boot_id", "pid", "started_at"})
+
+    def test_lock_held_by_other_process(self) -> None:
+        first, metadata = self._spawn_gateway()
+        self.assertTrue(str(metadata["boot_id"]).startswith("boot-"))
+        second, second_ready = self._launch_gateway()
+        stdout, stderr = second.communicate(timeout=10)
+        self.assertEqual(second.returncode, 1, stdout + stderr)
+        self.assertIn("already_running", stderr)
+        self.assertFalse(second_ready.exists())
+        self._stop_gateway(first)
+
+        third, _ = self._spawn_gateway()
+        self._stop_gateway(third)
+
+    def test_recovery_sigkill_requeues_unstarted_process(self) -> None:
+        process, metadata = self._spawn_gateway("unstarted")
+        dead_boot_id = metadata["boot_id"]
+        process.kill()
+        process.communicate(timeout=10)
+        self.assertLess(process.returncode, 0)
+
+        restarted, restart_metadata = self._spawn_gateway()
+        self.assertEqual(restart_metadata["readiness"], "ready")
+        recovery = restart_metadata["recovery"]
+        self.assertEqual(recovery["requeued"], 1)
+        self.assertEqual(recovery["pending"], 0)
+        self.assertEqual(
+            self._rows(
+                "SELECT state, dispatch_started, boot_id FROM queue_items "
+                "WHERE queue_id = 'q-process'"
+            ),
+            [("queued", 0, None)],
+        )
+        self.assertEqual(
+            self._rows(
+                "SELECT ended_at, clean_shutdown FROM gateway_boots WHERE boot_id = ?",
+                (dead_boot_id,),
+            ),
+            [(None, 0)],
+        )
+        self._stop_gateway(restarted)
+
+    def test_recovery_sigkill_never_replays_dispatched_process(self) -> None:
+        process, metadata = self._spawn_gateway("dispatch")
+        dead_boot_id = metadata["boot_id"]
+        turn_id = metadata["turn_id"]
+        process.kill()
+        process.communicate(timeout=10)
+        self.assertLess(process.returncode, 0)
+
+        restarted, restart_metadata = self._spawn_gateway()
+        self.assertEqual(restart_metadata["readiness"], "ready")
+        recovery = restart_metadata["recovery"]
+        self.assertEqual(recovery["outcome_unknown"], 1)
+        self.assertEqual(recovery["boot_lost"], 1)
+        self.assertEqual(recovery["pending"], 0)
+        self.assertEqual(
+            self._rows(
+                "SELECT state, error_code, boot_id FROM queue_items "
+                "WHERE queue_id = 'q-process'"
+            ),
+            [("failed", "outcome_unknown", dead_boot_id)],
+        )
+        self.assertEqual(
+            self._rows(
+                "SELECT state, error_code FROM turns WHERE turn_id = ?",
+                (turn_id,),
+            ),
+            [("failed", "boot_lost")],
+        )
+        self.assertEqual(
+            self._rows(
+                "SELECT COUNT(*) FROM queue_items WHERE state IN ('queued', 'running')"
+            ),
+            [(0,)],
+        )
+        self.assertEqual(self._rows("SELECT COUNT(*) FROM messages"), [(1,)])
+        self._stop_gateway(restarted)
+
+    def test_claim_legacy_success_and_idempotence(self) -> None:
+        conn = sqlite3.connect(str(self.data_root / "gateway.sqlite"))
+        try:
+            conn.execute(
+                "INSERT INTO sessions "
+                "(session_id, account, channel, conversation, topic, created_at, "
+                "session_type, provenance, owner_principal, updated_at) "
+                "VALUES ('sess-legacy', 'legacy', 'cli', 'one', '', 1, "
+                "'primary', 'untrusted', NULL, 0)"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        bootstrap = GatewayBootstrap(self.config_path)
+        result = bootstrap.start(env={})
+        self.addCleanup(bootstrap.stop)
+        self.assertEqual(result.readiness, Readiness.READY)
+        principal = result.principal
+        assert principal is not None
+        self.assertEqual(bootstrap.claim_legacy_sessions(), 1)
+        self.assertEqual(bootstrap.claim_legacy_sessions(), 0)
+        self.assertEqual(
+            self._rows(
+                "SELECT owner_principal, provenance FROM sessions "
+                "WHERE session_id = 'sess-legacy'"
+            ),
+            [(principal.principal_id, "untrusted")],
+        )
+
+    def test_claim_legacy_denies_foreign_uid_role_change_and_missing_lock(self) -> None:
+        conn = sqlite3.connect(str(self.data_root / "gateway.sqlite"))
+        try:
+            conn.execute(
+                "INSERT INTO sessions "
+                "(session_id, account, channel, conversation, topic, created_at, "
+                "session_type, provenance, owner_principal, updated_at) "
+                "VALUES ('sess-legacy', 'legacy', 'cli', 'one', '', 1, "
+                "'primary', 'untrusted', NULL, 0)"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        bootstrap = GatewayBootstrap(self.config_path)
+        result = bootstrap.start(env={})
+        self.addCleanup(bootstrap.stop)
+        self.assertEqual(result.readiness, Readiness.READY)
+
+        with mock.patch(
+            "bloodclaw.gateway.bootstrap.os.getuid", return_value=self.uid + 1
+        ):
+            with self.assertRaises((BootstrapError, StorageError)) as foreign_ctx:
+                bootstrap.claim_legacy_sessions()
+        self.assertIn(str(foreign_ctx.exception), {"already_running", "scope_denied"})
+        with mock.patch.object(bootstrap, "_lock_is_held", return_value=False):
+            with self.assertRaises(BootstrapError) as lock_ctx:
+                bootstrap.claim_legacy_sessions()
+        self.assertEqual(str(lock_ctx.exception), "already_running")
+
+        conn = sqlite3.connect(str(self.data_root / "gateway.sqlite"))
+        try:
+            conn.execute("UPDATE principals SET role = 'admin'")
+            conn.commit()
+        finally:
+            conn.close()
+        with self.assertRaises(StorageError) as role_ctx:
+            bootstrap.claim_legacy_sessions()
+        self.assertEqual(str(role_ctx.exception), "scope_denied")
+        self.assertEqual(
+            self._rows(
+                "SELECT owner_principal FROM sessions WHERE session_id = 'sess-legacy'"
+            ),
+            [(None,)],
+        )
+
+    def test_lock_permission_and_oversized_pid_are_stable(self) -> None:
+        bootstrap = GatewayBootstrap(self.config_path)
+        with mock.patch(
+            "bloodclaw.gateway.bootstrap.os.open",
+            side_effect=PermissionError(errno.EACCES, "denied"),
+        ):
+            result = bootstrap.start(env={})
+        bootstrap.stop()
+        self.assertEqual(result.readiness, Readiness.FAILED)
+        self.assertEqual(result.error, "identity:scope_denied")
+        self.assertIsNone(bootstrap.boot_id)
+
+        with mock.patch(
+            "bloodclaw.gateway.bootstrap.os.geteuid", return_value=self.uid + 1
+        ):
+            effective = GatewayBootstrap(self.config_path)
+            result = effective.start(env={})
+        effective.stop()
+        self.assertEqual(result.readiness, Readiness.FAILED)
+        self.assertEqual(result.error, "identity:scope_denied")
+
+        config_path, data_root = self._fresh_gateway("legacy-overflow")
+        lock_path = data_root / "gateway.lock"
+        lock_path.write_text("3000000000", encoding="utf-8")
+        lock_path.chmod(0o600)
+        for _ in range(2):
+            overflow = GatewayBootstrap(config_path)
+            result = overflow.start(env={})
+            overflow.stop()
+            self.assertEqual(result.readiness, Readiness.FAILED)
+            self.assertEqual(result.error, "lock:metadata_conflict")
+
+    def test_live_holder_is_not_displaced_by_corrupt_metadata(self) -> None:
+        first, _ = self._spawn_gateway()
+        lock_path = self.data_root / "gateway.lock"
+        lock_path.write_text("partial", encoding="utf-8")
+        second, _ = self._launch_gateway()
+        stdout, stderr = second.communicate(timeout=10)
+        self.assertEqual(second.returncode, 1, stdout + stderr)
+        self.assertIn("already_running", stderr)
+        self.assertNotIn("metadata_conflict", stderr)
+        self.assertIsNone(first.poll())
+        self._stop_gateway(first)
+
+    def test_simultaneous_process_start_has_exactly_one_winner(self) -> None:
+        for _ in range(3):
+            processes = [self._launch_gateway() for _ in range(2)]
+            winner_index: int | None = None
+            deadline = time.monotonic() + 10
+            while winner_index is None:
+                if all(ready.exists() for _, ready in processes):
+                    self.fail("both processes became ready while holding the lock")
+                for index, (process, ready) in enumerate(processes):
+                    other = processes[1 - index][0]
+                    if (
+                        ready.exists()
+                        and process.poll() is None
+                        and other.poll() is not None
+                    ):
+                        winner_index = index
+                        break
+                if winner_index is not None:
+                    break
+                if all(process.poll() is not None for process, _ in processes):
+                    self.fail("neither process became ready")
+                if time.monotonic() >= deadline:
+                    self.fail("simultaneous gateway start timeout")
+                time.sleep(0.02)
+
+            assert winner_index is not None
+            loser_index = 1 - winner_index
+            loser = processes[loser_index][0]
+            loser_stdout, loser_stderr = loser.communicate(timeout=10)
+            self.assertEqual(loser.returncode, 1, loser_stdout + loser_stderr)
+            self.assertIn("already_running", loser_stderr)
+            winner = processes[winner_index][0]
+            winner_stdout, winner_stderr = winner.communicate(input="", timeout=10)
+            self.assertEqual(winner.returncode, 0, winner_stdout + winner_stderr)
+
+    def test_stop_failure_preserves_active_error_and_releases_flock(self) -> None:
+        bootstrap = GatewayBootstrap(self.config_path)
+        self.assertEqual(bootstrap.start(env={}).readiness, Readiness.READY)
+        with mock.patch.object(
+            Storage,
+            "finish_boot",
+            side_effect=StorageError("injected finish failure"),
+        ):
+            with self.assertRaises(RuntimeError) as primary_ctx:
+                try:
+                    raise RuntimeError("primary failure")
+                finally:
+                    bootstrap.stop()
+        self.assertEqual(str(primary_ctx.exception), "primary failure")
+        self.assertIn(
+            "bootstrap_stop:stop_failed",
+            getattr(primary_ctx.exception, "__notes__", []),
+        )
+
+        restarted = GatewayBootstrap(self.config_path)
+        result = restarted.start(env={})
+        self.addCleanup(restarted.stop)
+        self.assertEqual(result.readiness, Readiness.READY)
+        restarted.stop()
+
+    def test_claim_legacy_revoked_owner_is_denied_without_update(self) -> None:
+        conn = sqlite3.connect(str(self.data_root / "gateway.sqlite"))
+        try:
+            conn.execute(
+                "INSERT INTO sessions "
+                "(session_id, account, channel, conversation, topic, created_at, "
+                "session_type, provenance, owner_principal, updated_at) "
+                "VALUES ('sess-legacy', 'legacy', 'cli', 'one', '', 1, "
+                "'primary', 'untrusted', NULL, 0)"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        bootstrap = GatewayBootstrap(self.config_path)
+        result = bootstrap.start(env={})
+        self.addCleanup(bootstrap.stop)
+        self.assertEqual(result.readiness, Readiness.READY)
+        principal = result.principal
+        assert principal is not None
+        PrincipalRegistry(result.storage).revoke(principal.principal_id, revoked_at=10)
+        with self.assertRaises(StorageError) as revoked_ctx:
+            bootstrap.claim_legacy_sessions()
+        self.assertEqual(str(revoked_ctx.exception), "scope_denied")
+        self.assertEqual(
+            self._rows(
+                "SELECT owner_principal FROM sessions WHERE session_id = 'sess-legacy'"
+            ),
+            [(None,)],
+        )
 
 
 if __name__ == "__main__":

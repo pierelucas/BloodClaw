@@ -1589,25 +1589,29 @@ class StorageTests(unittest.TestCase):
             ),
             (True, 1),
         )
-        with self.assertRaises(StorageError) as boot_ctx:
-            storage.begin_turn(
-                session.session_id,
-                self.principal,
-                "boot-1",
-                10,
-                message_id="user-1",
-            )
-        self.assertEqual(str(boot_ctx.exception), "invalid_turn")
         turn_id = storage.begin_turn(
-            session.session_id, self.principal, None, 10, message_id="user-1"
+            session.session_id,
+            self.principal,
+            "boot-1",
+            10,
+            message_id="user-1",
         )
         self.assertEqual(turn_id, "turn-1")
         self.assertEqual(
             self._query(
                 "SELECT seq, state, boot_id FROM turns WHERE turn_id = 'turn-1'"
             ),
-            [(1, "open", None)],
+            [(1, "open", "boot-1")],
         )
+        with self.assertRaises(StorageError) as boot_ctx:
+            storage.begin_turn(
+                session.session_id,
+                self.principal,
+                "not-a-boot",
+                10,
+                message_id="user-1",
+            )
+        self.assertEqual(str(boot_ctx.exception), "invalid_turn")
         self.assertEqual(
             self._query("SELECT turn_id FROM messages WHERE message_id = 'user-1'"),
             [("turn-1",)],
@@ -2117,6 +2121,316 @@ class StorageTests(unittest.TestCase):
         with self.assertRaises(IdentityError) as revoked_ctx:
             storage.claim_legacy_sessions(owner, claimed_at=102)
         self.assertEqual(str(revoked_ctx.exception), "principal_revoked")
+
+    def test_boot_register_finish_last_and_validation(self) -> None:
+        storage = self._open()
+        self.assertFalse(storage.recovery_pending())
+        storage.register_boot("boot-1", 123, 10)
+        record = storage.last_boot()
+        assert record is not None
+        self.assertEqual(
+            (record.boot_id, record.pid, record.started_at, record.ended_at),
+            ("boot-1", 123, 10, None),
+        )
+        self.assertFalse(record.clean_shutdown)
+        with self.assertRaises(StorageError) as duplicate_ctx:
+            storage.register_boot("boot-1", 123, 11)
+        self.assertEqual(str(duplicate_ctx.exception), "recovery_required")
+        with self.assertRaises(StorageError) as invalid_ctx:
+            storage.register_boot("invalid", 123, 11)
+        self.assertEqual(str(invalid_ctx.exception), "recovery_required")
+
+        storage.finish_boot("boot-1", 20, clean_shutdown=True)
+        finished = storage.last_boot()
+        assert finished is not None
+        self.assertEqual(finished.ended_at, 20)
+        self.assertTrue(finished.clean_shutdown)
+        with self.assertRaises(StorageError) as repeat_ctx:
+            storage.finish_boot("boot-1", 21, clean_shutdown=True)
+        self.assertEqual(str(repeat_ctx.exception), "recovery_required")
+
+    def test_recovery_transitions_are_atomic_and_idempotent(self) -> None:
+        storage = self._open(id_factory=_sequential_id_factory())
+        session = storage.ensure_session(
+            SessionKey("recovery", "cli", "session", ""), self.principal
+        )
+        storage.register_boot("boot-dead", 123, 1)
+        for message_id in ("user-1", "user-2", "user-3", "user-4"):
+            storage.accept_message(
+                IncomingMessage(message_id, session.key, "user", message_id),
+                self.principal,
+                created_at=1,
+            )
+        turn_id = storage.begin_turn(
+            session.session_id,
+            self.principal,
+            "boot-dead",
+            2,
+            message_id="user-1",
+        )
+        storage.register_boot("boot-current", 456, 3)
+
+        def insert_queue(
+            queue_id: str,
+            message_id: str,
+            dispatch: int,
+            state: str,
+            started_at: int | None,
+            boot_id: str | None,
+        ) -> None:
+            self._execute(
+                "INSERT INTO queue_items "
+                "(queue_id, dispatch_started, session_id, message_id, lane, "
+                "state, enqueued_at, started_at, finished_at, boot_id, error_code) "
+                "VALUES (?, ?, ?, ?, 'normal', ?, 1, ?, NULL, ?, NULL)",
+                (
+                    queue_id,
+                    dispatch,
+                    session.session_id,
+                    message_id,
+                    state,
+                    started_at,
+                    boot_id,
+                ),
+            )
+
+        insert_queue("q-requeue", "user-2", 0, "running", None, "boot-dead")
+        insert_queue("q-unknown", "user-3", 1, "running", 5, "boot-dead")
+        insert_queue("q-normal", "user-4", 0, "queued", None, None)
+
+        report = storage.recover_incomplete("boot-current", 99, lock_held=lambda: True)
+        self.assertEqual(
+            (
+                report.recovered_boots,
+                report.requeued,
+                report.outcome_unknown,
+                report.boot_lost,
+                report.pending,
+            ),
+            (1, 1, 1, 1, 0),
+        )
+        self.assertEqual(
+            self._query(
+                "SELECT queue_id, state, dispatch_started, started_at, "
+                "finished_at, boot_id, error_code FROM queue_items ORDER BY queue_id"
+            ),
+            [
+                ("q-normal", "queued", 0, None, None, None, None),
+                ("q-requeue", "queued", 0, None, None, None, None),
+                (
+                    "q-unknown",
+                    "failed",
+                    1,
+                    5,
+                    99,
+                    "boot-dead",
+                    "outcome_unknown",
+                ),
+            ],
+        )
+        self.assertEqual(
+            self._query(
+                "SELECT state, ended_at, error_code FROM turns WHERE turn_id = ?",
+                (turn_id,),
+            ),
+            [("failed", 99, "boot_lost")],
+        )
+        dead = self._query(
+            "SELECT ended_at, clean_shutdown FROM gateway_boots "
+            "WHERE boot_id = 'boot-dead'"
+        )
+        self.assertEqual(dead, [(None, 0)])
+        self.assertFalse(storage.recovery_pending())
+
+        repeated = storage.recover_incomplete(
+            "boot-current", 100, lock_held=lambda: True
+        )
+        self.assertEqual(
+            (repeated.requeued, repeated.outcome_unknown, repeated.boot_lost),
+            (0, 0, 0),
+        )
+        self.assertEqual(repeated.pending, 0)
+        self.assertEqual(
+            self._query(
+                "SELECT finished_at FROM queue_items WHERE queue_id = 'q-unknown'"
+            ),
+            [(99,)],
+        )
+
+    def test_recovery_unclear_owner_blocks_without_adoption(self) -> None:
+        storage = self._open(id_factory=_sequential_id_factory())
+        storage.register_boot("boot-current", 456, 3)
+        session = storage.ensure_session(
+            SessionKey("unclear", "cli", "session", ""), self.principal
+        )
+        storage.accept_message(
+            IncomingMessage("user-1", session.key, "user", "one"),
+            self.principal,
+            created_at=1,
+        )
+        turn_id = storage.begin_turn(
+            session.session_id,
+            self.principal,
+            None,
+            2,
+            message_id="user-1",
+        )
+
+        report = storage.recover_incomplete("boot-current", 99, lock_held=lambda: True)
+        self.assertEqual(report.pending, 1)
+        self.assertTrue(storage.recovery_pending())
+        self.assertEqual(
+            self._query(
+                "SELECT state, boot_id FROM turns WHERE turn_id = ?", (turn_id,)
+            ),
+            [("open", None)],
+        )
+
+        storage.finish_turn(turn_id, self.principal, "completed", 100)
+        resolved = storage.recover_incomplete(
+            "boot-current", 101, lock_held=lambda: True
+        )
+        self.assertEqual(resolved.pending, 0)
+        self.assertFalse(storage.recovery_pending())
+
+    def test_recovery_lock_and_marker_guards_roll_back(self) -> None:
+        storage = self._open(id_factory=_sequential_id_factory())
+        session = storage.ensure_session(
+            SessionKey("guard", "cli", "session", ""), self.principal
+        )
+        storage.accept_message(
+            IncomingMessage("user-1", session.key, "user", "one"),
+            self.principal,
+            created_at=1,
+        )
+        storage.register_boot("boot-dead", 123, 1)
+        storage.register_boot("boot-current", 456, 2)
+        self._execute(
+            "INSERT INTO queue_items "
+            "(queue_id, dispatch_started, session_id, message_id, lane, state, "
+            "enqueued_at, started_at, finished_at, boot_id, error_code) "
+            "VALUES ('q-1', 0, ?, 'user-1', 'normal', 'running', 1, "
+            "NULL, NULL, 'boot-dead', NULL)",
+            (session.session_id,),
+        )
+
+        with self.assertRaises(StorageError) as lock_ctx:
+            storage.recover_incomplete("boot-current", 99, lock_held=lambda: False)
+        self.assertEqual(str(lock_ctx.exception), "recovery_required")
+        self.assertEqual(
+            self._query(
+                "SELECT state, boot_id FROM queue_items WHERE queue_id = 'q-1'"
+            ),
+            [("running", "boot-dead")],
+        )
+        self.assertFalse(storage.recovery_pending())
+
+        lock_checks = iter((True, False))
+        with self.assertRaises(StorageError) as commit_ctx:
+            storage.recover_incomplete(
+                "boot-current", 100, lock_held=lambda: next(lock_checks)
+            )
+        self.assertEqual(str(commit_ctx.exception), "recovery_required")
+        self.assertEqual(
+            self._query(
+                "SELECT state, boot_id FROM queue_items WHERE queue_id = 'q-1'"
+            ),
+            [("running", "boot-dead")],
+        )
+        self.assertFalse(storage.recovery_pending())
+
+        self._execute(
+            "UPDATE gateway_state SET value = 'invalid' WHERE key = 'recovery_pending'"
+        )
+        with self.assertRaises(StorageError) as marker_ctx:
+            storage.recover_incomplete("boot-current", 100, lock_held=lambda: True)
+        self.assertEqual(str(marker_ctx.exception), "recovery_required")
+        self.assertEqual(
+            self._query(
+                "SELECT state, boot_id FROM queue_items WHERE queue_id = 'q-1'"
+            ),
+            [("running", "boot-dead")],
+        )
+
+    def test_recovery_preserves_contradictory_dispatch_metadata(self) -> None:
+        storage = self._open(id_factory=_sequential_id_factory())
+        session = storage.ensure_session(
+            SessionKey("contradictory", "cli", "session", ""), self.principal
+        )
+        storage.accept_message(
+            IncomingMessage("user-1", session.key, "user", "one"),
+            self.principal,
+            created_at=1,
+        )
+        storage.register_boot("boot-dead", 123, 1)
+        turn_id = storage.begin_turn(
+            session.session_id,
+            self.principal,
+            "boot-dead",
+            2,
+            message_id="user-1",
+        )
+        storage.register_boot("boot-current", 456, 3)
+        self._execute(
+            "INSERT INTO queue_items "
+            "(queue_id, dispatch_started, session_id, message_id, lane, state, "
+            "enqueued_at, started_at, finished_at, boot_id, error_code) "
+            "VALUES ('q-bad', 1, ?, 'user-1', 'normal', 'running', 1, "
+            "NULL, NULL, 'boot-dead', NULL)",
+            (session.session_id,),
+        )
+        self._execute(
+            "UPDATE turns SET ended_at = 7, error_code = 'existing' WHERE turn_id = ?",
+            (turn_id,),
+        )
+
+        report = storage.recover_incomplete("boot-current", 99, lock_held=lambda: True)
+        self.assertEqual(report.outcome_unknown, 0)
+        self.assertEqual(report.boot_lost, 0)
+        self.assertEqual(report.pending, 2)
+        self.assertTrue(storage.recovery_pending())
+        self.assertEqual(
+            self._query(
+                "SELECT state, started_at, finished_at, error_code "
+                "FROM queue_items WHERE queue_id = 'q-bad'"
+            ),
+            [("running", None, None, None)],
+        )
+        self.assertEqual(
+            self._query(
+                "SELECT state, ended_at, error_code FROM turns WHERE turn_id = ?",
+                (turn_id,),
+            ),
+            [("open", 7, "existing")],
+        )
+
+    def test_claim_legacy_sessions_lock_guard_rolls_back(self) -> None:
+        self._create_ap22_null()
+        storage = Storage(self.db_path)
+        storage.open()
+        self.addCleanup(storage.close)
+        owner = PrincipalRegistry(storage).get("owner-a")
+        with self.assertRaises(StorageError) as lock_ctx:
+            storage.claim_legacy_sessions(owner, claimed_at=50, lock_held=lambda: False)
+        self.assertEqual(str(lock_ctx.exception), "already_running")
+        self.assertEqual(
+            self._query("SELECT COUNT(*) FROM sessions WHERE owner_principal IS NULL"),
+            [(1,)],
+        )
+        lock_checks = iter((True, False))
+        with self.assertRaises(StorageError) as commit_ctx:
+            storage.claim_legacy_sessions(
+                owner, claimed_at=51, lock_held=lambda: next(lock_checks)
+            )
+        self.assertEqual(str(commit_ctx.exception), "already_running")
+        self.assertEqual(
+            self._query("SELECT COUNT(*) FROM sessions WHERE owner_principal IS NULL"),
+            [(1,)],
+        )
+        self.assertEqual(
+            storage.claim_legacy_sessions(owner, claimed_at=52, lock_held=lambda: True),
+            1,
+        )
 
 
 if __name__ == "__main__":

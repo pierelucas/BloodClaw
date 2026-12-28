@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 from contextlib import ExitStack
@@ -19,7 +20,12 @@ from bloodclaw.config.loader import (
 )
 from bloodclaw.core.turn import ToolHandler
 from bloodclaw.eval.replay import FixtureError, resolve_default_suite, run_suite
-from bloodclaw.gateway.bootstrap import GatewayBootstrap, Readiness
+from bloodclaw.gateway.bootstrap import (
+    BootstrapError,
+    GatewayBootstrap,
+    Readiness,
+)
+from bloodclaw.storage.worker import StorageError
 from bloodclaw.tools.runtime_info import RuntimeInfoHandler
 
 DEFAULT_CONFIG = Path("~/.bloodclaw/config.toml").expanduser()
@@ -206,6 +212,29 @@ def _cmd_gateway_resume(args: argparse.Namespace) -> int:
         bootstrap.stop()
 
 
+def _cmd_gateway_claim_legacy(args: argparse.Namespace) -> int:
+    """Claim NULL-owner sessions only through the verified local owner."""
+    config_path = _resolve_config_path(args)
+    bootstrap = GatewayBootstrap(config_path)
+    result = bootstrap.start()
+    if result.readiness == Readiness.FAILED:
+        print(f"claim_failed:{result.error}", file=sys.stderr)
+        return 1
+    try:
+        try:
+            claimed = bootstrap.claim_legacy_sessions()
+        except (BootstrapError, StorageError) as exc:
+            print(f"claim_failed:{exc}", file=sys.stderr)
+            return 1
+        except sqlite3.Error as exc:
+            print(f"claim_failed:{type(exc).__name__}", file=sys.stderr)
+            return 1
+        print(claimed)
+    finally:
+        bootstrap.stop()
+    return 0
+
+
 def _cmd_gateway_diagnose(args: argparse.Namespace) -> int:
     """Read-only diagnostics. No model call, no mutation."""
     config_path = _resolve_config_path(args)
@@ -265,11 +294,23 @@ def main(argv: list[str] | None = None) -> int:
     resume_parser = gw_sub.add_parser("resume", help="Resume dispatches")
     resume_parser.set_defaults(func=_cmd_gateway_resume)
 
+    claim_parser = gw_sub.add_parser(
+        "claim-legacy", help="Claim NULL-owner legacy sessions"
+    )
+    claim_parser.set_defaults(func=_cmd_gateway_claim_legacy)
+
     diag_parser = gw_sub.add_parser("diagnose", help="Read-only diagnostics")
     diag_parser.set_defaults(func=_cmd_gateway_diagnose)
 
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except (BootstrapError, StorageError) as exc:
+        print(f"gateway_failed:{exc}", file=sys.stderr)
+        return 1
+    except sqlite3.Error as exc:
+        print(f"gateway_failed:{type(exc).__name__}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
