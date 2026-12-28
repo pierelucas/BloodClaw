@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import unittest
 
 from bloodclaw.core.turn import (
     ModelResponse,
     SystemClock,
     ToolCall,
+    TurnControlRegistry,
     TurnInput,
     run_turn,
 )
@@ -442,6 +444,77 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
             [r.success for r in first.tool_results],
             [r.success for r in second.tool_results],
         )
+
+    async def test_control_registry_aborts_only_registered_events(self) -> None:
+        registry = TurnControlRegistry()
+        first = asyncio.Event()
+        second = asyncio.Event()
+        registry.register("turn-1", first)
+        registry.register("turn-2", second)
+        with self.assertRaisesRegex(ValueError, "duplicate_turn"):
+            registry.register("turn-1", asyncio.Event())
+        registry.unregister("turn-2")
+
+        self.assertEqual(registry.abort_all(), 1)
+        await asyncio.sleep(0)
+        self.assertTrue(first.is_set())
+        self.assertFalse(second.is_set())
+
+        third = asyncio.Event()
+        registry.register("turn-3", third)
+        registry.on_pause(3)
+        await asyncio.sleep(0)
+        self.assertTrue(third.is_set())
+        registry.unregister("turn-1")
+        registry.unregister("turn-3")
+        self.assertEqual(registry.abort_all(), 0)
+        with self.assertRaisesRegex(ValueError, "invalid_pause_epoch"):
+            registry.on_pause(-1)
+
+    async def test_control_registry_cross_thread_prunes_closed_loop(self) -> None:
+        registry = TurnControlRegistry()
+        ready = threading.Event()
+        loops: dict[str, asyncio.AbstractEventLoop] = {}
+        stale_event = asyncio.Event()
+
+        def stale_worker() -> None:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            loops["stale"] = loop
+
+            async def register_stale() -> None:
+                registry.register("stale", stale_event)
+                ready.set()
+
+            try:
+                loop.run_until_complete(register_stale())
+                loop.run_forever()
+            finally:
+                loop.close()
+
+        thread = threading.Thread(target=stale_worker, daemon=True)
+        thread.start()
+        try:
+            self.assertTrue(await asyncio.to_thread(ready.wait, 5))
+            active_event = asyncio.Event()
+            registry.register("active", active_event)
+            stale_loop = loops["stale"]
+            stale_loop.call_soon_threadsafe(stale_loop.stop)
+            await asyncio.to_thread(thread.join, 5)
+            self.assertFalse(thread.is_alive())
+            self.assertTrue(stale_loop.is_closed())
+
+            scheduled = await asyncio.to_thread(registry.abort_all)
+            self.assertEqual(scheduled, 1)
+            await asyncio.sleep(0)
+            self.assertTrue(active_event.is_set())
+            self.assertFalse(stale_event.is_set())
+            registry.unregister("active")
+            self.assertEqual(registry.abort_all(), 0)
+        finally:
+            if thread.is_alive():
+                loops["stale"].call_soon_threadsafe(loops["stale"].stop)
+                await asyncio.to_thread(thread.join, 5)
 
 
 if __name__ == "__main__":

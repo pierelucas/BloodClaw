@@ -531,24 +531,164 @@ class Storage:
     # --- Global pause state (persisted, survives restarts) ---
 
     def is_paused(self) -> bool:
-        """Read the global operations flag in the trusted lifecycle context."""
+        """Read the canonical pause flag, rejecting unknown values."""
         conn = self._require_conn()
         row = conn.execute(
             "SELECT value FROM gateway_state WHERE key = 'paused'"
         ).fetchone()
-        return row is not None and row[0] == "1"
+        if row is None or row[0] == "0":
+            return False
+        if row[0] == "1":
+            return True
+        raise StorageError("pause_state_conflict")
 
-    def set_paused(self, paused: bool, principal: PrincipalRef) -> None:
-        """Change global pause only as an owner or admin principal."""
+    def _pause_epoch(self, conn: sqlite3.Connection) -> int:
+        row = conn.execute(
+            "SELECT value FROM gateway_state WHERE key = 'pause_epoch'"
+        ).fetchone()
+        if row is None:
+            raise StorageError("pause_state_conflict")
+        value = row[0]
+        if (
+            not isinstance(value, str)
+            or not value.isascii()
+            or not value.isdigit()
+            or (len(value) > 1 and value.startswith("0"))
+        ):
+            raise StorageError("pause_state_conflict")
+        return int(value)
+
+    def _require_pause_principal(self, principal: PrincipalRef) -> PrincipalRef:
         current = self._require_current(principal)
         if current.role not in {"owner", "admin"}:
             raise IdentityError("scope_denied")
-        conn = self._require_conn()
-        with conn:
+        return current
+
+    def set_paused(self, paused: bool, principal: PrincipalRef) -> int:
+        """Set pause and return its epoch; only pause increments the epoch."""
+        if not isinstance(paused, bool):
+            raise StorageError("pause_state_conflict")
+        with self._immediate() as conn:
+            self._require_pause_principal(principal)
+            epoch = self._pause_epoch(conn)
+            if paused:
+                epoch += 1
+                conn.execute(
+                    "INSERT INTO gateway_state (key, value) "
+                    "VALUES ('pause_epoch', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (str(epoch),),
+                )
             conn.execute(
                 "INSERT INTO gateway_state (key, value) VALUES ('paused', ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 ("1" if paused else "0",),
+            )
+            return epoch
+
+    @staticmethod
+    def _validate_pause_digest(value: object) -> str:
+        if (
+            not isinstance(value, str)
+            or len(value) != 64
+            or any(character not in "0123456789abcdef" for character in value)
+        ):
+            raise StorageError("legacy_pause_conflict")
+        return value
+
+    def _legacy_pause_state(
+        self, conn: sqlite3.Connection
+    ) -> tuple[str, str | None, str | None]:
+        rows = conn.execute(
+            "SELECT key, value FROM gateway_state WHERE key IN "
+            "('legacy_pause_migrated', 'legacy_pause_original_sha256', "
+            "'legacy_pause_cleaned_sha256')"
+        ).fetchall()
+        values = {row[0]: row[1] for row in rows}
+        marker = values.get("legacy_pause_migrated")
+        original = values.get("legacy_pause_original_sha256")
+        cleaned = values.get("legacy_pause_cleaned_sha256")
+        if marker not in {"0", "1", "cleanup_pending"}:
+            raise StorageError("legacy_pause_conflict")
+        if marker == "cleanup_pending":
+            return (
+                marker,
+                self._validate_pause_digest(original),
+                self._validate_pause_digest(cleaned),
+            )
+        if original is not None or cleaned is not None:
+            raise StorageError("legacy_pause_conflict")
+        return marker, None, None
+
+    def legacy_pause_migration_state(
+        self, principal: PrincipalRef
+    ) -> tuple[str, str | None, str | None]:
+        """Read validated legacy marker and optional cleanup digests."""
+        self._require_pause_principal(principal)
+        return self._legacy_pause_state(self._require_conn())
+
+    def begin_legacy_pause_migration(
+        self,
+        principal: PrincipalRef,
+        paused: bool,
+        original_sha256: str | None,
+        cleaned_sha256: str | None,
+    ) -> None:
+        """Take over legacy pause and persist cleanup state in one commit."""
+        if not isinstance(paused, bool):
+            raise StorageError("legacy_pause_conflict")
+        with self._immediate() as conn:
+            self._require_pause_principal(principal)
+            marker, _, _ = self._legacy_pause_state(conn)
+            if marker != "0":
+                raise StorageError("legacy_pause_conflict")
+            if original_sha256 is None:
+                if cleaned_sha256 is not None:
+                    raise StorageError("legacy_pause_conflict")
+                cursor = conn.execute(
+                    "UPDATE gateway_state SET value = '1' "
+                    "WHERE key = 'legacy_pause_migrated' AND value = '0'"
+                )
+                if cursor.rowcount != 1:
+                    raise StorageError("legacy_pause_conflict")
+                return
+            original = self._validate_pause_digest(original_sha256)
+            cleaned = self._validate_pause_digest(cleaned_sha256)
+            effective_pause = self.is_paused() or paused
+            conn.execute(
+                "INSERT INTO gateway_state (key, value) VALUES ('paused', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                ("1" if effective_pause else "0",),
+            )
+            cursor = conn.execute(
+                "UPDATE gateway_state SET value = 'cleanup_pending' "
+                "WHERE key = 'legacy_pause_migrated' AND value = '0'"
+            )
+            if cursor.rowcount != 1:
+                raise StorageError("legacy_pause_conflict")
+            conn.execute(
+                "INSERT INTO gateway_state (key, value) "
+                "VALUES ('legacy_pause_original_sha256', ?), "
+                "('legacy_pause_cleaned_sha256', ?)",
+                (original, cleaned),
+            )
+
+    def complete_legacy_pause_migration(self, principal: PrincipalRef) -> None:
+        """Mark cleanup complete and delete both digests in one commit."""
+        with self._immediate() as conn:
+            self._require_pause_principal(principal)
+            marker, _, _ = self._legacy_pause_state(conn)
+            if marker != "cleanup_pending":
+                raise StorageError("legacy_pause_conflict")
+            cursor = conn.execute(
+                "UPDATE gateway_state SET value = '1' "
+                "WHERE key = 'legacy_pause_migrated' AND value = 'cleanup_pending'"
+            )
+            if cursor.rowcount != 1:
+                raise StorageError("legacy_pause_conflict")
+            conn.execute(
+                "DELETE FROM gateway_state WHERE key IN "
+                "('legacy_pause_original_sha256', 'legacy_pause_cleaned_sha256')"
             )
 
     # --- Session management ---

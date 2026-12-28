@@ -10,6 +10,7 @@ executed.
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
@@ -116,6 +117,75 @@ class SystemClock:
 
     def now(self) -> float:
         return time.monotonic()
+
+
+@runtime_checkable
+class PauseHook(Protocol):
+    """Receive a committed pause epoch after the database transaction."""
+
+    def on_pause(self, epoch: int) -> None: ...
+
+
+class TurnControlRegistry:
+    """Track active turn abort events without owning the turn loop."""
+
+    def __init__(self) -> None:
+        self._registrations: dict[
+            str, tuple[asyncio.AbstractEventLoop, asyncio.Event]
+        ] = {}
+        self._lock = threading.Lock()
+
+    def register(self, turn_id: str, abort_event: asyncio.Event) -> None:
+        """Register one active turn on its currently running event loop."""
+        if (
+            not isinstance(turn_id, str)
+            or not turn_id
+            or len(turn_id) > 128
+            or not isinstance(abort_event, asyncio.Event)
+        ):
+            raise ValueError("invalid_turn_registration")
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            if turn_id in self._registrations:
+                raise ValueError("duplicate_turn")
+            self._registrations[turn_id] = (loop, abort_event)
+
+    def unregister(self, turn_id: str) -> None:
+        """Remove a turn registration; repeated cleanup is harmless."""
+        with self._lock:
+            self._registrations.pop(turn_id, None)
+
+    def abort_all(self) -> int:
+        """Schedule all live registrations and return the delivery count.
+
+        Closed-loop registrations are pruned explicitly. Other delivery errors
+        are raised only after every remaining registration was attempted.
+        """
+        with self._lock:
+            registrations = list(self._registrations.items())
+        scheduled = 0
+        errors: list[RuntimeError] = []
+        for turn_id, (loop, abort_event) in registrations:
+            try:
+                loop.call_soon_threadsafe(abort_event.set)
+            except RuntimeError as exc:
+                if loop.is_closed():
+                    with self._lock:
+                        if self._registrations.get(turn_id) == (loop, abort_event):
+                            self._registrations.pop(turn_id, None)
+                    continue
+                errors.append(exc)
+            else:
+                scheduled += 1
+        if errors:
+            raise errors[0]
+        return scheduled
+
+    def on_pause(self, epoch: int) -> None:
+        """Implement PauseHook; resume never clears these events."""
+        if type(epoch) is not int or epoch < 0:
+            raise ValueError("invalid_pause_epoch")
+        self.abort_all()
 
 
 class TurnAbortedError(Exception):

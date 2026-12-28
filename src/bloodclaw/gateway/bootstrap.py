@@ -1,13 +1,14 @@
 """Gateway bootstrap: startup sequence with exclusive ownership.
 
 Start order: configuration, data root, exclusive ownership, migrations,
-recovery, readiness. A second gateway generation on the same data root is
-rejected. Unknown safety values block startup. Env overrides are never
-written back.
+identity, legacy pause migration, readiness. A second gateway generation on
+the same data root is rejected. Unknown safety values block startup. Env
+overrides are never written back.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sqlite3
 import time
@@ -15,7 +16,14 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from bloodclaw.config.loader import ConfigError, GatewayConfig, load_config
+from bloodclaw.config.loader import (
+    ConfigError,
+    GatewayConfig,
+    load_config,
+    prepare_config_cleanup,
+    write_config_bytes,
+)
+from bloodclaw.core.turn import PauseHook
 from bloodclaw.gateway.identity import PrincipalRegistry
 from bloodclaw.storage.worker import PrincipalRef, Storage, StorageError
 
@@ -52,6 +60,7 @@ class GatewayBootstrap:
         self._storage: Storage | None = None
         self._config: GatewayConfig | None = None
         self._principal: PrincipalRef | None = None
+        self._pause_hooks: list[PauseHook] = []
 
     @property
     def storage(self) -> Storage | None:
@@ -64,6 +73,13 @@ class GatewayBootstrap:
     @property
     def principal(self) -> PrincipalRef | None:
         return self._principal
+
+    def register_pause_hook(self, hook: PauseHook) -> None:
+        """Register one post-commit pause hook; duplicates are ignored."""
+        if not callable(getattr(hook, "on_pause", None)):
+            raise TypeError("invalid_pause_hook")
+        if hook not in self._pause_hooks:
+            self._pause_hooks.append(hook)
 
     def start(self, env: dict[str, str] | None = None) -> BootstrapResult:
         """Start with lookup-only identity resolution; never mint an owner."""
@@ -143,7 +159,6 @@ class GatewayBootstrap:
                 error=f"storage:{type(exc).__name__}",
             )
         self._storage = storage
-
         registry = PrincipalRegistry(storage)
         try:
             if create_owner:
@@ -159,6 +174,20 @@ class GatewayBootstrap:
                 storage, config, f"identity:{type(exc).__name__}"
             )
         self._principal = principal
+        try:
+            self._migrate_legacy_pause(config)
+        except StorageError as exc:
+            return self._startup_failure(storage, config, f"storage:{exc}")
+        except ConfigError as exc:
+            return self._startup_failure(storage, config, f"config:{exc}")
+        except OSError as exc:
+            return self._startup_failure(
+                storage, config, f"config:{type(exc).__name__}"
+            )
+        except sqlite3.Error as exc:
+            return self._startup_failure(
+                storage, config, f"storage:{type(exc).__name__}"
+            )
 
         try:
             paused = storage.is_paused()
@@ -175,6 +204,66 @@ class GatewayBootstrap:
             storage=storage,
             principal=principal,
         )
+
+    def _migrate_legacy_pause(self, config: GatewayConfig) -> None:
+        """Normalize every cleanup validation failure to one stable code."""
+        try:
+            self._migrate_legacy_pause_file(config)
+        except ConfigError as exc:
+            raise StorageError("legacy_pause_conflict") from exc
+
+    def _migrate_legacy_pause_file(self, config: GatewayConfig) -> None:
+        """Migrate legacy pause once, resuming file cleanup by digest."""
+        storage, principal = self._require_started()
+        marker, original, cleaned = storage.legacy_pause_migration_state(principal)
+        if marker == "1":
+            if config.paused_legacy is not None:
+                raise StorageError("legacy_pause_conflict")
+            return
+        if marker == "0":
+            if config.paused_legacy is None:
+                storage.begin_legacy_pause_migration(principal, False, None, None)
+                return
+            original_bytes, cleaned_bytes, disk_config = prepare_config_cleanup(
+                self._config_path
+            )
+            legacy_paused = disk_config.paused_legacy
+            if legacy_paused is None:
+                raise StorageError("legacy_pause_conflict")
+            original = hashlib.sha256(original_bytes).hexdigest()
+            cleaned = hashlib.sha256(cleaned_bytes).hexdigest()
+            storage.begin_legacy_pause_migration(
+                principal, legacy_paused, original, cleaned
+            )
+            self._finish_legacy_cleanup(original, cleaned)
+            return
+
+        if original is None or cleaned is None:
+            raise StorageError("legacy_pause_conflict")
+        current_digest = hashlib.sha256(self._config_path.read_bytes()).hexdigest()
+        if current_digest == cleaned:
+            storage.complete_legacy_pause_migration(principal)
+            return
+        if current_digest != original:
+            raise StorageError("legacy_pause_conflict")
+        self._finish_legacy_cleanup(original, cleaned)
+
+    def _finish_legacy_cleanup(self, original: str, cleaned: str) -> None:
+        """Verify original bytes, replace with cleaned bytes, then finish."""
+        storage, principal = self._require_started()
+        original_bytes, cleaned_bytes, _ = prepare_config_cleanup(self._config_path)
+        if hashlib.sha256(original_bytes).hexdigest() != original:
+            raise StorageError("legacy_pause_conflict")
+        if hashlib.sha256(cleaned_bytes).hexdigest() != cleaned:
+            raise StorageError("legacy_pause_conflict")
+        write_config_bytes(
+            self._config_path,
+            cleaned_bytes,
+            expected_sha256=original,
+        )
+        if hashlib.sha256(self._config_path.read_bytes()).hexdigest() != cleaned:
+            raise StorageError("legacy_pause_conflict")
+        storage.complete_legacy_pause_migration(principal)
 
     def _startup_failure(
         self, storage: Storage, config: GatewayConfig, error: str
@@ -216,13 +305,20 @@ class GatewayBootstrap:
         self._principal = None
         self._release_lock()
 
-    def pause(self) -> None:
-        """Persist global pause. Survives restarts."""
+    def pause(self) -> list[str]:
+        """Commit pause/epoch, then return type-only post-commit warnings."""
         storage, principal = self._require_started()
-        storage.set_paused(True, principal)
+        epoch = storage.set_paused(True, principal)
+        warnings: list[str] = []
+        for hook in tuple(self._pause_hooks):
+            try:
+                hook.on_pause(epoch)
+            except Exception as exc:  # noqa: BLE001
+                warnings.append(f"pause_hook_failed:{type(exc).__name__}")
+        return warnings
 
     def resume(self) -> None:
-        """Lift global pause."""
+        """Lift new-work pause without reviving aborted work or epochs."""
         storage, principal = self._require_started()
         storage.set_paused(False, principal)
 

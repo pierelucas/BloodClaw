@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from bloodclaw.config.loader import (
     ConfigError,
     GatewayConfig,
     StorageConfig,
     load_config,
+    prepare_config_cleanup,
     save_config,
 )
 
@@ -31,7 +35,7 @@ class ConfigTests(unittest.TestCase):
         config = load_config(self.config_path, env={})
         self.assertEqual(config.storage.data_root, self.data_root)
         self.assertEqual(config.storage.database_name, "gateway.sqlite")
-        self.assertFalse(config.paused)
+        self.assertIsNone(config.paused_legacy)
 
     def test_missing_storage_blocked(self) -> None:
         self._write_config("paused = false\n")
@@ -82,15 +86,105 @@ class ConfigTests(unittest.TestCase):
         load_config(self.config_path, env={"BLOODCLAW_DATA_ROOT": str(override)})
         self.assertEqual(self.config_path.read_text(encoding="utf-8"), original_content)
 
-    def test_save_and_reload_roundtrip(self) -> None:
+    def test_save_config_omits_paused(self) -> None:
         config = GatewayConfig(
             storage=StorageConfig(data_root=self.data_root),
-            paused=True,
+            paused_legacy=True,
         )
         save_config(self.config_path, config)
+        self.assertNotIn(b"paused", self.config_path.read_bytes())
         loaded = load_config(self.config_path, env={})
         self.assertEqual(loaded.storage.data_root, config.storage.data_root)
-        self.assertEqual(loaded.paused, config.paused)
+        self.assertIsNone(loaded.paused_legacy)
+
+    def test_load_legacy_paused_flag(self) -> None:
+        for value in (True, False):
+            with self.subTest(value=value):
+                self._write_config(
+                    f"paused = {str(value).lower()}\n[storage]\n"
+                    f'data_root = "{self.data_root}"\n'
+                )
+                config = load_config(self.config_path, env={})
+                self.assertIs(config.paused_legacy, value)
+
+    def test_toml_escaping_and_directory_fsync(self) -> None:
+        config = GatewayConfig(
+            storage=StorageConfig(
+                data_root=self.root
+                / ('quote"slash\\line\nbreak' + chr(0x7F) + chr(0x85)),
+                database_name='db"name.sqlite',
+            )
+        )
+        events: list[tuple[str, ...]] = []
+        real_fsync = os.fsync
+        real_replace = os.replace
+
+        def tracked_fsync(fd: int) -> None:
+            events.append(("fsync", os.readlink(f"/proc/self/fd/{fd}")))
+            real_fsync(fd)
+
+        def tracked_replace(source: object, destination: object) -> None:
+            events.append(("replace", str(source), str(destination)))
+            real_replace(source, destination)
+
+        with (
+            mock.patch("bloodclaw.config.loader.os.fsync", tracked_fsync),
+            mock.patch("bloodclaw.config.loader.os.replace", tracked_replace),
+        ):
+            save_config(self.config_path, config)
+        self.assertEqual([event[0] for event in events], ["fsync", "replace", "fsync"])
+        self.assertIn(".tmp-config-", events[0][1])
+        self.assertEqual(events[2][1], str(self.root))
+        content = self.config_path.read_bytes()
+        self.assertIn(b"\\u007F", content)
+        self.assertIn(b"\\u0085", content)
+        self.assertNotIn(chr(0x7F).encode(), content)
+        self.assertNotIn(chr(0x85).encode("utf-8"), content)
+        loaded = load_config(self.config_path, env={})
+        self.assertEqual(loaded.storage, config.storage)
+
+    def test_toml_surrogate_rejected(self) -> None:
+        surrogate = "bad" + chr(0xD800)
+        config = GatewayConfig(storage=StorageConfig(data_root=Path(surrogate)))
+        with self.assertRaisesRegex(ConfigError, "config:string_encoding"):
+            save_config(self.config_path, config)
+        self.assertFalse(self.config_path.exists())
+        with self.assertRaisesRegex(ConfigError, "config:string_encoding"):
+            load_config(
+                self.root / "missing.toml",
+                env={"BLOODCLAW_DATA_ROOT": surrogate},
+            )
+
+    def test_prepare_cleanup_escapes_legacy_del(self) -> None:
+        self._write_config(
+            'paused = true\n[storage]\ndata_root = "legacy\\u007Froot"\n'
+        )
+        _, cleaned, _ = prepare_config_cleanup(self.config_path)
+        self.assertIn(b"legacy\\u007Froot", cleaned)
+        self.assertNotIn(chr(0x7F).encode(), cleaned)
+        self.config_path.write_bytes(cleaned)
+        loaded = load_config(self.config_path, env={})
+        self.assertEqual(str(loaded.storage.data_root), "legacy" + chr(0x7F) + "root")
+
+    def test_prepare_cleanup_uses_original_disk_bytes(self) -> None:
+        original_text = (
+            "paused = true\n\n[storage]\n"
+            f'data_root = "{self.data_root}"\n'
+            'database_name = "gateway.sqlite"\n'
+        )
+        self._write_config(original_text)
+        override = self.root / "override-must-not-be-published"
+        with mock.patch.dict(os.environ, {"BLOODCLAW_DATA_ROOT": str(override)}):
+            original, cleaned, disk_config = prepare_config_cleanup(self.config_path)
+        self.assertEqual(original, original_text.encode())
+        self.assertNotEqual(
+            hashlib.sha256(original).digest(), hashlib.sha256(cleaned).digest()
+        )
+        self.assertIn(str(self.data_root).encode(), cleaned)
+        self.assertNotIn(str(override).encode(), cleaned)
+        self.assertNotIn(b"paused", cleaned)
+        self.assertIs(disk_config.paused_legacy, True)
+        self.assertEqual(disk_config.storage.data_root, self.data_root)
 
     def test_save_is_atomic_no_tmp_left(self) -> None:
         config = GatewayConfig(storage=StorageConfig(data_root=self.data_root))

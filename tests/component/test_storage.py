@@ -549,6 +549,87 @@ class StorageTests(unittest.TestCase):
         storage.set_paused(False, self.principal)
         self.assertFalse(storage.is_paused())
 
+    def test_pause_epoch_and_invalid_state(self) -> None:
+        storage = self._open()
+        self.assertEqual(storage.set_paused(True, self.principal), 1)
+        self.assertEqual(storage.set_paused(True, self.principal), 2)
+        self.assertEqual(storage.set_paused(False, self.principal), 2)
+        self.assertEqual(storage.set_paused(True, self.principal), 3)
+        self.assertEqual(
+            self._query("SELECT value FROM gateway_state WHERE key = 'pause_epoch'"),
+            [("3",)],
+        )
+        self._execute(
+            "UPDATE gateway_state SET value = 'invalid' WHERE key = 'pause_epoch'"
+        )
+        with self.assertRaises(StorageError) as epoch_ctx:
+            storage.set_paused(False, self.principal)
+        self.assertEqual(str(epoch_ctx.exception), "pause_state_conflict")
+        self._execute(
+            "UPDATE gateway_state SET value = 'unexpected' WHERE key = 'paused'"
+        )
+        with self.assertRaises(StorageError) as pause_ctx:
+            storage.is_paused()
+        self.assertEqual(str(pause_ctx.exception), "pause_state_conflict")
+
+    def test_legacy_pause_state_machine_and_conflicts(self) -> None:
+        storage = self._open()
+        original = "a" * 64
+        cleaned = "b" * 64
+        self.assertEqual(
+            storage.legacy_pause_migration_state(self.principal), ("0", None, None)
+        )
+        agent = PrincipalRef(
+            principal_id="agent-1",
+            subject="agent-1",
+            role="agent",
+            channel="cli",
+            owner_scope=self.principal.owner_scope,
+        )
+        storage.insert_principal(agent, created_at=1)
+        with self.assertRaises(IdentityError) as agent_ctx:
+            storage.begin_legacy_pause_migration(agent, True, original, cleaned)
+        self.assertEqual(str(agent_ctx.exception), "scope_denied")
+        with self.assertRaises(IdentityError) as read_ctx:
+            storage.legacy_pause_migration_state(agent)
+        self.assertEqual(str(read_ctx.exception), "scope_denied")
+        self.assertFalse(storage.is_paused())
+        storage.begin_legacy_pause_migration(self.principal, True, original, cleaned)
+        self.assertEqual(
+            storage.legacy_pause_migration_state(self.principal),
+            ("cleanup_pending", original, cleaned),
+        )
+        self.assertTrue(storage.is_paused())
+        storage.complete_legacy_pause_migration(self.principal)
+        self.assertEqual(
+            storage.legacy_pause_migration_state(self.principal), ("1", None, None)
+        )
+        with self.assertRaises(StorageError) as repeat_ctx:
+            storage.complete_legacy_pause_migration(self.principal)
+        self.assertEqual(str(repeat_ctx.exception), "legacy_pause_conflict")
+        with self.assertRaises(IdentityError) as complete_agent_ctx:
+            storage.complete_legacy_pause_migration(agent)
+        self.assertEqual(str(complete_agent_ctx.exception), "scope_denied")
+
+        self._execute(
+            "INSERT INTO gateway_state (key, value) "
+            "VALUES ('legacy_pause_original_sha256', ?)",
+            (original,),
+        )
+        with self.assertRaises(StorageError) as digest_ctx:
+            storage.legacy_pause_migration_state(self.principal)
+        self.assertEqual(str(digest_ctx.exception), "legacy_pause_conflict")
+        self._execute(
+            "DELETE FROM gateway_state WHERE key = 'legacy_pause_original_sha256'"
+        )
+        self._execute(
+            "UPDATE gateway_state SET value = 'unknown' "
+            "WHERE key = 'legacy_pause_migrated'"
+        )
+        with self.assertRaises(StorageError) as marker_ctx:
+            storage.legacy_pause_migration_state(self.principal)
+        self.assertEqual(str(marker_ctx.exception), "legacy_pause_conflict")
+
     def test_session_separation(self) -> None:
         storage = self._open()
         s1 = SessionKey(account="a1", channel="telegram", conversation="c1")

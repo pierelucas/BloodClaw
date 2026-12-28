@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import os
 import sqlite3
 import tempfile
@@ -9,14 +11,19 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bloodclaw.config.loader import GatewayConfig, StorageConfig, save_config
+from bloodclaw.config.loader import (
+    ConfigError,
+    GatewayConfig,
+    StorageConfig,
+    save_config,
+)
 from bloodclaw.gateway.bootstrap import (
     BootstrapError,
     GatewayBootstrap,
     Readiness,
 )
 from bloodclaw.gateway.identity import PrincipalRegistry
-from bloodclaw.storage.worker import Storage
+from bloodclaw.storage.worker import Storage, StorageError
 
 
 class BootstrapTests(unittest.TestCase):
@@ -42,6 +49,45 @@ class BootstrapTests(unittest.TestCase):
         conn = sqlite3.connect(str(self.data_root / "gateway.sqlite"))
         try:
             return int(conn.execute("SELECT COUNT(*) FROM principals").fetchone()[0])
+        finally:
+            conn.close()
+
+    def _prepare_legacy_pause(
+        self,
+        config_path: Path,
+        config_root: Path,
+        paused: bool,
+        *,
+        db_root: Path | None = None,
+        db_paused: bool = False,
+    ) -> bytes:
+        original = (
+            f"paused = {str(paused).lower()}\n\n[storage]\n"
+            f'data_root = "{config_root}"\n'
+            'database_name = "gateway.sqlite"\n'
+        ).encode()
+        config_path.write_bytes(original)
+        storage = Storage((db_root or config_root) / "gateway.sqlite")
+        storage.open()
+        try:
+            principal = PrincipalRegistry(storage).initialize_local_owner(
+                uid=os.getuid(), created_at=1
+            )
+            if db_paused:
+                storage.set_paused(True, principal)
+        finally:
+            storage.close()
+        return original
+
+    def _pause_state(self, data_root: Path) -> dict[str, str]:
+        conn = sqlite3.connect(str(data_root / "gateway.sqlite"))
+        try:
+            rows = conn.execute(
+                "SELECT key, value FROM gateway_state WHERE key IN "
+                "('legacy_pause_migrated', 'legacy_pause_original_sha256', "
+                "'legacy_pause_cleaned_sha256', 'paused', 'pause_epoch')"
+            ).fetchall()
+            return {row[0]: row[1] for row in rows}
         finally:
             conn.close()
 
@@ -267,6 +313,340 @@ class BootstrapTests(unittest.TestCase):
             result = bootstrap.start(env={})
             self.assertEqual(result.readiness, Readiness.READY)
             bootstrap.stop()
+
+    def test_legacy_pause_migrated_once(self) -> None:
+        config_path = self.root / "legacy-once.toml"
+        data_root = self.root / "legacy-once-data"
+        original = self._prepare_legacy_pause(config_path, data_root, True)
+        bootstrap = GatewayBootstrap(config_path)
+        result = bootstrap.start(env={})
+        bootstrap.stop()
+        self.assertEqual(result.readiness, Readiness.PAUSED)
+        self.assertNotEqual(config_path.read_bytes(), original)
+        self.assertNotIn(b"paused", config_path.read_bytes())
+        state = self._pause_state(data_root)
+        self.assertEqual(state["legacy_pause_migrated"], "1")
+        self.assertEqual(state["paused"], "1")
+        self.assertNotIn("legacy_pause_original_sha256", state)
+        self.assertNotIn("legacy_pause_cleaned_sha256", state)
+
+        restarted = GatewayBootstrap(config_path)
+        restart_result = restarted.start(env={})
+        restarted.stop()
+        self.assertEqual(restart_result.readiness, Readiness.PAUSED)
+
+        config_path.write_bytes(original)
+        conflict = GatewayBootstrap(config_path)
+        conflict_result = conflict.start(env={})
+        conflict.stop()
+        self.assertEqual(conflict_result.readiness, Readiness.FAILED)
+        self.assertEqual(conflict_result.error, "storage:legacy_pause_conflict")
+        self.assertEqual(self._pause_state(data_root)["legacy_pause_migrated"], "1")
+
+        config_path.write_bytes(original.replace(b"paused = true", b"paused = false"))
+        false_conflict = GatewayBootstrap(config_path)
+        false_result = false_conflict.start(env={})
+        false_conflict.stop()
+        self.assertEqual(false_result.readiness, Readiness.FAILED)
+        self.assertEqual(false_result.error, "storage:legacy_pause_conflict")
+
+    def test_legacy_pause_false_preserves_db_pause(self) -> None:
+        config_path = self.root / "legacy-false.toml"
+        data_root = self.root / "legacy-false-data"
+        self._prepare_legacy_pause(config_path, data_root, False, db_paused=True)
+        bootstrap = GatewayBootstrap(config_path)
+        result = bootstrap.start(env={})
+        bootstrap.stop()
+        self.assertEqual(result.readiness, Readiness.PAUSED)
+        state = self._pause_state(data_root)
+        self.assertEqual(state["legacy_pause_migrated"], "1")
+        self.assertEqual(state["paused"], "1")
+        self.assertEqual(state["pause_epoch"], "1")
+        self.assertNotIn(b"paused", config_path.read_bytes())
+
+    def test_legacy_pause_cleanup_resumes_before_replace(self) -> None:
+        config_path = self.root / "legacy-before.toml"
+        data_root = self.root / "legacy-before-data"
+        original = self._prepare_legacy_pause(config_path, data_root, True)
+        bootstrap = GatewayBootstrap(config_path)
+        with mock.patch(
+            "bloodclaw.config.loader.os.replace",
+            side_effect=OSError("injected replace failure"),
+        ):
+            result = bootstrap.start(env={})
+        bootstrap.stop()
+        self.assertEqual(result.readiness, Readiness.FAILED)
+        self.assertEqual(config_path.read_bytes(), original)
+        state = self._pause_state(data_root)
+        self.assertEqual(state["legacy_pause_migrated"], "cleanup_pending")
+        self.assertEqual(state["paused"], "1")
+        self.assertEqual(
+            state["legacy_pause_original_sha256"],
+            hashlib.sha256(original).hexdigest(),
+        )
+        self.assertIn("legacy_pause_cleaned_sha256", state)
+
+        restarted = GatewayBootstrap(config_path)
+        restart_result = restarted.start(env={})
+        restarted.stop()
+        self.assertEqual(restart_result.readiness, Readiness.PAUSED)
+        self.assertNotIn(b"paused", config_path.read_bytes())
+        self.assertEqual(self._pause_state(data_root)["legacy_pause_migrated"], "1")
+
+    def test_legacy_pause_cleanup_resumes_after_replace(self) -> None:
+        config_path = self.root / "legacy-after.toml"
+        data_root = self.root / "legacy-after-data"
+        original = self._prepare_legacy_pause(config_path, data_root, True)
+        bootstrap = GatewayBootstrap(config_path)
+        with mock.patch.object(
+            Storage,
+            "complete_legacy_pause_migration",
+            side_effect=StorageError("transaction_failed"),
+        ):
+            result = bootstrap.start(env={})
+        bootstrap.stop()
+        self.assertEqual(result.readiness, Readiness.FAILED)
+        cleaned_bytes = config_path.read_bytes()
+        self.assertNotEqual(cleaned_bytes, original)
+        self.assertNotIn(b"paused", cleaned_bytes)
+        state = self._pause_state(data_root)
+        self.assertEqual(state["legacy_pause_migrated"], "cleanup_pending")
+        self.assertEqual(
+            state["legacy_pause_cleaned_sha256"],
+            hashlib.sha256(cleaned_bytes).hexdigest(),
+        )
+
+        restarted = GatewayBootstrap(config_path)
+        with mock.patch(
+            "bloodclaw.config.loader.os.replace",
+            side_effect=AssertionError("cleaned file must not be replaced again"),
+        ):
+            restart_result = restarted.start(env={})
+        restarted.stop()
+        self.assertEqual(restart_result.readiness, Readiness.PAUSED)
+        self.assertEqual(config_path.read_bytes(), cleaned_bytes)
+        final_state = self._pause_state(data_root)
+        self.assertEqual(final_state["legacy_pause_migrated"], "1")
+        self.assertNotIn("legacy_pause_original_sha256", final_state)
+        self.assertNotIn("legacy_pause_cleaned_sha256", final_state)
+
+    def test_legacy_pause_cleanup_foreign_change_conflict(self) -> None:
+        config_path = self.root / "legacy-foreign.toml"
+        data_root = self.root / "legacy-foreign-data"
+        original = self._prepare_legacy_pause(config_path, data_root, True)
+        bootstrap = GatewayBootstrap(config_path)
+        with mock.patch(
+            "bloodclaw.config.loader.os.replace",
+            side_effect=OSError("injected replace failure"),
+        ):
+            bootstrap.start(env={})
+        bootstrap.stop()
+        foreign = original + b"\n# foreign change\n"
+        config_path.write_bytes(foreign)
+
+        conflict = GatewayBootstrap(config_path)
+        result = conflict.start(env={})
+        conflict.stop()
+        self.assertEqual(result.readiness, Readiness.FAILED)
+        self.assertEqual(result.error, "storage:legacy_pause_conflict")
+        self.assertEqual(config_path.read_bytes(), foreign)
+        self.assertEqual(
+            self._pause_state(data_root)["legacy_pause_migrated"],
+            "cleanup_pending",
+        )
+
+    def test_legacy_pause_cleanup_ignores_env_root(self) -> None:
+        config_path = self.root / "legacy-env.toml"
+        published_root = self.root / "published-root"
+        override_root = self.root / "override-root"
+        self._prepare_legacy_pause(
+            config_path,
+            published_root,
+            True,
+            db_root=override_root,
+        )
+        bootstrap = GatewayBootstrap(config_path)
+        result = bootstrap.start(env={"BLOODCLAW_DATA_ROOT": str(override_root)})
+        bootstrap.stop()
+        self.assertEqual(result.readiness, Readiness.PAUSED)
+        cleaned = config_path.read_bytes()
+        self.assertIn(str(published_root).encode(), cleaned)
+        self.assertNotIn(str(override_root).encode(), cleaned)
+        self.assertNotIn(b"paused", cleaned)
+
+    def test_legacy_pause_config_conflict_has_stable_code(self) -> None:
+        config_path = self.root / "legacy-config-conflict.toml"
+        data_root = self.root / "legacy-config-conflict-data"
+        original = self._prepare_legacy_pause(config_path, data_root, True)
+        bootstrap = GatewayBootstrap(config_path)
+        with mock.patch(
+            "bloodclaw.gateway.bootstrap.prepare_config_cleanup",
+            side_effect=ConfigError("legacy_pause_conflict"),
+        ):
+            result = bootstrap.start(env={})
+        bootstrap.stop()
+        self.assertEqual(result.readiness, Readiness.FAILED)
+        self.assertEqual(result.error, "storage:legacy_pause_conflict")
+        self.assertEqual(config_path.read_bytes(), original)
+        self.assertEqual(self._pause_state(data_root)["legacy_pause_migrated"], "0")
+
+    def test_legacy_pause_foreign_uid_does_not_migrate(self) -> None:
+        config_path = self.root / "legacy-foreign-uid.toml"
+        data_root = self.root / "legacy-foreign-uid-data"
+        original = self._prepare_legacy_pause(config_path, data_root, True)
+        bootstrap = GatewayBootstrap(config_path)
+        with mock.patch(
+            "bloodclaw.gateway.bootstrap.os.getuid",
+            return_value=os.getuid() + 1,
+        ):
+            result = bootstrap.start(env={})
+        bootstrap.stop()
+        self.assertEqual(result.readiness, Readiness.FAILED)
+        self.assertIn("scope_denied", result.error or "")
+        self.assertEqual(config_path.read_bytes(), original)
+        state = self._pause_state(data_root)
+        self.assertEqual(state["legacy_pause_migrated"], "0")
+        self.assertNotIn("paused", state)
+        self.assertNotIn("legacy_pause_original_sha256", state)
+        self.assertNotIn("legacy_pause_cleaned_sha256", state)
+
+    def test_legacy_pause_transaction_rollback_before_marker(self) -> None:
+        config_path = self.root / "legacy-rollback.toml"
+        data_root = self.root / "legacy-rollback-data"
+        original = self._prepare_legacy_pause(config_path, data_root, True)
+        conn = sqlite3.connect(str(data_root / "gateway.sqlite"))
+        try:
+            conn.executescript(
+                "CREATE TRIGGER fail_legacy_digest BEFORE INSERT ON gateway_state "
+                "WHEN NEW.key = 'legacy_pause_cleaned_sha256' BEGIN "
+                "SELECT RAISE(ABORT, 'blocked'); END;"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        bootstrap = GatewayBootstrap(config_path)
+        result = bootstrap.start(env={})
+        bootstrap.stop()
+        self.assertEqual(result.readiness, Readiness.FAILED)
+        self.assertEqual(result.error, "storage:transaction_failed")
+        self.assertEqual(config_path.read_bytes(), original)
+        state = self._pause_state(data_root)
+        self.assertEqual(state["legacy_pause_migrated"], "0")
+        self.assertNotIn("paused", state)
+        self.assertNotIn("legacy_pause_original_sha256", state)
+        self.assertNotIn("legacy_pause_cleaned_sha256", state)
+
+        conn = sqlite3.connect(str(data_root / "gateway.sqlite"))
+        try:
+            conn.execute("DROP TRIGGER fail_legacy_digest")
+            conn.commit()
+        finally:
+            conn.close()
+        restarted = GatewayBootstrap(config_path)
+        restart_result = restarted.start(env={})
+        restarted.stop()
+        self.assertEqual(restart_result.readiness, Readiness.PAUSED)
+        self.assertEqual(self._pause_state(data_root)["legacy_pause_migrated"], "1")
+
+    def test_resume_after_migration(self) -> None:
+        config_path = self.root / "legacy-resume.toml"
+        data_root = self.root / "legacy-resume-data"
+        self._prepare_legacy_pause(config_path, data_root, True)
+        first = GatewayBootstrap(config_path)
+        self.assertEqual(first.start(env={}).readiness, Readiness.PAUSED)
+        first.stop()
+        second = GatewayBootstrap(config_path)
+        self.assertEqual(second.start(env={}).readiness, Readiness.PAUSED)
+        second.stop()
+
+        third = GatewayBootstrap(config_path)
+        self.assertEqual(third.start(env={}).readiness, Readiness.PAUSED)
+        third.resume()
+        third.stop()
+        fourth = GatewayBootstrap(config_path)
+        fourth_result = fourth.start(env={})
+        self.assertEqual(fourth_result.readiness, Readiness.READY)
+        self.assertFalse(fourth.is_paused())
+        fourth.stop()
+        state = self._pause_state(data_root)
+        self.assertEqual(state["paused"], "0")
+        self.assertEqual(state["pause_epoch"], "0")
+        self.assertEqual(state["legacy_pause_migrated"], "1")
+        self.assertNotIn(b"paused", config_path.read_bytes())
+
+    def test_pause_hook_failure_is_warning_and_others_run(self) -> None:
+        bootstrap = GatewayBootstrap(self.config_path)
+        result = bootstrap.start(env={})
+        self.addCleanup(bootstrap.stop)
+        self.assertEqual(result.readiness, Readiness.READY)
+        calls: list[int] = []
+
+        class FailingHook:
+            def on_pause(self, epoch: int) -> None:
+                raise RuntimeError("injected hook failure")
+
+        class RecordingHook:
+            def on_pause(self, epoch: int) -> None:
+                calls.append(epoch)
+
+        bootstrap.register_pause_hook(FailingHook())
+        bootstrap.register_pause_hook(RecordingHook())
+        self.assertEqual(bootstrap.pause(), ["pause_hook_failed:RuntimeError"])
+        self.assertEqual(calls, [1])
+        self.assertTrue(bootstrap.is_paused())
+        self.assertEqual(self._pause_state(self.data_root)["pause_epoch"], "1")
+
+    def test_pause_calls_registered_hooks(self) -> None:
+        bootstrap = GatewayBootstrap(self.config_path)
+        result = bootstrap.start(env={})
+        self.addCleanup(bootstrap.stop)
+        self.assertEqual(result.readiness, Readiness.READY)
+        epochs: list[int] = []
+        abort_event = asyncio.Event()
+        test_case = self
+
+        class Hook:
+            def on_pause(self, epoch: int) -> None:
+                conn = sqlite3.connect(str(test_case.data_root / "gateway.sqlite"))
+                try:
+                    paused = conn.execute(
+                        "SELECT value FROM gateway_state WHERE key = 'paused'"
+                    ).fetchone()
+                finally:
+                    conn.close()
+                test_case.assertEqual(paused, ("1",))
+                epochs.append(epoch)
+                abort_event.set()
+
+        hook = Hook()
+        bootstrap.register_pause_hook(hook)
+        bootstrap.register_pause_hook(hook)
+        self.assertEqual(bootstrap.pause(), [])
+        self.assertEqual(epochs, [1])
+        self.assertTrue(abort_event.is_set())
+        self.assertEqual(bootstrap.pause(), [])
+        self.assertEqual(epochs, [1, 2])
+
+    def test_resume_does_not_revive_aborted_turn(self) -> None:
+        bootstrap = GatewayBootstrap(self.config_path)
+        result = bootstrap.start(env={})
+        self.addCleanup(bootstrap.stop)
+        self.assertEqual(result.readiness, Readiness.READY)
+        abort_event = asyncio.Event()
+        epochs: list[int] = []
+
+        class Hook:
+            def on_pause(self, epoch: int) -> None:
+                epochs.append(epoch)
+                abort_event.set()
+
+        bootstrap.register_pause_hook(Hook())
+        self.assertEqual(bootstrap.pause(), [])
+        self.assertTrue(abort_event.is_set())
+        bootstrap.resume()
+        self.assertFalse(bootstrap.is_paused())
+        self.assertTrue(abort_event.is_set())
+        self.assertEqual(epochs, [1])
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from bloodclaw.config.loader import (
+    ConfigError,
     GatewayConfig,
     StorageConfig,
     save_config,
@@ -142,6 +143,9 @@ def _cmd_gateway_init(args: argparse.Namespace) -> int:
             except FileExistsError:
                 print("config_exists", file=sys.stderr)
                 return 1
+    except ConfigError as exc:
+        print(f"write_failed:{exc}", file=sys.stderr)
+        return 1
     except OSError as exc:
         print(f"write_failed:{exc}", file=sys.stderr)
         return 1
@@ -179,7 +183,8 @@ def _cmd_gateway_pause(args: argparse.Namespace) -> int:
         print(f"pause_failed:{result.error}", file=sys.stderr)
         return 1
     try:
-        bootstrap.pause()
+        for warning in bootstrap.pause():
+            print(warning, file=sys.stderr)
         print("paused")
         return 0
     finally:
