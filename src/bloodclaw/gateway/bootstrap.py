@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import errno
 import fcntl
-import hashlib
 import json
 import os
 import sqlite3
@@ -26,6 +25,9 @@ from pathlib import Path
 from bloodclaw.config.loader import (
     ConfigError,
     GatewayConfig,
+    PathSecurityError,
+    digest_config_file,
+    ensure_private_directory,
     load_config,
     prepare_config_cleanup,
     write_config_bytes,
@@ -76,7 +78,7 @@ class GatewayBootstrap:
     """Manages the gateway startup sequence and exclusive data-root ownership."""
 
     def __init__(self, config_path: Path) -> None:
-        self._config_path = config_path
+        self._config_path = config_path.absolute()
         self._lock_path: Path | None = None
         self._lock_fd: int | None = None
         self._storage: Storage | None = None
@@ -287,11 +289,10 @@ class GatewayBootstrap:
             return BootstrapResult(readiness=Readiness.FAILED, error=str(exc))
         self._config = config
 
-        data_root = config.storage.data_root
+        data_root = config.storage.data_root.absolute()
         try:
-            data_root.mkdir(parents=True, exist_ok=True)
-            data_root = data_root.resolve(strict=True)
-        except OSError as exc:
+            ensure_private_directory(data_root, create=True)
+        except PathSecurityError as exc:
             self._boot_id = None
             return BootstrapResult(
                 readiness=Readiness.FAILED,
@@ -415,23 +416,25 @@ class GatewayBootstrap:
             if config.paused_legacy is None:
                 storage.begin_legacy_pause_migration(principal, False, None, None)
                 return
-            original_bytes, cleaned_bytes, disk_config = prepare_config_cleanup(
-                self._config_path
-            )
-            legacy_paused = disk_config.paused_legacy
+            cleanup = prepare_config_cleanup(self._config_path)
+            legacy_paused = cleanup.config.paused_legacy
             if legacy_paused is None:
                 raise StorageError("legacy_pause_conflict")
-            original = hashlib.sha256(original_bytes).hexdigest()
-            cleaned = hashlib.sha256(cleaned_bytes).hexdigest()
             storage.begin_legacy_pause_migration(
-                principal, legacy_paused, original, cleaned
+                principal,
+                legacy_paused,
+                cleanup.original_sha256,
+                cleanup.cleaned_sha256,
             )
-            self._finish_legacy_cleanup(original, cleaned)
+            self._finish_legacy_cleanup(
+                cleanup.original_sha256,
+                cleanup.cleaned_sha256,
+            )
             return
 
         if original is None or cleaned is None:
             raise StorageError("legacy_pause_conflict")
-        current_digest = hashlib.sha256(self._config_path.read_bytes()).hexdigest()
+        current_digest = digest_config_file(self._config_path)
         if current_digest == cleaned:
             storage.complete_legacy_pause_migration(principal)
             return
@@ -442,17 +445,17 @@ class GatewayBootstrap:
     def _finish_legacy_cleanup(self, original: str, cleaned: str) -> None:
         """Verify original bytes, replace with cleaned bytes, then finish."""
         storage, principal = self._require_started()
-        original_bytes, cleaned_bytes, _ = prepare_config_cleanup(self._config_path)
-        if hashlib.sha256(original_bytes).hexdigest() != original:
+        cleanup = prepare_config_cleanup(self._config_path)
+        if cleanup.original_sha256 != original:
             raise StorageError("legacy_pause_conflict")
-        if hashlib.sha256(cleaned_bytes).hexdigest() != cleaned:
+        if cleanup.cleaned_sha256 != cleaned:
             raise StorageError("legacy_pause_conflict")
         write_config_bytes(
             self._config_path,
-            cleaned_bytes,
+            cleanup.cleaned,
             expected_sha256=original,
         )
-        if hashlib.sha256(self._config_path.read_bytes()).hexdigest() != cleaned:
+        if digest_config_file(self._config_path) != cleaned:
             raise StorageError("legacy_pause_conflict")
         storage.complete_legacy_pause_migration(principal)
 

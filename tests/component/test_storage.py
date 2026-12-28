@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import hashlib
+import os
 import sqlite3
 import tempfile
 import threading
@@ -66,6 +67,8 @@ class StorageTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
+        self._old_umask = os.umask(0o077)
+        self.addCleanup(os.umask, self._old_umask)
         self.root = Path(self._tmp.name)
         self.db_path = self.root / "test.sqlite"
         self.principal: PrincipalRef

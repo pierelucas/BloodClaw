@@ -172,7 +172,7 @@ class Storage:
         return self._conn
 
     def open(self) -> None:
-        """Open the database and run pending migrations."""
+        """Open the database, select file temp storage, and run migrations."""
         if self._conn is not None:
             raise StorageError("already_open")
         if SCHEMA_VERSION != len(MIGRATIONS):
@@ -180,6 +180,7 @@ class Storage:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(self._db_path))
         try:
+            self._conn.execute("PRAGMA temp_store=FILE")
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA foreign_keys=ON")
             self._migrate()

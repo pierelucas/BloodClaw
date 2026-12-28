@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import bloodclaw.config.loader as config_loader
 from bloodclaw.config.loader import (
     ConfigError,
     GatewayConfig,
@@ -23,6 +24,8 @@ class ConfigTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
+        self._old_umask = os.umask(0o077)
+        self.addCleanup(os.umask, self._old_umask)
         self.root = Path(self._tmp.name)
         self.config_path = self.root / "config.toml"
         self.data_root = self.root / "data"
@@ -117,19 +120,25 @@ class ConfigTests(unittest.TestCase):
         )
         events: list[tuple[str, ...]] = []
         real_fsync = os.fsync
-        real_replace = os.replace
+        real_rename = config_loader._rename_config
 
         def tracked_fsync(fd: int) -> None:
             events.append(("fsync", os.readlink(f"/proc/self/fd/{fd}")))
             real_fsync(fd)
 
-        def tracked_replace(source: object, destination: object) -> None:
-            events.append(("replace", str(source), str(destination)))
-            real_replace(source, destination)
+        def tracked_rename(
+            parent_fd: int,
+            source: str,
+            destination: str,
+            *,
+            exchange: bool,
+        ) -> None:
+            events.append(("replace", source, destination))
+            real_rename(parent_fd, source, destination, exchange=exchange)
 
         with (
             mock.patch("bloodclaw.config.loader.os.fsync", tracked_fsync),
-            mock.patch("bloodclaw.config.loader.os.replace", tracked_replace),
+            mock.patch("bloodclaw.config.loader._rename_config", tracked_rename),
         ):
             save_config(self.config_path, config)
         self.assertEqual([event[0] for event in events], ["fsync", "replace", "fsync"])
@@ -157,14 +166,15 @@ class ConfigTests(unittest.TestCase):
 
     def test_prepare_cleanup_escapes_legacy_del(self) -> None:
         self._write_config(
-            'paused = true\n[storage]\ndata_root = "legacy\\u007Froot"\n'
+            'paused = true\n[storage]\ndata_root = "/legacy\\u007Froot"\n'
         )
-        _, cleaned, _ = prepare_config_cleanup(self.config_path)
-        self.assertIn(b"legacy\\u007Froot", cleaned)
+        cleanup = prepare_config_cleanup(self.config_path)
+        cleaned = cleanup.cleaned
+        self.assertIn(b"/legacy\\u007Froot", cleaned)
         self.assertNotIn(chr(0x7F).encode(), cleaned)
         self.config_path.write_bytes(cleaned)
         loaded = load_config(self.config_path, env={})
-        self.assertEqual(str(loaded.storage.data_root), "legacy" + chr(0x7F) + "root")
+        self.assertEqual(str(loaded.storage.data_root), "/legacy" + chr(0x7F) + "root")
 
     def test_prepare_cleanup_uses_original_disk_bytes(self) -> None:
         original_text = (
@@ -175,16 +185,17 @@ class ConfigTests(unittest.TestCase):
         self._write_config(original_text)
         override = self.root / "override-must-not-be-published"
         with mock.patch.dict(os.environ, {"BLOODCLAW_DATA_ROOT": str(override)}):
-            original, cleaned, disk_config = prepare_config_cleanup(self.config_path)
-        self.assertEqual(original, original_text.encode())
+            cleanup = prepare_config_cleanup(self.config_path)
+        self.assertEqual(cleanup.original, original_text.encode())
         self.assertNotEqual(
-            hashlib.sha256(original).digest(), hashlib.sha256(cleaned).digest()
+            hashlib.sha256(cleanup.original).digest(),
+            hashlib.sha256(cleanup.cleaned).digest(),
         )
-        self.assertIn(str(self.data_root).encode(), cleaned)
-        self.assertNotIn(str(override).encode(), cleaned)
-        self.assertNotIn(b"paused", cleaned)
-        self.assertIs(disk_config.paused_legacy, True)
-        self.assertEqual(disk_config.storage.data_root, self.data_root)
+        self.assertIn(str(self.data_root).encode(), cleanup.cleaned)
+        self.assertNotIn(str(override).encode(), cleanup.cleaned)
+        self.assertNotIn(b"paused", cleanup.cleaned)
+        self.assertIs(cleanup.config.paused_legacy, True)
+        self.assertEqual(cleanup.config.storage.data_root, self.data_root)
 
     def test_save_is_atomic_no_tmp_left(self) -> None:
         config = GatewayConfig(storage=StorageConfig(data_root=self.data_root))

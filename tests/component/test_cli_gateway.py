@@ -36,6 +36,8 @@ class CliGatewayTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
+        self._old_umask = os.umask(0o077)
+        self.addCleanup(os.umask, self._old_umask)
         self.root = Path(self._tmp.name)
         self.config_path = self.root / "config.toml"
         self.data_root = self.root / "data"

@@ -16,6 +16,8 @@ from bloodclaw.config.loader import (
     ConfigError,
     GatewayConfig,
     StorageConfig,
+    ensure_config_absent,
+    publish_config_file,
     save_config,
 )
 from bloodclaw.core.turn import ToolHandler
@@ -111,24 +113,21 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
 
 def _resolve_config_path(args: argparse.Namespace) -> Path:
     if args.config:
-        return Path(args.config).expanduser()
-    return DEFAULT_CONFIG
+        return Path(args.config).expanduser().absolute()
+    return DEFAULT_CONFIG.absolute()
 
 
 def _cmd_gateway_init(args: argparse.Namespace) -> int:
     """Explicitly initialize config and the first owner. Never overwrites."""
-    config_path = _resolve_config_path(args).resolve()
-    if config_path.exists():
-        print("config_exists", file=sys.stderr)
-        return 1
+    config_path = _resolve_config_path(args)
     data_root = (
-        Path(args.data_root).expanduser().resolve()
+        Path(args.data_root).expanduser().absolute()
         if args.data_root
         else (config_path.parent / "data")
     )
     config = GatewayConfig(storage=StorageConfig(data_root=data_root))
     try:
-        config_path.parent.mkdir(parents=True, exist_ok=True)
+        ensure_config_absent(config_path)
         with tempfile.TemporaryDirectory(
             prefix=".gateway-init-", dir=config_path.parent
         ) as temp_dir:
@@ -144,16 +143,12 @@ def _cmd_gateway_init(args: argparse.Namespace) -> int:
             if result.readiness == Readiness.FAILED:
                 print(f"init_failed:{result.error}", file=sys.stderr)
                 return 1
-            try:
-                os.link(temp_config, config_path)
-            except FileExistsError:
-                print("config_exists", file=sys.stderr)
-                return 1
+            publish_config_file(temp_config, config_path)
     except ConfigError as exc:
         print(f"write_failed:{exc}", file=sys.stderr)
         return 1
     except OSError as exc:
-        print(f"write_failed:{exc}", file=sys.stderr)
+        print(f"write_failed:{type(exc).__name__}", file=sys.stderr)
         return 1
     print(f"created:{config_path}")
     return 0

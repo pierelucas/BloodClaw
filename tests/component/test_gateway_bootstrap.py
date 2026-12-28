@@ -39,6 +39,8 @@ class BootstrapTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
+        self._old_umask = os.umask(0o077)
+        self.addCleanup(os.umask, self._old_umask)
         self.root = Path(self._tmp.name)
         self.config_path = self.root / "config.toml"
         self.data_root = self.root / "data"
@@ -478,7 +480,7 @@ class BootstrapTests(unittest.TestCase):
         original = self._prepare_legacy_pause(config_path, data_root, True)
         bootstrap = GatewayBootstrap(config_path)
         with mock.patch(
-            "bloodclaw.config.loader.os.replace",
+            "bloodclaw.config.loader._rename_config",
             side_effect=OSError("injected replace failure"),
         ):
             result = bootstrap.start(env={})
@@ -526,7 +528,7 @@ class BootstrapTests(unittest.TestCase):
 
         restarted = GatewayBootstrap(config_path)
         with mock.patch(
-            "bloodclaw.config.loader.os.replace",
+            "bloodclaw.config.loader._rename_config",
             side_effect=AssertionError("cleaned file must not be replaced again"),
         ):
             restart_result = restarted.start(env={})
@@ -544,7 +546,7 @@ class BootstrapTests(unittest.TestCase):
         original = self._prepare_legacy_pause(config_path, data_root, True)
         bootstrap = GatewayBootstrap(config_path)
         with mock.patch(
-            "bloodclaw.config.loader.os.replace",
+            "bloodclaw.config.loader._rename_config",
             side_effect=OSError("injected replace failure"),
         ):
             bootstrap.start(env={})
@@ -1010,9 +1012,17 @@ class BootstrapTests(unittest.TestCase):
 
     def test_lock_permission_and_oversized_pid_are_stable(self) -> None:
         bootstrap = GatewayBootstrap(self.config_path)
-        with mock.patch(
-            "bloodclaw.gateway.bootstrap.os.open",
-            side_effect=PermissionError(errno.EACCES, "denied"),
+        real_acquire = GatewayBootstrap._try_acquire_lock
+
+        def deny_lock_open(instance: GatewayBootstrap, root: Path) -> None:
+            with mock.patch(
+                "bloodclaw.gateway.bootstrap.os.open",
+                side_effect=PermissionError(errno.EACCES, "denied"),
+            ):
+                real_acquire(instance, root)
+
+        with mock.patch.object(
+            GatewayBootstrap, "_try_acquire_lock", new=deny_lock_open
         ):
             result = bootstrap.start(env={})
         bootstrap.stop()
@@ -1020,10 +1030,17 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(result.error, "identity:scope_denied")
         self.assertIsNone(bootstrap.boot_id)
 
-        with mock.patch(
-            "bloodclaw.gateway.bootstrap.os.geteuid", return_value=self.uid + 1
+        def foreign_lock_owner(instance: GatewayBootstrap, root: Path) -> None:
+            with mock.patch(
+                "bloodclaw.gateway.bootstrap.os.geteuid",
+                return_value=self.uid + 1,
+            ):
+                real_acquire(instance, root)
+
+        effective = GatewayBootstrap(self.config_path)
+        with mock.patch.object(
+            GatewayBootstrap, "_try_acquire_lock", new=foreign_lock_owner
         ):
-            effective = GatewayBootstrap(self.config_path)
             result = effective.start(env={})
         effective.stop()
         self.assertEqual(result.readiness, Readiness.FAILED)
