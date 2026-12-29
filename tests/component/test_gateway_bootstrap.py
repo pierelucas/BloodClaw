@@ -17,6 +17,7 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
+import bloodclaw.gateway.bootstrap as bootstrap_module
 from bloodclaw.config.loader import (
     ConfigError,
     GatewayConfig,
@@ -56,11 +57,12 @@ class BootstrapTests(unittest.TestCase):
             bootstrap.stop()
         self.assertEqual(result.readiness, Readiness.READY)
 
-    @staticmethod
-    def _process_env() -> dict[str, str]:
+    def _process_env(self) -> dict[str, str]:
         return {
             "PYTHONPATH": str(REPO_ROOT / "src"),
             "PATH": "/usr/bin:/bin",
+            "HOME": str(self.root),
+            "PYTHONDONTWRITEBYTECODE": "1",
         }
 
     @staticmethod
@@ -280,11 +282,107 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("readiness", diag)
         self.assertIn("schema_version", diag)
         self.assertIn("paused", diag)
+        self.assertEqual(diag["queue_depths"], {})
 
     def test_diagnose_before_start(self) -> None:
         bootstrap = GatewayBootstrap(self.config_path)
         diag = bootstrap.diagnose()
         self.assertEqual(diag["readiness"], Readiness.FAILED)
+
+    def test_diagnose_readonly_before_start(self) -> None:
+        config_path, data_root = self._fresh_gateway("readonly-before-start")
+        bootstrap = GatewayBootstrap(config_path)
+        with mock.patch.object(
+            GatewayBootstrap,
+            "start",
+            side_effect=AssertionError("full bootstrap must not be called"),
+        ):
+            result = bootstrap.diagnose_readonly(env={})
+        self.assertEqual(result["readiness"], Readiness.FAILED)
+        self.assertEqual(result["status"], "uninitialized")
+        self.assertEqual(list(data_root.iterdir()), [])
+
+    def test_diagnostic_fd_close_errors_propagate_and_preserve_primary(self) -> None:
+        with mock.patch.object(
+            bootstrap_module.os,
+            "close",
+            side_effect=OSError("injected-close"),
+        ):
+            with self.assertRaises(OSError):
+                with bootstrap_module._diagnostic_fd(123):
+                    pass
+            with self.assertRaises(StorageError) as caught:
+                with bootstrap_module._diagnostic_fd(123):
+                    raise StorageError("primary")
+        self.assertEqual(str(caught.exception), "primary")
+        self.assertIn(
+            "diagnostic_fd_close:OSError",
+            getattr(caught.exception, "__notes__", []),
+        )
+
+    def test_diagnostic_storage_close_errors_propagate_and_preserve_primary(
+        self,
+    ) -> None:
+        storage = Storage(self.data_root / "gateway.sqlite")
+        with mock.patch.object(storage, "close", side_effect=OSError("injected-close")):
+            with self.assertRaises(OSError):
+                with bootstrap_module._diagnostic_storage(storage):
+                    pass
+            with self.assertRaises(StorageError) as caught:
+                with bootstrap_module._diagnostic_storage(storage):
+                    raise StorageError("primary")
+        self.assertEqual(str(caught.exception), "primary")
+        self.assertIn(
+            "diagnostic_storage_close:OSError",
+            getattr(caught.exception, "__notes__", []),
+        )
+
+    def test_diagnostic_temp_cleanup_errors_propagate_and_preserve_primary(
+        self,
+    ) -> None:
+        with mock.patch.object(
+            bootstrap_module,
+            "_cleanup_diagnostic_tempdir",
+            side_effect=OSError("injected-cleanup"),
+        ):
+            with self.assertRaises(OSError):
+                with bootstrap_module._diagnostic_tempdir("gateway.sqlite") as path:
+                    self.addCleanup(path.rmdir)
+            with self.assertRaises(StorageError) as caught:
+                with bootstrap_module._diagnostic_tempdir("gateway.sqlite") as path:
+                    self.addCleanup(path.rmdir)
+                    raise StorageError("primary")
+        self.assertEqual(str(caught.exception), "primary")
+        self.assertIn(
+            "diagnostic_temp_cleanup:OSError",
+            getattr(caught.exception, "__notes__", []),
+        )
+
+    def test_diagnostic_temp_parent_close_preserves_primary(self) -> None:
+        with (
+            mock.patch.object(
+                bootstrap_module, "open_private_directory", return_value=123
+            ),
+            mock.patch.object(
+                bootstrap_module.os,
+                "listdir",
+                side_effect=OSError("primary"),
+            ),
+            mock.patch.object(
+                bootstrap_module.os,
+                "close",
+                side_effect=OSError("injected-close"),
+            ),
+        ):
+            with self.assertRaises(OSError) as caught:
+                bootstrap_module._cleanup_diagnostic_tempdir(
+                    Path("/unused"), "gateway.sqlite"
+                )
+        self.assertEqual(str(caught.exception), "primary")
+        self.assertIn(
+            "diagnostic_parent_close:OSError",
+            getattr(caught.exception, "__notes__", []),
+        )
 
     def test_pause_before_start_raises(self) -> None:
         bootstrap = GatewayBootstrap(self.config_path)

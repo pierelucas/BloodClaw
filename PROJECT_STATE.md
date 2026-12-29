@@ -9,7 +9,7 @@ Counts cover top-level checklist entries in section 12. They measure neither tim
 | Phase | Checked | First unchecked entry, if labeled |
 | --- | ---: | --- |
 | [01 · offline-agent-loop](first_build/phase-01-offline-agent-loop.md) | 7/7 | None |
-| [02 · gateway-storage](first_build/phase-02-gateway-storage.md) | 5/9 | AP-2.6B |
+| [02 · gateway-storage](first_build/phase-02-gateway-storage.md) | 6/9 | AP-2.6B |
 | [03 · policy-worker](first_build/phase-03-policy-worker.md) | 0/9 | AP-3.1 |
 | [04 · secrets-costs-provider](first_build/phase-04-secrets-costs-provider.md) | 0/9 | AP-4.1 |
 | [05 · local-chat-models](first_build/phase-05-local-chat-models.md) | 0/23 | AP-5.1 |

@@ -13,6 +13,8 @@ import bloodclaw.config.loader as config_loader
 from bloodclaw.config.loader import (
     ConfigError,
     GatewayConfig,
+    GatewaySettings,
+    QueueConfig,
     StorageConfig,
     load_config,
     prepare_config_cleanup,
@@ -39,6 +41,60 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.storage.data_root, self.data_root)
         self.assertEqual(config.storage.database_name, "gateway.sqlite")
         self.assertIsNone(config.paused_legacy)
+        self.assertEqual(config.gateway.queue.max_depth, 32)
+
+    def test_queue_depth_round_trip(self) -> None:
+        for value in (1, 64, 1024):
+            with self.subTest(value=value):
+                config = GatewayConfig(
+                    storage=StorageConfig(data_root=self.data_root),
+                    gateway=GatewaySettings(
+                        queue=QueueConfig(max_depth=value)
+                    ),
+                )
+                save_config(self.config_path, config)
+                content = self.config_path.read_bytes()
+                self.assertIn(b"[gateway.queue]", content)
+                self.assertIn(f"max_depth = {value}".encode(), content)
+                loaded = load_config(self.config_path, env={})
+                self.assertEqual(loaded.gateway.queue.max_depth, value)
+
+    def test_default_queue_depth_rendering_remains_minimal(self) -> None:
+        save_config(
+            self.config_path,
+            GatewayConfig(storage=StorageConfig(data_root=self.data_root)),
+        )
+        self.assertNotIn(b"[gateway.queue]", self.config_path.read_bytes())
+
+    def test_invalid_queue_depth_blocked(self) -> None:
+        for raw in ("true", "0", "1025", "1.5", '"32"'):
+            with self.subTest(raw=raw):
+                self._write_config(
+                    f'[storage]\ndata_root = "{self.data_root}"\n'
+                    f"[gateway.queue]\nmax_depth = {raw}\n"
+                )
+                with self.assertRaises(ConfigError) as ctx:
+                    load_config(self.config_path, env={})
+                self.assertIn("max_depth", str(ctx.exception))
+
+        config = GatewayConfig(
+            storage=StorageConfig(data_root=self.data_root),
+            gateway=GatewaySettings(queue=QueueConfig(max_depth=0)),
+        )
+        self.config_path.unlink()
+        with self.assertRaises(ConfigError):
+            save_config(self.config_path, config)
+        self.assertFalse(self.config_path.exists())
+
+    def test_unknown_queue_keys_blocked(self) -> None:
+        for block in ("[gateway]\nunknown = true", "[gateway.queue]\nunknown = 1"):
+            with self.subTest(block=block):
+                self._write_config(
+                    f'[storage]\ndata_root = "{self.data_root}"\n{block}\n'
+                )
+                with self.assertRaises(ConfigError) as ctx:
+                    load_config(self.config_path, env={})
+                self.assertIn("unknown_keys", str(ctx.exception))
 
     def test_missing_storage_blocked(self) -> None:
         self._write_config("paused = false\n")
@@ -175,6 +231,19 @@ class ConfigTests(unittest.TestCase):
         self.config_path.write_bytes(cleaned)
         loaded = load_config(self.config_path, env={})
         self.assertEqual(str(loaded.storage.data_root), "/legacy" + chr(0x7F) + "root")
+
+    def test_prepare_cleanup_preserves_nondefault_queue_depth(self) -> None:
+        self._write_config(
+            f'paused = true\n[storage]\ndata_root = "{self.data_root}"\n'
+            "[gateway.queue]\nmax_depth = 64\n"
+        )
+        cleanup = prepare_config_cleanup(self.config_path)
+        self.assertNotIn(b"paused", cleanup.cleaned)
+        self.assertIn(b"[gateway.queue]", cleanup.cleaned)
+        self.assertIn(b"max_depth = 64", cleanup.cleaned)
+        self.config_path.write_bytes(cleanup.cleaned)
+        loaded = load_config(self.config_path, env={})
+        self.assertEqual(loaded.gateway.queue.max_depth, 64)
 
     def test_prepare_cleanup_uses_original_disk_bytes(self) -> None:
         original_text = (

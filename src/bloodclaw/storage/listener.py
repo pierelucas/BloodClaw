@@ -40,10 +40,10 @@ from bloodclaw.storage.boundary import (
     HandshakeResult,
     IdentityProvider,
     StorageBoundaryError,
+    StorageCleanupError,
     StorageV2GatewayClient,
     StorageV2WorkerBoundary,
 )
-from bloodclaw.storage.worker import SCHEMA_VERSION
 
 _RUNTIME_ROOT_MODE = 0o755
 _RUNTIME_LEAF_MODE = 0o750
@@ -385,6 +385,7 @@ class StorageListenerWorker:
         self._temp_name: str | None = None
         self._socket_inode: tuple[int, int] | None = None
         self._published = False
+        self._prepared = False
         self._old_environment: dict[str, str | None] | None = None
 
     @property
@@ -568,26 +569,60 @@ class StorageListenerWorker:
         except (OSError, ValueError, PathSecurityError):
             raise _error("isolation_unavailable") from None
 
+    def prepare(self) -> None:
+        """Validate runtime paths and prepare temp before any SQLite import."""
+        if self._prepared:
+            return
+        if (
+            self._listener is not None
+            or self._storage is not None
+            or self._directory_fd is not None
+        ):
+            raise _error("isolation_unavailable")
+        try:
+            self._validate_identity_and_processes()
+            self._directory_fd = self._open_runtime_directory()
+            temporary = self._check_temp_directory()
+            self._set_temp_environment(temporary)
+            self._prepared = True
+        except StorageCleanupError:
+            raise
+        except BaseException as exc:
+            try:
+                self.close()
+            except BaseException as close_error:
+                exc.add_note(f"storage_listener_cleanup:{type(close_error).__name__}")
+                raise StorageCleanupError("storage:isolation_unavailable") from exc
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            raise _translated(exc) from None
+
     def start(self) -> None:
         """Validate, migrate, and only then publish the handshake socket."""
         if self._listener is not None or self._storage is not None:
             raise _error("isolation_unavailable")
         try:
-            self._validate_identity_and_processes()
-            temporary = self._check_temp_directory()
-            self._set_temp_environment(temporary)
-            self._directory_fd = self._open_runtime_directory()
+            self.prepare()
+            if self._directory_fd is None:
+                raise _error("isolation_unavailable")
+            # SQLite caches its temp directory at import time. Keep this import
+            # after runtime and temp preparation to prevent the r3 failure.
+            from bloodclaw.storage.worker import SCHEMA_VERSION
+
             storage = self._storage_factory(self._settings.database_path)
             self._storage = storage
             storage.open()
             if not storage.is_open or storage.schema_version() != SCHEMA_VERSION:
                 raise _error("isolation_unavailable")
             self._publish_socket()
+        except StorageCleanupError:
+            raise
         except BaseException as exc:
             try:
                 self.close()
             except BaseException as close_error:
                 exc.add_note(f"storage_listener_cleanup:{type(close_error).__name__}")
+                raise StorageCleanupError("storage:isolation_unavailable") from exc
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
             raise _translated(exc) from None
@@ -618,8 +653,8 @@ class StorageListenerWorker:
         self,
         *,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
-    ) -> HandshakeResult:
-        """Accept and answer exactly one v2 handshake, then close the connection."""
+    ) -> HandshakeResult | None:
+        """Return None only for an idle accept; keep every other failure stable."""
         if not self._published or self._listener is None:
             raise _error("isolation_unavailable")
         conn: socket.socket | None = None
@@ -633,7 +668,13 @@ class StorageListenerWorker:
                 raise _error("isolation_unavailable")
             self._revalidate_runtime_directory()
             self._listener.settimeout(self._remaining(deadline))
-            conn, _address = self._listener.accept()
+            try:
+                conn, _address = self._listener.accept()
+            except TimeoutError:
+                return None
+            # A rogue same-UID process may start while accept() blocks. Deny it
+            # before runtime revalidation, peer processing, or any response.
+            self._validate_identity_and_processes()
             self._revalidate_runtime_directory()
             return self._boundary.serve_connected(conn, deadline=deadline)
         except StorageBoundaryError:
@@ -689,6 +730,7 @@ class StorageListenerWorker:
             first_error = exc
         finally:
             self._published = False
+            self._prepared = False
             self._temp_name = None
             self._socket_inode = None
             self._listener = None

@@ -10,6 +10,7 @@ Boot/recovery methods require the bootstrap caller's exclusive OS lock.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import unicodedata
 import uuid
@@ -19,7 +20,15 @@ from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
+from bloodclaw.config.loader import (
+    PathSecurityError,
+    open_private_directory,
+    open_private_file,
+    validate_private_directory,
+    validate_private_file,
+)
 from bloodclaw.core.turn import validate_session_id
 from bloodclaw.storage.migrations import MIGRATIONS, MigrationError, apply_migrations
 
@@ -83,6 +92,50 @@ class RecoveryReport:
 
 
 @dataclass(frozen=True)
+class _FileVersion:
+    """Metadata used to detect diagnostic source replacement or mutation."""
+
+    device: int
+    inode: int
+    size: int
+    mtime_ns: int
+    ctime_ns: int
+    mode: int
+    uid: int
+    links: int
+
+    @classmethod
+    def from_stat(cls, info: os.stat_result) -> _FileVersion:
+        return cls(
+            device=info.st_dev,
+            inode=info.st_ino,
+            size=info.st_size,
+            mtime_ns=info.st_mtime_ns,
+            ctime_ns=info.st_ctime_ns,
+            mode=info.st_mode,
+            uid=info.st_uid,
+            links=info.st_nlink,
+        )
+
+    def matches(self, other: _FileVersion, *, read_marks: bool) -> bool:
+        identity = (self.device, self.inode, self.mode, self.uid, self.links)
+        other_identity = (
+            other.device,
+            other.inode,
+            other.mode,
+            other.uid,
+            other.links,
+        )
+        if identity != other_identity:
+            return False
+        return read_marks or (
+            self.size == other.size
+            and self.mtime_ns == other.mtime_ns
+            and self.ctime_ns == other.ctime_ns
+        )
+
+
+@dataclass(frozen=True)
 class SessionRecord:
     """Session metadata used by the explicit scope-authorization API."""
 
@@ -107,6 +160,23 @@ class IncomingMessage:
     role: str = "user"
     provenance: str = "untrusted"
     turn_id: str | None = None
+
+
+@dataclass(frozen=True)
+class QueueItem:
+    """A validated queue row and its dispatch lifecycle metadata."""
+
+    queue_id: str
+    session_id: str
+    message_id: str
+    lane: str
+    state: str
+    enqueued_at: int
+    dispatch_started: int = 0
+    started_at: int | None = None
+    finished_at: int | None = None
+    boot_id: str | None = None
+    error_code: str | None = None
 
 
 def _default_id_factory(prefix: str) -> str:
@@ -164,6 +234,8 @@ class Storage:
         self._db_path = db_path
         self._id_factory = id_factory or _default_id_factory
         self._conn: sqlite3.Connection | None = None
+        self._readonly_versions: dict[str, _FileVersion] | None = None
+        self._readonly_root: Path | None = None
 
     def _require_conn(self) -> sqlite3.Connection:
         """Return the active connection or fail closed."""
@@ -200,10 +272,369 @@ class Storage:
             self._conn = None
             raise
 
+    @staticmethod
+    def _close_diagnostic_fds(fds: list[int]) -> OSError | None:
+        first_error: OSError | None = None
+        for fd in fds:
+            try:
+                os.close(fd)
+            except OSError as exc:
+                if first_error is None:
+                    first_error = exc
+        return first_error
+
+    @staticmethod
+    def _require_disjoint_roots(source: Path, destination: Path) -> None:
+        for path in (source, destination):
+            if not path.is_absolute() or ".." in path.parts or "\x00" in str(path):
+                raise StorageError("unsafe_parent")
+        if (
+            source == destination
+            or source in destination.parents
+            or destination in source.parents
+        ):
+            raise StorageError("unsafe_parent")
+
+    @staticmethod
+    def _optional_diagnostic_fd(parent_fd: int, name: str) -> int | None:
+        try:
+            return open_private_file(parent_fd, name, write=False, create=False)
+        except PathSecurityError as exc:
+            if str(exc) == "missing":
+                return None
+            raise
+
+    @staticmethod
+    def _descriptor_present(version: _FileVersion, excluded: set[int]) -> bool:
+        """Find an open inode by metadata only; never open a proc-fd path."""
+        try:
+            names = os.listdir("/proc/self/fd")
+        except OSError as exc:
+            raise StorageError("unsafe_file") from exc
+        for name in names:
+            if not name.isascii() or not name.isdecimal():
+                continue
+            fd = int(name)
+            if fd in excluded:
+                continue
+            try:
+                info = os.stat(f"/proc/self/fd/{fd}")
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                raise StorageError("unsafe_file") from exc
+            if (info.st_dev, info.st_ino) == (version.device, version.inode):
+                return True
+        return False
+
+    @classmethod
+    def _validate_descriptor_set(
+        cls,
+        parent_fd: int,
+        fds: dict[str, int],
+        versions: dict[str, _FileVersion],
+    ) -> None:
+        for name, fd in fds.items():
+            actual = _FileVersion.from_stat(validate_private_file(parent_fd, name, fd))
+            if not versions[name].matches(actual, read_marks=name.endswith("-shm")):
+                raise StorageError("snapshot_changed")
+        excluded = {parent_fd, *fds.values()}
+        for version in versions.values():
+            if not cls._descriptor_present(version, excluded):
+                raise StorageError("unsafe_file")
+
+    def _open_readonly(self, parent_fd: int, *, require_live_sidecars: bool) -> None:
+        """Open one validated read-only inode and retain its expected versions."""
+        root = self._db_path.parent
+        main_name = self._db_path.name
+        fds: dict[str, int] = {}
+        versions: dict[str, _FileVersion] = {}
+        conn: sqlite3.Connection | None = None
+        try:
+            validate_private_directory(root, parent_fd)
+            fds[main_name] = open_private_file(
+                parent_fd, main_name, write=False, create=False
+            )
+            versions[main_name] = _FileVersion.from_stat(
+                validate_private_file(parent_fd, main_name, fds[main_name])
+            )
+            if require_live_sidecars:
+                wal_name = f"{main_name}-wal"
+                fds[wal_name] = open_private_file(
+                    parent_fd, wal_name, write=False, create=False
+                )
+                versions[wal_name] = _FileVersion.from_stat(
+                    validate_private_file(parent_fd, wal_name, fds[wal_name])
+                )
+                shm_name = f"{main_name}-shm"
+                fds[shm_name] = open_private_file(
+                    parent_fd, shm_name, write=False, create=False
+                )
+                versions[shm_name] = _FileVersion.from_stat(
+                    validate_private_file(parent_fd, shm_name, fds[shm_name])
+                )
+            uri = f"file:{quote(str(self._db_path), safe='/')}?mode=ro"
+            conn = sqlite3.connect(uri, uri=True)
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("SELECT COUNT(*) FROM sqlite_schema").fetchone()
+            for suffix in ("-wal", "-shm"):
+                sidecar_name = f"{main_name}{suffix}"
+                if sidecar_name in fds:
+                    continue
+                sidecar_fd = self._optional_diagnostic_fd(parent_fd, sidecar_name)
+                if sidecar_fd is None:
+                    continue
+                fds[sidecar_name] = sidecar_fd
+                if require_live_sidecars:
+                    raise StorageError("snapshot_changed")
+                versions[sidecar_name] = _FileVersion.from_stat(
+                    validate_private_file(parent_fd, sidecar_name, sidecar_fd)
+                )
+            self._validate_descriptor_set(parent_fd, fds, versions)
+        except BaseException as exc:
+            if conn is not None:
+                try:
+                    conn.close()
+                except BaseException as close_exc:
+                    exc.add_note(f"readonly_close:{type(close_exc).__name__}")
+            close_error = self._close_diagnostic_fds([parent_fd, *fds.values()])
+            if close_error is not None:
+                exc.add_note(f"readonly_fd_close:{type(close_error).__name__}")
+            raise
+        close_error = self._close_diagnostic_fds([parent_fd, *fds.values()])
+        if close_error is not None:
+            if conn is not None:
+                try:
+                    conn.close()
+                except BaseException as exc:
+                    close_error.add_note(f"readonly_close:{type(exc).__name__}")
+            raise close_error
+        if conn is None:
+            raise StorageError("not_open")
+        self._conn = conn
+        self._readonly_versions = versions
+        self._readonly_root = root
+
+    def open_readonly(self) -> None:
+        """Open a private diagnostic copy without migration or original writes."""
+        if self._conn is not None:
+            raise StorageError("already_open")
+        parent_fd = open_private_directory(self._db_path.parent, create=False)
+        self._open_readonly(parent_fd, require_live_sidecars=False)
+
+    def revalidate_readonly(self) -> None:
+        """Reprove source identity and the live SQLite inode after diagnostics."""
+        versions = self._readonly_versions
+        root = self._readonly_root
+        if self._conn is None or versions is None or root is None:
+            raise StorageError("not_open")
+        main_name = self._db_path.name
+        parent_fd = open_private_directory(root, create=False)
+        fds: dict[str, int] = {}
+        try:
+            validate_private_directory(root, parent_fd)
+            for name in versions:
+                fds[name] = open_private_file(
+                    parent_fd, name, write=False, create=False
+                )
+            for suffix in ("-wal", "-shm"):
+                sidecar_name = f"{main_name}{suffix}"
+                if sidecar_name in fds:
+                    continue
+                sidecar_fd = self._optional_diagnostic_fd(parent_fd, sidecar_name)
+                if sidecar_fd is not None:
+                    fds[sidecar_name] = sidecar_fd
+                    raise StorageError("snapshot_changed")
+            self._validate_descriptor_set(parent_fd, fds, versions)
+        except BaseException as exc:
+            close_error = self._close_diagnostic_fds([parent_fd, *fds.values()])
+            if close_error is not None:
+                exc.add_note(f"readonly_fd_close:{type(close_error).__name__}")
+            raise
+        close_error = self._close_diagnostic_fds([parent_fd, *fds.values()])
+        if close_error is not None:
+            raise close_error
+
+    @classmethod
+    def _copy_diagnostic_file(
+        cls, source_parent_fd: int, destination_parent_fd: int, name: str
+    ) -> None:
+        source_fd = open_private_file(source_parent_fd, name, write=False, create=False)
+        destination_fd: int | None = None
+        try:
+            before = _FileVersion.from_stat(
+                validate_private_file(source_parent_fd, name, source_fd)
+            )
+            flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+            destination_fd = os.open(name, flags, 0o600, dir_fd=destination_parent_fd)
+            os.set_inheritable(destination_fd, False)
+            validate_private_file(destination_parent_fd, name, destination_fd)
+            while True:
+                chunk = os.read(source_fd, 1024 * 1024)
+                if not chunk:
+                    break
+                remaining = memoryview(chunk)
+                while remaining:
+                    written = os.write(destination_fd, remaining)
+                    if written <= 0:
+                        raise OSError("short_diagnostic_write")
+                    remaining = remaining[written:]
+            os.fsync(destination_fd)
+            after = _FileVersion.from_stat(
+                validate_private_file(source_parent_fd, name, source_fd)
+            )
+            if not before.matches(after, read_marks=False):
+                raise StorageError("snapshot_changed")
+            destination = os.fstat(destination_fd)
+            if destination.st_size != after.size:
+                raise StorageError("snapshot_changed")
+        except BaseException as exc:
+            fds = [source_fd]
+            if destination_fd is not None:
+                fds.append(destination_fd)
+            close_error = cls._close_diagnostic_fds(fds)
+            if close_error is not None:
+                exc.add_note(f"copy_close:{type(close_error).__name__}")
+            raise
+        fds = [source_fd]
+        if destination_fd is not None:
+            fds.append(destination_fd)
+        close_error = cls._close_diagnostic_fds(fds)
+        if close_error is not None:
+            raise close_error
+
+    @classmethod
+    def copy_offline_snapshot(
+        cls,
+        source_root: Path,
+        database_name: str,
+        source_parent_fd: int,
+        destination_root: Path,
+    ) -> None:
+        """Copy DB and optional WAL under the caller's shared flock, never SHM."""
+        cls._require_disjoint_roots(source_root, destination_root)
+        destination_parent_fd = open_private_directory(destination_root, create=False)
+        try:
+            validate_private_directory(source_root, source_parent_fd)
+            validate_private_directory(destination_root, destination_parent_fd)
+            source_info = os.fstat(source_parent_fd)
+            destination_info = os.fstat(destination_parent_fd)
+            if (source_info.st_dev, source_info.st_ino) == (
+                destination_info.st_dev,
+                destination_info.st_ino,
+            ):
+                raise StorageError("unsafe_parent")
+            cls._copy_diagnostic_file(
+                source_parent_fd, destination_parent_fd, database_name
+            )
+            wal_name = f"{database_name}-wal"
+            try:
+                os.stat(wal_name, dir_fd=source_parent_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                cls._copy_diagnostic_file(
+                    source_parent_fd, destination_parent_fd, wal_name
+                )
+            validate_private_directory(source_root, source_parent_fd)
+            validate_private_directory(destination_root, destination_parent_fd)
+            os.fsync(destination_parent_fd)
+        except BaseException as exc:
+            close_error = cls._close_diagnostic_fds([destination_parent_fd])
+            if close_error is not None:
+                exc.add_note(f"copy_close:{type(close_error).__name__}")
+            raise
+        close_error = cls._close_diagnostic_fds([destination_parent_fd])
+        if close_error is not None:
+            raise close_error
+
+    @classmethod
+    def backup_online_snapshot(
+        cls,
+        source_root: Path,
+        database_name: str,
+        source_parent_fd: int,
+        destination_root: Path,
+        *,
+        uid: int,
+    ) -> PrincipalRef:
+        """Back up a live validated source for the exact local owner only."""
+        cls._require_disjoint_roots(source_root, destination_root)
+        validate_private_directory(source_root, source_parent_fd)
+        destination_parent_fd = open_private_directory(destination_root, create=False)
+        storage = cls(source_root / database_name)
+        destination_conn: sqlite3.Connection | None = None
+        destination_fd: int | None = None
+        principal: PrincipalRef | None = None
+        try:
+            validate_private_directory(destination_root, destination_parent_fd)
+            source_info = os.fstat(source_parent_fd)
+            destination_info = os.fstat(destination_parent_fd)
+            if (source_info.st_dev, source_info.st_ino) == (
+                destination_info.st_dev,
+                destination_info.st_ino,
+            ):
+                raise StorageError("unsafe_parent")
+            parent_fd = os.dup(source_parent_fd)
+            os.set_inheritable(parent_fd, False)
+            storage._open_readonly(parent_fd, require_live_sidecars=True)
+            # Imported lazily to avoid the identity/worker module cycle.
+            from bloodclaw.gateway.identity import PrincipalRegistry
+
+            principal = PrincipalRegistry(storage).resolve_local_owner(uid=uid)
+            flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+            destination_fd = os.open(
+                database_name,
+                flags,
+                0o600,
+                dir_fd=destination_parent_fd,
+            )
+            os.set_inheritable(destination_fd, False)
+            validate_private_file(destination_parent_fd, database_name, destination_fd)
+            destination_conn = sqlite3.connect(str(destination_root / database_name))
+            storage._require_conn().backup(destination_conn)
+            destination_conn.close()
+            destination_conn = None
+            os.fsync(destination_fd)
+            validate_private_file(destination_parent_fd, database_name, destination_fd)
+            os.fsync(destination_parent_fd)
+            storage.revalidate_readonly()
+        except BaseException as exc:
+            if destination_conn is not None:
+                try:
+                    destination_conn.close()
+                except BaseException as close_exc:
+                    exc.add_note(f"backup_close:{type(close_exc).__name__}")
+            fds = [destination_parent_fd]
+            if destination_fd is not None:
+                fds.append(destination_fd)
+            close_error = cls._close_diagnostic_fds(fds)
+            try:
+                storage.close()
+            except BaseException as close_exc:
+                exc.add_note(f"backup_source_close:{type(close_exc).__name__}")
+            if close_error is not None:
+                exc.add_note(f"backup_fd_close:{type(close_error).__name__}")
+            raise
+        if destination_conn is not None:
+            destination_conn.close()
+        fds = [destination_parent_fd]
+        if destination_fd is not None:
+            fds.append(destination_fd)
+        close_error = cls._close_diagnostic_fds(fds)
+        storage.close()
+        if close_error is not None:
+            raise close_error
+        if principal is None:
+            raise StorageError("scope_denied")
+        return principal
+
     def close(self) -> None:
         if self._conn is not None:
             self._conn.close()
             self._conn = None
+        self._readonly_versions = None
+        self._readonly_root = None
 
     @property
     def is_open(self) -> bool:
@@ -396,10 +827,34 @@ class Storage:
             )
 
     def schema_version(self) -> int:
-        """Read schema metadata in the trusted lifecycle context."""
+        """Read exactly one integer schema version or fail closed."""
         conn = self._require_conn()
-        row = conn.execute("SELECT version FROM schema_version").fetchone()
-        return int(row[0]) if row else 0
+        rows = conn.execute(
+            "SELECT version, typeof(version) FROM schema_version"
+        ).fetchall()
+        if len(rows) != 1:
+            raise StorageError("schema_version_conflict")
+        value, storage_type = rows[0]
+        if storage_type != "integer" or type(value) is not int or value < 0:
+            raise StorageError("schema_version_conflict")
+        return value
+
+    def diagnostic_transition_status(self) -> str:
+        """Return transition readiness without writing or taking a write lock."""
+        conn = self._require_conn()
+        row = conn.execute(
+            "SELECT value FROM gateway_state WHERE key = 'session_metadata_transition'"
+        ).fetchone()
+        marker: object = None if row is None else row[0]
+        if marker is None or marker == "pending":
+            return "transition_pending"
+        if marker != "complete":
+            return "corrupt"
+        try:
+            self._validate_complete_transition(conn)
+        except StorageError:
+            return "corrupt"
+        return "complete"
 
     # --- Trusted boot lifecycle substrate: caller must hold the OS lock ---
 
@@ -434,6 +889,25 @@ class Storage:
             ended_at=ended_at,
             clean_shutdown=bool(clean_shutdown),
         )
+
+    def _require_active_boot(
+        self, conn: sqlite3.Connection, boot_id: str, error_code: str
+    ) -> None:
+        """Require the presented boot to be the latest active generation."""
+        boot_id = self._validate_boot_id(boot_id, error_code)
+        row = conn.execute(
+            "SELECT boot_id, pid, started_at, ended_at, clean_shutdown "
+            "FROM gateway_boots ORDER BY rowid DESC LIMIT 1"
+        ).fetchone()
+        if row is None:
+            raise StorageError(error_code)
+        record = self._boot_record_from_row(row)
+        if (
+            record.boot_id != boot_id
+            or record.ended_at is not None
+            or record.clean_shutdown
+        ):
+            raise StorageError(error_code)
 
     def register_boot(self, boot_id: str, pid: int, started_at: int) -> None:
         """Register one open boot while the caller holds exclusive ownership."""
@@ -674,10 +1148,33 @@ class Storage:
             raise IdentityError("scope_denied")
         return current
 
-    def set_paused(self, paused: bool, principal: PrincipalRef) -> int:
-        """Set pause and return its epoch; only pause increments the epoch."""
+    @staticmethod
+    def _fence_normal_work(conn: sqlite3.Connection, finished_at: int) -> None:
+        """Invalidate queued and running normal work in the pause transaction."""
+        Storage._validate_timestamp(finished_at, "pause_state_conflict")
+        conn.execute(
+            "UPDATE queue_items SET state = 'discarded', finished_at = ?, "
+            "error_code = 'gateway_paused' WHERE state = 'queued' "
+            "AND lane = 'normal' AND dispatch_started = 0 AND boot_id IS NULL "
+            "AND started_at IS NULL AND finished_at IS NULL AND error_code IS NULL",
+            (finished_at,),
+        )
+        conn.execute(
+            "UPDATE queue_items SET state = 'failed', finished_at = ?, "
+            "error_code = 'outcome_unknown' WHERE state = 'running' "
+            "AND lane = 'normal' AND dispatch_started = 1 "
+            "AND started_at IS NOT NULL AND boot_id IS NOT NULL "
+            "AND finished_at IS NULL AND error_code IS NULL",
+            (finished_at,),
+        )
+
+    def set_paused(
+        self, paused: bool, principal: PrincipalRef, *, paused_at: int = 0
+    ) -> int:
+        """Set pause/epoch and atomically fence queued and running normal work."""
         if not isinstance(paused, bool):
             raise StorageError("pause_state_conflict")
+        valid_paused_at = self._validate_timestamp(paused_at, "pause_state_conflict")
         with self._immediate() as conn:
             self._require_pause_principal(principal)
             epoch = self._pause_epoch(conn)
@@ -689,6 +1186,7 @@ class Storage:
                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                     (str(epoch),),
                 )
+                self._fence_normal_work(conn, valid_paused_at)
             conn.execute(
                 "INSERT INTO gateway_state (key, value) VALUES ('paused', ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -770,6 +1268,8 @@ class Storage:
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 ("1" if effective_pause else "0",),
             )
+            if effective_pause:
+                self._fence_normal_work(conn, 0)
             cursor = conn.execute(
                 "UPDATE gateway_state SET value = 'cleanup_pending' "
                 "WHERE key = 'legacy_pause_migrated' AND value = '0'"
@@ -953,6 +1453,18 @@ class Storage:
                 updated_at=created_at,
             )
 
+    def get_session(
+        self, session_id: str, principal: PrincipalRef
+    ) -> SessionRecord:
+        """Return one existing session only after exact owner-scope checks."""
+        session_id = self._existing_id(session_id, "invalid_session")
+        current = self._require_current(principal)
+        row = self._session_by_id_row(self._require_conn(), session_id)
+        if row is None:
+            raise StorageError("invalid_session")
+        self._authorize_session_row(current, row)
+        return self._session_record_from_row(row)
+
     def list_sessions(self, principal: PrincipalRef) -> list[SessionKey]:
         """List only active owned sessions in the caller's scope in SQL."""
         current = self._require_current(principal)
@@ -1129,6 +1641,476 @@ class Storage:
             current = self._require_current(principal)
             return self._accept_message(conn, message, current, created_at)
 
+    # --- Queue persistence units of work; dispatch belongs to SessionScheduler ---
+
+    @staticmethod
+    def _queue_columns() -> str:
+        return (
+            "queue_id, session_id, message_id, lane, state, enqueued_at, "
+            "dispatch_started, started_at, finished_at, boot_id, error_code"
+        )
+
+    @staticmethod
+    def _candidate_queue_columns() -> str:
+        return (
+            "q.queue_id, q.session_id, q.message_id, q.lane, q.state, "
+            "q.enqueued_at, q.dispatch_started, q.started_at, q.finished_at, "
+            "q.boot_id, q.error_code"
+        )
+
+    @staticmethod
+    def _validate_lane(value: object) -> str:
+        if not isinstance(value, str) or value not in {"normal", "control"}:
+            raise StorageError("invalid_queue")
+        return value
+
+    @staticmethod
+    def _validate_queue_error(value: object) -> str | None:
+        if value is None:
+            return None
+        try:
+            return validate_identity_component(value)
+        except IdentityError as exc:
+            raise StorageError("invalid_queue") from exc
+
+    def _queue_row(
+        self, conn: sqlite3.Connection, queue_id: str
+    ) -> tuple[Any, ...] | None:
+        row: tuple[Any, ...] | None = conn.execute(
+            f"SELECT {self._queue_columns()} FROM queue_items WHERE queue_id = ?",
+            (queue_id,),
+        ).fetchone()
+        return row
+
+    @classmethod
+    def _queue_item_from_row(cls, row: tuple[Any, ...]) -> QueueItem:
+        queue_id = cls._existing_id(row[0], "invalid_queue")
+        session_id = cls._existing_id(row[1], "invalid_session")
+        message_id = cls._existing_id(row[2], "invalid_message")
+        lane = cls._validate_lane(row[3])
+        state = row[4]
+        if state not in {"queued", "running", "done", "failed", "discarded"}:
+            raise StorageError("queue_state_conflict")
+        enqueued_at = cls._validate_timestamp(row[5], "invalid_queue")
+        dispatch = row[6]
+        if type(dispatch) is not int or dispatch not in {0, 1}:
+            raise StorageError("queue_state_conflict")
+        started_at = (
+            None
+            if row[7] is None
+            else cls._validate_timestamp(row[7], "queue_state_conflict")
+        )
+        finished_at = (
+            None
+            if row[8] is None
+            else cls._validate_timestamp(row[8], "queue_state_conflict")
+        )
+        boot_id = (
+            None
+            if row[9] is None
+            else cls._validate_boot_id(row[9], "queue_state_conflict")
+        )
+        error_code = cls._validate_queue_error(row[10])
+        if state == "queued" and (
+            dispatch != 0
+            or started_at is not None
+            or finished_at is not None
+            or boot_id is not None
+            or error_code is not None
+        ):
+            raise StorageError("queue_state_conflict")
+        if state == "running" and (
+            dispatch != 1
+            or started_at is None
+            or finished_at is not None
+            or boot_id is None
+            or error_code is not None
+        ):
+            raise StorageError("queue_state_conflict")
+        if state in {"done", "failed", "discarded"} and (
+            finished_at is None
+            or (dispatch == 1 and (started_at is None or boot_id is None))
+            or (dispatch == 0 and (started_at is not None or boot_id is not None))
+        ):
+            raise StorageError("queue_state_conflict")
+        return QueueItem(
+            queue_id=queue_id,
+            session_id=session_id,
+            message_id=message_id,
+            lane=lane,
+            state=state,
+            enqueued_at=enqueued_at,
+            dispatch_started=dispatch,
+            started_at=started_at,
+            finished_at=finished_at,
+            boot_id=boot_id,
+            error_code=error_code,
+        )
+
+    def _require_queue_item(
+        self, conn: sqlite3.Connection, queue_id: str, current: PrincipalRef
+    ) -> QueueItem:
+        row = self._queue_row(conn, queue_id)
+        if row is None:
+            raise StorageError("invalid_queue")
+        item = self._queue_item_from_row(row)
+        session_row = self._session_by_id_row(conn, item.session_id)
+        if session_row is None:
+            raise StorageError("invalid_session")
+        self._authorize_session_row(current, session_row)
+        return item
+
+    @staticmethod
+    def _check_queue_capacity(
+        conn: sqlite3.Connection,
+        session_id: str,
+        lane: str,
+        max_depth: int,
+    ) -> None:
+        if type(max_depth) is not int or not 1 <= max_depth <= 1024:
+            raise StorageError("invalid_limit")
+        if lane == "control":
+            return
+        count = conn.execute(
+            "SELECT COUNT(*) FROM queue_items WHERE session_id = ? AND lane = ? "
+            "AND state IN ('queued', 'running')",
+            (session_id, lane),
+        ).fetchone()[0]
+        if type(count) is not int or count < 0:
+            raise StorageError("queue_state_conflict")
+        if count >= max_depth:
+            raise StorageError("queue_full")
+
+    def _insert_queue_item(
+        self,
+        conn: sqlite3.Connection,
+        item_session_id: str,
+        message_id: str,
+        lane: str,
+        current: PrincipalRef,
+        enqueued_at: int,
+        max_depth: int,
+    ) -> QueueItem:
+        item_session_id = self._existing_id(item_session_id, "invalid_session")
+        message_id = self._existing_id(message_id, "invalid_message")
+        lane = self._validate_lane(lane)
+        enqueued_at = self._validate_timestamp(enqueued_at, "invalid_queue")
+        session_row = self._session_by_id_row(conn, item_session_id)
+        if session_row is None:
+            raise StorageError("invalid_session")
+        self._authorize_session_row(current, session_row)
+        session = self._session_record_from_row(session_row)
+        message_row = self._message_access_row(conn, message_id)
+        if message_row is None:
+            raise StorageError("invalid_message")
+        self._authorize_message_row(current, message_row)
+        if (
+            message_row[11] != item_session_id
+            or self._message_key_from_row(message_row) != session.key
+            or message_row[7] != "user"
+            or message_row[9] is not None
+        ):
+            raise StorageError("invalid_message")
+        duplicate = conn.execute(
+            "SELECT 1 FROM queue_items WHERE session_id = ? AND message_id = ?",
+            (item_session_id, message_id),
+        ).fetchone()
+        if duplicate is not None:
+            raise StorageError("duplicate_message")
+        self._check_queue_capacity(conn, item_session_id, lane, max_depth)
+        queue_id = self._new_id("queue", "invalid_queue")
+        try:
+            conn.execute(
+                "INSERT INTO queue_items "
+                "(queue_id, dispatch_started, session_id, message_id, lane, "
+                "state, enqueued_at) VALUES (?, 0, ?, ?, ?, 'queued', ?)",
+                (queue_id, item_session_id, message_id, lane, enqueued_at),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise StorageError("invalid_queue") from exc
+        return self._require_queue_item(conn, queue_id, current)
+
+    def insert_queue_item(
+        self,
+        item_session_id: str,
+        message_id: str,
+        lane: str,
+        principal: PrincipalRef,
+        enqueued_at: int,
+        max_depth: int,
+    ) -> QueueItem:
+        """Insert one already accepted user message in a short transaction."""
+        with self._immediate() as conn:
+            current = self._require_current(principal)
+            return self._insert_queue_item(
+                conn,
+                item_session_id,
+                message_id,
+                lane,
+                current,
+                enqueued_at,
+                max_depth,
+            )
+
+    def submit_queue_item(
+        self,
+        session_id: str,
+        message: IncomingMessage,
+        lane: str,
+        principal: PrincipalRef,
+        enqueued_at: int,
+        max_depth: int,
+    ) -> QueueItem | None:
+        """Accept/deduplicate a message and enqueue it in one immediate UoW."""
+        session_id = self._existing_id(session_id, "invalid_session")
+        lane = self._validate_lane(lane)
+        self._validate_message(message, inbound=True)
+        enqueued_at = self._validate_timestamp(enqueued_at, "invalid_message")
+        if type(max_depth) is not int or not 1 <= max_depth <= 1024:
+            raise StorageError("invalid_limit")
+        with self._immediate() as conn:
+            current = self._require_current(principal)
+            session_row = self._session_by_id_row(conn, session_id)
+            if session_row is None:
+                raise StorageError("invalid_session")
+            self._authorize_session_row(current, session_row)
+            if self._session_record_from_row(session_row).key != message.session:
+                raise StorageError("invalid_session")
+            if lane == "normal" and self.is_paused():
+                raise StorageError("gateway_paused")
+            accepted, _ = self._accept_message(
+                conn, message, current, enqueued_at
+            )
+            if not accepted:
+                return None
+            return self._insert_queue_item(
+                conn,
+                session_id,
+                message.message_id,
+                lane,
+                current,
+                enqueued_at,
+                max_depth,
+            )
+
+    def next_queue_item(
+        self, session_id: str, lane: str, principal: PrincipalRef
+    ) -> QueueItem | None:
+        """Read the oldest queued item in one authorized session and lane."""
+        session_id = self._existing_id(session_id, "invalid_session")
+        lane = self._validate_lane(lane)
+        current = self._require_current(principal)
+        conn = self._require_conn()
+        session_row = self._session_by_id_row(conn, session_id)
+        if session_row is None:
+            raise StorageError("invalid_session")
+        self._authorize_session_row(current, session_row)
+        row = conn.execute(
+            f"SELECT {self._queue_columns()} FROM queue_items "
+            "WHERE session_id = ? AND lane = ? AND state = 'queued' "
+            "ORDER BY enqueued_at, queue_id LIMIT 1",
+            (session_id, lane),
+        ).fetchone()
+        return None if row is None else self._queue_item_from_row(row)
+
+    def claim_next_queue_item(
+        self,
+        active_session_ids: set[str],
+        principal: PrincipalRef,
+        boot_id: str,
+        started_at: int,
+        after_session_id: str | None,
+    ) -> QueueItem | None:
+        """Claim control-first or rotating normal work with one scoped CAS."""
+        if not isinstance(active_session_ids, set):
+            raise StorageError("invalid_session")
+        active = sorted(
+            self._existing_id(value, "invalid_session")
+            for value in active_session_ids
+        )
+        boot_id = self._validate_boot_id(boot_id, "recovery_required")
+        started_at = self._validate_timestamp(started_at, "invalid_queue")
+        if after_session_id is not None:
+            after_session_id = self._existing_id(
+                after_session_id, "invalid_session"
+            )
+        with self._immediate() as conn:
+            current = self._require_current(principal)
+            self._require_active_boot(conn, boot_id, "recovery_required")
+            placeholders = ",".join("?" for _ in active)
+            active_sql = (
+                f" AND q.session_id NOT IN ({placeholders})" if active else ""
+            )
+            running_sql = (
+                " AND NOT EXISTS (SELECT 1 FROM queue_items running_q "
+                "WHERE running_q.session_id = q.session_id "
+                "AND running_q.state = 'running')"
+            )
+            parameters: list[Any] = [current.owner_scope, *active]
+
+            def candidate(
+                lane: str, session_id: str | None = None
+            ) -> QueueItem | None:
+                session_sql = (
+                    " AND q.session_id = ?" if session_id is not None else ""
+                )
+                query_parameters: list[Any] = [
+                    current.owner_scope,
+                    lane,
+                    *active,
+                ]
+                if session_id is not None:
+                    query_parameters.append(session_id)
+                row = conn.execute(
+                    f"SELECT {self._candidate_queue_columns()} FROM queue_items q "
+                    "JOIN sessions s ON s.session_id = q.session_id "
+                    "JOIN principals op ON op.principal_id = s.owner_principal "
+                    "AND op.owner_scope = ? AND op.revoked_at IS NULL "
+                    f"WHERE q.lane = ? AND q.state = 'queued' "
+                    f"AND q.dispatch_started = 0 AND q.boot_id IS NULL{running_sql}"
+                    f"{active_sql}{session_sql} "
+                    "ORDER BY q.enqueued_at, q.queue_id LIMIT 1",
+                    query_parameters,
+                ).fetchone()
+                if row is None:
+                    return None
+                item = self._queue_item_from_row(row)
+                session_row = self._session_by_id_row(conn, item.session_id)
+                if session_row is None:
+                    raise StorageError("invalid_session")
+                self._authorize_session_row(current, session_row)
+                return item
+
+            item = candidate("control")
+            if item is None and not self.is_paused():
+                rows = conn.execute(
+                    "SELECT q.session_id, MIN(q.enqueued_at) AS first_enqueued "
+                    "FROM queue_items q "
+                    "JOIN sessions s ON s.session_id = q.session_id "
+                    "JOIN principals op ON op.principal_id = s.owner_principal "
+                    "AND op.owner_scope = ? AND op.revoked_at IS NULL "
+                    "WHERE q.lane = 'normal' AND q.state = 'queued' "
+                    "AND q.dispatch_started = 0 AND q.boot_id IS NULL"
+                    f"{running_sql}{active_sql} GROUP BY q.session_id "
+                    "ORDER BY first_enqueued, q.session_id",
+                    parameters,
+                ).fetchall()
+                session_ids = [
+                    self._existing_id(row[0], "invalid_session") for row in rows
+                ]
+                if session_ids:
+                    start = 0
+                    if (
+                        after_session_id is not None
+                        and after_session_id in session_ids
+                    ):
+                        start = (session_ids.index(after_session_id) + 1) % len(
+                            session_ids
+                        )
+                    ordered = session_ids[start:] + session_ids[:start]
+                    for candidate_session_id in ordered:
+                        item = candidate("normal", candidate_session_id)
+                        if item is not None:
+                            break
+            if item is None:
+                return None
+            cursor = conn.execute(
+                "UPDATE queue_items SET state = 'running', dispatch_started = 1, "
+                "started_at = ?, boot_id = ? WHERE queue_id = ? "
+                "AND state = 'queued' AND dispatch_started = 0 AND boot_id IS NULL",
+                (started_at, boot_id, item.queue_id),
+            )
+            if cursor.rowcount != 1:
+                raise StorageError("queue_state_conflict")
+            return self._require_queue_item(conn, item.queue_id, current)
+
+    def assert_queue_runnable(
+        self, queue_id: str, principal: PrincipalRef, boot_id: str
+    ) -> None:
+        """Recheck normal queue state, generation, and pause before model entry."""
+        queue_id = self._existing_id(queue_id, "invalid_queue")
+        boot_id = self._validate_boot_id(boot_id, "recovery_required")
+        with self._immediate() as conn:
+            current = self._require_current(principal)
+            item = self._require_queue_item(conn, queue_id, current)
+            if (
+                item.lane != "normal"
+                or item.state != "running"
+                or item.boot_id != boot_id
+            ):
+                raise StorageError("queue_state_conflict")
+            self._require_active_boot(conn, boot_id, "recovery_required")
+            if self.is_paused():
+                raise StorageError("gateway_paused")
+
+    def set_queue_item_state(
+        self,
+        queue_id: str,
+        state: str,
+        principal: PrincipalRef,
+        *,
+        boot_id: str | None = None,
+        error_code: str | None = None,
+        finished_at: int = 0,
+    ) -> QueueItem:
+        """Terminally complete one running item without an open turn."""
+        queue_id = self._existing_id(queue_id, "invalid_queue")
+        if not isinstance(state, str) or state not in {
+            "done",
+            "failed",
+            "discarded",
+        }:
+            raise StorageError("queue_state_conflict")
+        finished_at = self._validate_timestamp(finished_at, "invalid_queue")
+        if boot_id is not None:
+            boot_id = self._validate_boot_id(boot_id, "invalid_queue")
+        error_code = self._validate_queue_error(error_code)
+        with self._immediate() as conn:
+            current = self._require_current(principal)
+            item = self._require_queue_item(conn, queue_id, current)
+            if item.state != "running" or (
+                boot_id is not None and item.boot_id != boot_id
+            ):
+                raise StorageError("queue_state_conflict")
+            if item.boot_id is None:
+                raise StorageError("queue_state_conflict")
+            if item.lane == "normal" and self.is_paused():
+                raise StorageError("gateway_paused")
+            self._require_active_boot(conn, item.boot_id, "recovery_required")
+            open_turn = conn.execute(
+                "SELECT 1 FROM messages m JOIN turns t ON t.turn_id = m.turn_id "
+                "WHERE m.message_id = ? AND t.state = 'open' LIMIT 1",
+                (item.message_id,),
+            ).fetchone()
+            if open_turn is not None:
+                raise StorageError("queue_state_conflict")
+            cursor = conn.execute(
+                "UPDATE queue_items SET state = ?, finished_at = ?, error_code = ? "
+                "WHERE queue_id = ? AND state = 'running' AND dispatch_started = 1",
+                (state, finished_at, error_code, queue_id),
+            )
+            if cursor.rowcount != 1:
+                raise StorageError("queue_state_conflict")
+            return self._require_queue_item(conn, queue_id, current)
+
+    def pending_count(self, session_id: str, principal: PrincipalRef) -> int:
+        """Count queued plus running work in one authorized session."""
+        session_id = self._existing_id(session_id, "invalid_session")
+        current = self._require_current(principal)
+        conn = self._require_conn()
+        session_row = self._session_by_id_row(conn, session_id)
+        if session_row is None:
+            raise StorageError("invalid_session")
+        self._authorize_session_row(current, session_row)
+        count = conn.execute(
+            "SELECT COUNT(*) FROM queue_items WHERE session_id = ? "
+            "AND state IN ('queued', 'running')",
+            (session_id,),
+        ).fetchone()[0]
+        if type(count) is not int or count < 0:
+            raise StorageError("queue_state_conflict")
+        return count
+
     def get_message(
         self, message_id: str, principal: PrincipalRef
     ) -> IncomingMessage | None:
@@ -1219,10 +2201,16 @@ class Storage:
         started_at: int,
         *,
         message_id: str,
+        expected_content: str | None = None,
+        queue_id: str | None = None,
     ) -> str:
         """Bind exactly one existing user message and open one session turn."""
         session_id = self._existing_id(session_id, "invalid_session")
         message_id = self._existing_id(message_id, "invalid_message")
+        if expected_content is not None and not isinstance(expected_content, str):
+            raise StorageError("invalid_message")
+        if queue_id is not None:
+            queue_id = self._existing_id(queue_id, "invalid_queue")
         self._validate_timestamp(started_at, "invalid_turn")
         valid_boot_id = (
             None if boot_id is None else self._validate_boot_id(boot_id, "invalid_turn")
@@ -1250,8 +2238,30 @@ class Storage:
                 != self._session_record_from_row(session_row).key
                 or message_row[7] != "user"
                 or message_row[9] is not None
+                or (
+                    expected_content is not None
+                    and message_row[6] != expected_content
+                )
             ):
                 raise StorageError("invalid_message")
+
+            if queue_id is not None:
+                if valid_boot_id is None:
+                    raise StorageError("queue_state_conflict")
+                item = self._require_queue_item(conn, queue_id, current)
+                if (
+                    item.lane != "normal"
+                    or item.state != "running"
+                    or item.session_id != session_id
+                    or item.message_id != message_id
+                    or item.boot_id != valid_boot_id
+                ):
+                    raise StorageError("queue_state_conflict")
+                if self.is_paused():
+                    raise StorageError("gateway_paused")
+                self._require_active_boot(
+                    conn, valid_boot_id, "recovery_required"
+                )
 
             seq_row = conn.execute(
                 "SELECT COALESCE(MAX(seq), 0) FROM turns WHERE session_id = ?",
@@ -1376,7 +2386,7 @@ class Storage:
         if not isinstance(messages, tuple):
             raise StorageError("invalid_message")
         if queue_id is not None:
-            raise StorageError("invalid_turn")
+            queue_id = self._existing_id(queue_id, "invalid_queue")
         valid_created_at = (
             None
             if created_at is None
@@ -1392,6 +2402,8 @@ class Storage:
             valid_state, valid_ended_at, valid_error = self._validate_terminal_state(
                 state, ended_at, error_code
             )
+        if queue_id is not None and valid_state is None:
+            raise StorageError("invalid_turn_state")
         message_created_at = (
             valid_created_at if valid_created_at is not None else valid_ended_at
         )
@@ -1418,6 +2430,32 @@ class Storage:
                 raise StorageError("invalid_turn")
             if turn[3] != "open":
                 raise StorageError("turn_state_conflict")
+
+            if queue_id is not None:
+                if turn[7] is None:
+                    raise StorageError("queue_state_conflict")
+                turn_boot_id = turn[7]
+                item = self._require_queue_item(conn, queue_id, current)
+                user_rows = conn.execute(
+                    "SELECT message_id FROM messages WHERE turn_id = ? "
+                    "AND role = 'user'",
+                    (turn_id,),
+                ).fetchall()
+                if len(user_rows) != 1:
+                    raise StorageError("invalid_message")
+                if (
+                    item.lane != "normal"
+                    or item.state != "running"
+                    or item.session_id != session_id
+                    or item.message_id != user_rows[0][0]
+                    or item.boot_id != turn_boot_id
+                ):
+                    raise StorageError("queue_state_conflict")
+                if self.is_paused():
+                    raise StorageError("gateway_paused")
+                self._require_active_boot(
+                    conn, turn_boot_id, "recovery_required"
+                )
 
             seen: set[str] = set()
             for message in messages:
@@ -1456,6 +2494,25 @@ class Storage:
                     valid_ended_at,
                     valid_error,
                 )
+                if queue_id is not None:
+                    queue_state = {
+                        "completed": "done",
+                        "aborted": "discarded",
+                        "failed": "failed",
+                    }[valid_state]
+                    cursor = conn.execute(
+                        "UPDATE queue_items SET state = ?, finished_at = ?, "
+                        "error_code = ? WHERE queue_id = ? AND state = 'running' "
+                        "AND dispatch_started = 1",
+                        (
+                            queue_state,
+                            valid_ended_at,
+                            valid_error,
+                            queue_id,
+                        ),
+                    )
+                    if cursor.rowcount != 1:
+                        raise StorageError("queue_state_conflict")
 
     # --- Explicit legacy claim primitive; local UID/lock wiring is AP-2.6 ---
 
@@ -1700,6 +2757,44 @@ class Storage:
         schema_version = self.schema_version()
         paused = self.is_paused()
         next_message_seq = self._read_next_message_seq(conn)
+        queue_depths: dict[str, dict[str, dict[str, int]]] = {}
+        queue_rows = conn.execute(
+            "SELECT q.session_id, s.session_id, op.principal_id, "
+            "q.lane, q.state, COUNT(*) FROM queue_items q "
+            "LEFT JOIN sessions s ON s.session_id = q.session_id "
+            "LEFT JOIN principals op ON op.principal_id = s.owner_principal "
+            "AND op.owner_scope = ? AND op.revoked_at IS NULL "
+            "GROUP BY q.session_id, s.session_id, op.principal_id, q.lane, q.state "
+            "ORDER BY q.session_id, q.lane, q.state",
+            (current.owner_scope,),
+        ).fetchall()
+        for session_id, joined_id, owner_id, lane, state, depth in queue_rows:
+            if joined_id is None:
+                raise StorageError("invalid_session")
+            if owner_id is None:
+                continue
+            session_id = self._existing_id(session_id, "invalid_session")
+            lane = self._validate_lane(lane)
+            if not isinstance(state, str) or state not in {
+                "queued",
+                "running",
+                "done",
+                "failed",
+                "discarded",
+            }:
+                raise StorageError("queue_state_conflict")
+            if type(depth) is not int or depth < 0:
+                raise StorageError("queue_state_conflict")
+            if state not in {"queued", "running"}:
+                continue
+            lanes = queue_depths.setdefault(
+                session_id,
+                {
+                    "normal": {"queued": 0, "running": 0},
+                    "control": {"queued": 0, "running": 0},
+                },
+            )
+            lanes[lane][state] += depth
         return {
             "schema_version": schema_version,
             "paused": paused,
@@ -1708,4 +2803,5 @@ class Storage:
             "turns": turn_count,
             "next_message_seq": next_message_seq,
             "max_message_seq": max_message_seq,
+            "queue_depths": queue_depths,
         }

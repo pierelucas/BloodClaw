@@ -26,6 +26,7 @@ The [three trace fixtures](https://github.com/pierelucas/BloodClaw/tree/main/tes
 | Component | What you can inspect or run |
 | --- | --- |
 | [Gateway CLI](src/bloodclaw/cli.py) | Initialize a configuration, inspect readiness, pause, resume and run read-only diagnostics. |
+| [Storage launcher preview](src/bloodclaw/storage/launcher.py) | Inspect the unwired AP-2.6B clean-launch sequence and synthetic boundary probes. This is not an approved production worker or a gateway storage fallback. |
 | [Tool dispatcher](src/bloodclaw/tools/dispatcher.py) | Follow policy checks and approval decisions through the tool lifecycle. |
 | [Model catalog](src/bloodclaw/models/catalog.py) | Explore roles and thinking levels alongside [routing](src/bloodclaw/providers/router.py) and [budget accounting](src/bloodclaw/usage/budget.py). |
 | [Secret manager](integrations/secret_manager.py) | Inspect the standalone adapter for protected files and optional Bitwarden CLI reads. |

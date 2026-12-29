@@ -263,12 +263,27 @@ class StorageConfig:
 
 
 @dataclass(frozen=True)
+class QueueConfig:
+    """Bounded normal-lane queue settings."""
+
+    max_depth: int = 32
+
+
+@dataclass(frozen=True)
+class GatewaySettings:
+    """Settings beneath the optional ``[gateway]`` document path."""
+
+    queue: QueueConfig = field(default_factory=QueueConfig)
+
+
+@dataclass(frozen=True)
 class GatewayConfig:
     """Root configuration for the gateway."""
 
     storage: StorageConfig
     paused_legacy: bool | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    gateway: GatewaySettings = field(default_factory=GatewaySettings)
 
 
 @dataclass(frozen=True)
@@ -282,8 +297,10 @@ class ConfigCleanup:
     cleaned_sha256: str
 
 
-_KNOWN_TOP_LEVEL = frozenset({"storage", "paused"})
+_KNOWN_TOP_LEVEL = frozenset({"storage", "paused", "gateway"})
 _KNOWN_STORAGE = frozenset({"data_root", "database_name"})
+_KNOWN_GATEWAY = frozenset({"queue"})
+_KNOWN_QUEUE = frozenset({"max_depth"})
 
 
 def _check_keys(obj: dict[str, Any], allowed: frozenset[str], context: str) -> None:
@@ -326,6 +343,31 @@ def _parse_storage(raw: Any) -> StorageConfig:
     )
 
 
+def _validate_max_depth(value: object) -> int:
+    if type(value) is not int or not 1 <= value <= 1024:
+        raise ConfigError("gateway.queue.max_depth: empty_or_invalid")
+    return value
+
+
+def _parse_gateway(raw: Any) -> GatewaySettings:
+    if raw is None:
+        return GatewaySettings()
+    if not isinstance(raw, dict):
+        raise ConfigError("gateway: not_an_object")
+    _check_keys(raw, _KNOWN_GATEWAY, "gateway")
+    raw_queue = raw.get("queue")
+    if raw_queue is None:
+        return GatewaySettings()
+    if not isinstance(raw_queue, dict):
+        raise ConfigError("gateway.queue: not_an_object")
+    _check_keys(raw_queue, _KNOWN_QUEUE, "gateway.queue")
+    return GatewaySettings(
+        queue=QueueConfig(
+            max_depth=_validate_max_depth(raw_queue.get("max_depth", 32))
+        )
+    )
+
+
 def _parse_config(raw: dict[str, Any], env: dict[str, str]) -> GatewayConfig:
     """Validate one raw document and apply load-time-only overrides."""
     if not isinstance(raw, dict):
@@ -346,7 +388,11 @@ def _parse_config(raw: dict[str, Any], env: dict[str, str]) -> GatewayConfig:
     paused_legacy = raw.get("paused") if "paused" in raw else None
     if paused_legacy is not None and not isinstance(paused_legacy, bool):
         raise ConfigError("paused: not_a_bool")
-    return GatewayConfig(storage=storage, paused_legacy=paused_legacy)
+    return GatewayConfig(
+        storage=storage,
+        paused_legacy=paused_legacy,
+        gateway=_parse_gateway(raw.get("gateway")),
+    )
 
 
 def _load_bytes(content: bytes) -> dict[str, Any]:
@@ -397,12 +443,15 @@ def _toml_string(value: str) -> str:
 
 def render_config(config: GatewayConfig) -> bytes:
     """Return the canonical cleaned configuration bytes, without legacy pause."""
+    max_depth = _validate_max_depth(config.gateway.queue.max_depth)
     lines = [
         "[storage]",
         f"data_root = {_toml_string(str(config.storage.data_root))}",
         f"database_name = {_toml_string(config.storage.database_name)}",
         "",
     ]
+    if max_depth != 32:
+        lines.extend(["[gateway.queue]", f"max_depth = {max_depth}", ""])
     return "\n".join(lines).encode("utf-8")
 
 

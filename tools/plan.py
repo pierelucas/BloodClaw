@@ -62,9 +62,16 @@ def evidence(body: str) -> list[str]:
 
 def dependencies(body: str) -> list[str]:
     header = next(
-        (s for s in body.splitlines() if s.startswith("- **Voraussetzungen")), ""
+        (
+            s
+            for s in body.splitlines()
+            if s.startswith(("- **Voraussetzungen", "- **Prerequisites"))
+        ),
+        "",
     )
-    header = re.split(r"Dateien: |\. Die stabile Sperre|; AP-2\.3B ist", header)[0]
+    header = re.split(
+        r"Dateien: | Files: |\. Die stabile Sperre|; AP-2\.3B ist", header
+    )[0]
     header = header.split("nicht von AP-")[0]
     header = re.sub(r"/(\d+\.\d+)", r"/AP-\1", header)
     refs: list[str] = []
@@ -136,10 +143,13 @@ def read_phase(number: int, path: Path) -> Phase:
         order = list(states)
         for key, pkg in packages.items():
             pos = order.index(key)
+            previous = order[max(0, pos - 1) : pos]
+            if key == "AP-2.5":
+                # Owner decision 14 removes only the development sequencing gate.
+                previous = ["AP-2.6"]
             pkg.dependencies = list(
                 dict.fromkeys(
-                    [ref for ref in pkg.dependencies if ref in order[:pos]]
-                    + order[max(0, pos - 1) : pos]
+                    [ref for ref in pkg.dependencies if ref in order[:pos]] + previous
                 )
             )
         contract = packages["AP-2.3B"]
@@ -196,7 +206,16 @@ def indexes(root: Path) -> dict[str, str]:
         "- [Command catalog](COMMANDS.md)",
         "- [Integration order and migration register](first_build/README.md)",
         "- [Storage boundary and owner decisions]"
-        "(first_build/ap-02-06b-storage-boundary.md#owner-decisions)",
+        "(first_build/ap-02-06b-storage-boundary.md#owner-decisions) — "
+        "**Production real-UID proof DEFERRED by owner waiver (2026-12-29); "
+        "not accepted/done. R4 execution prohibited; accepted static plus "
+        "limited synthetic two-UID evidence remains the checkpoint. "
+        "Waiver-limited planning approved (decision 14); AP-2.5 corrected "
+        "rootless validation passed (168 passed, 50 subtests) and independent "
+        "turn 8 accepted limited development evidence only; AP-2.7 component "
+        "evidence is tracked in the phase plan; AP-2.6B and production "
+        "real-UID proof remain DEFERRED/open; live dispatch and the joint "
+        "package remain blocked.**",
         "- [Operational tooling](first_build/tooling.md)",
         "",
         "| Phase plan | Planning decision references |",

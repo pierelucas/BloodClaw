@@ -6,7 +6,7 @@ Resolve conflicts in order: [Agent rules](AGENTS.md), [Architecture](ARCHITECTUR
 
 - [Command catalog](COMMANDS.md)
 - [Integration order and migration register](first_build/README.md)
-- [Storage boundary and owner decisions](first_build/ap-02-06b-storage-boundary.md#owner-decisions)
+- [Storage boundary and owner decisions](first_build/ap-02-06b-storage-boundary.md#owner-decisions) — **Production real-UID proof DEFERRED by owner waiver (2026-12-29); not accepted/done. R4 execution prohibited; accepted static plus limited synthetic two-UID evidence remains the checkpoint. Waiver-limited planning approved (decision 14); AP-2.5 corrected rootless validation passed (168 passed, 50 subtests) and independent turn 8 accepted limited development evidence only; AP-2.7 component evidence is tracked in the phase plan; AP-2.6B and production real-UID proof remain DEFERRED/open; live dispatch and the joint package remain blocked.**
 - [Operational tooling](first_build/tooling.md)
 
 | Phase plan | Planning decision references |

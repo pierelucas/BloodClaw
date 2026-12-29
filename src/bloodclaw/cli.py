@@ -155,25 +155,14 @@ def _cmd_gateway_init(args: argparse.Namespace) -> int:
 
 
 def _cmd_gateway_status(args: argparse.Namespace) -> int:
-    """Read-only status. Starts bootstrap to check ownership and readiness."""
+    """Report status from a private read-only snapshot, never full bootstrap."""
     config_path = _resolve_config_path(args)
-    bootstrap = GatewayBootstrap(config_path)
-    result = bootstrap.start()
-    if result.readiness == Readiness.FAILED:
-        print(f"status:failed:{result.error}", file=sys.stderr)
+    diag = GatewayBootstrap(config_path).diagnose_readonly()
+    if diag["readiness"] == Readiness.FAILED:
+        print(f"status:failed:{diag['error']}", file=sys.stderr)
         return 1
-    try:
-        if result.storage is None:
-            print("status:failed:no_storage", file=sys.stderr)
-            return 1
-        diag = bootstrap.diagnose()
-        if diag["readiness"] == Readiness.FAILED:
-            print(f"status:failed:{diag['error']}", file=sys.stderr)
-            return 1
-        print(json.dumps(diag, indent=2, default=str))
-        return 0
-    finally:
-        bootstrap.stop()
+    print(json.dumps(diag, indent=2, default=str))
+    return 0
 
 
 def _cmd_gateway_pause(args: argparse.Namespace) -> int:
@@ -231,19 +220,11 @@ def _cmd_gateway_claim_legacy(args: argparse.Namespace) -> int:
 
 
 def _cmd_gateway_diagnose(args: argparse.Namespace) -> int:
-    """Read-only diagnostics. No model call, no mutation."""
+    """Report private snapshot diagnostics without starting or migrating."""
     config_path = _resolve_config_path(args)
-    bootstrap = GatewayBootstrap(config_path)
-    result = bootstrap.start()
-    if result.readiness == Readiness.FAILED:
-        print(json.dumps({"readiness": "failed", "error": result.error}))
-        return 1
-    try:
-        diag = bootstrap.diagnose()
-        print(json.dumps(diag, indent=2, default=str))
-        return 1 if diag["readiness"] == Readiness.FAILED else 0
-    finally:
-        bootstrap.stop()
+    diag = GatewayBootstrap(config_path).diagnose_readonly()
+    print(json.dumps(diag, indent=2, default=str))
+    return 1 if diag["readiness"] == Readiness.FAILED else 0
 
 
 def main(argv: list[str] | None = None) -> int:

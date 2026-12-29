@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import os
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
+from urllib.parse import unquote
 
 import bloodclaw.config.loader as config_loader
 from bloodclaw.config.loader import (
@@ -25,6 +28,7 @@ from bloodclaw.config.loader import (
     write_config_bytes,
 )
 from bloodclaw.gateway.bootstrap import GatewayBootstrap, Readiness
+from bloodclaw.storage.worker import Storage
 
 REPO_ROOT = Path(__file__).parents[2]
 
@@ -84,6 +88,8 @@ class NoFollowOpenTests(unittest.TestCase):
             env={
                 "PYTHONPATH": str(REPO_ROOT / "src"),
                 "PATH": "/usr/bin:/bin",
+                "HOME": str(self.root),
+                "PYTHONDONTWRITEBYTECODE": "1",
             },
             timeout=10,
         )
@@ -108,6 +114,42 @@ class NoFollowOpenTests(unittest.TestCase):
             else:
                 result[relative] = ("other", info.st_mode)
         return result
+
+    def _initialize_gateway(self, name: str) -> tuple[Path, Path, Path]:
+        approved, outside = self._roots(name)
+        config = self._config(approved)
+        bootstrap = GatewayBootstrap(config)
+        try:
+            result = bootstrap.initialize(env={})
+        finally:
+            bootstrap.stop()
+        self.assertEqual(result.readiness, Readiness.READY)
+        return approved, outside, config
+
+    def _start_gateway(self, config: Path) -> GatewayBootstrap:
+        bootstrap = GatewayBootstrap(config)
+        result = bootstrap.start(env={})
+        self.addCleanup(bootstrap.stop)
+        self.assertEqual(result.readiness, Readiness.READY)
+        return bootstrap
+
+    @staticmethod
+    def _wrong_owner(target: Path) -> Callable[[int], os.stat_result]:
+        expected = target.stat()
+        real_fstat = os.fstat
+
+        def wrong_owner(fd: int) -> os.stat_result:
+            info = real_fstat(fd)
+            if (info.st_dev, info.st_ino) == (
+                expected.st_dev,
+                expected.st_ino,
+            ):
+                values = list(info)
+                values[4] = info.st_uid + 1
+                return os.stat_result(values)
+            return info
+
+        return wrong_owner
 
     def test_config_symlink_and_broken_symlink_fail_closed(self) -> None:
         approved, outside = self._roots("config-links")
@@ -471,6 +513,182 @@ class NoFollowOpenTests(unittest.TestCase):
         self.assertEqual(calls, 3)
         self.assertEqual(source.read_bytes(), payload)
         self.assertFalse(destination.exists())
+
+    def test_database_and_wal_symlinks_fail_closed(self) -> None:
+        for name in ("gateway.sqlite", "gateway.sqlite-wal"):
+            with self.subTest(name=name):
+                approved, outside, config = self._initialize_gateway(
+                    f"diagnostic-{name}-symlink"
+                )
+                target = approved / "data" / name
+                original = target.with_name(f"{name}-original")
+                if target.exists():
+                    os.replace(target, original)
+                sentinel = outside / "sentinel"
+                self._write(sentinel, b"outside-sentinel")
+                before = self._snapshot(outside)
+                os.symlink(sentinel, target)
+                result = GatewayBootstrap(config).diagnose_readonly(env={})
+                self.assertEqual(result["readiness"], Readiness.FAILED)
+                self.assertEqual(result["status"], "incomplete")
+                self.assertEqual(result["error"], "storage:unsafe_file")
+                self.assertEqual(self._snapshot(outside), before)
+
+    def test_database_mode_hardlink_and_inode_swap_fail_closed(self) -> None:
+        for kind in ("mode", "hardlink"):
+            with self.subTest(kind=kind):
+                approved, outside, config = self._initialize_gateway(
+                    f"diagnostic-{kind}"
+                )
+                database = approved / "data" / "gateway.sqlite"
+                if kind == "mode":
+                    database.chmod(0o644)
+                else:
+                    os.link(database, outside / "database-link")
+                before = self._snapshot(outside)
+                result = GatewayBootstrap(config).diagnose_readonly(env={})
+                self.assertEqual(result["readiness"], Readiness.FAILED)
+                self.assertEqual(result["status"], "incomplete")
+                self.assertEqual(result["error"], "storage:unsafe_file")
+                self.assertEqual(self._snapshot(outside), before)
+                if kind == "mode":
+                    database.chmod(0o600)
+
+        approved, outside, config = self._initialize_gateway("diagnostic-swap")
+        database = approved / "data" / "gateway.sqlite"
+        alternate = approved / "alternate.sqlite"
+        alternate_storage = Storage(alternate)
+        alternate_storage.open()
+        alternate_storage.close()
+        original_bytes = database.read_bytes()
+        outside_before = self._snapshot(outside)
+        real_connect = sqlite3.connect
+
+        def swap_then_connect(
+            target: str, *args: object, **kwargs: object
+        ) -> sqlite3.Connection:
+            if target.startswith("file:"):
+                diagnostic_path = Path(
+                    unquote(target.removeprefix("file:").split("?", 1)[0])
+                )
+                os.replace(alternate, diagnostic_path)
+            return real_connect(target, *args, **kwargs)
+
+        with mock.patch(
+            "bloodclaw.storage.worker.sqlite3.connect",
+            side_effect=swap_then_connect,
+        ):
+            result = GatewayBootstrap(config).diagnose_readonly(env={})
+        self.assertEqual(result["readiness"], Readiness.FAILED)
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["error"], "storage:unsafe_file")
+        self.assertEqual(database.read_bytes(), original_bytes)
+        self.assertEqual(self._snapshot(outside), outside_before)
+
+    def test_online_sidecar_metadata_matrix(self) -> None:
+        for name in ("gateway.sqlite", "gateway.sqlite-wal", "gateway.sqlite-shm"):
+            for kind in ("symlink", "mode", "hardlink", "owner"):
+                with self.subTest(name=name, kind=kind):
+                    approved, outside, config = self._initialize_gateway(
+                        f"matrix-{name}-{kind}"
+                    )
+                    live = self._start_gateway(config)
+                    target = approved / "data" / name
+                    held = target.with_name(f"{name}-held")
+                    link = outside / f"{kind}-link"
+                    try:
+                        if kind == "symlink":
+                            sentinel = outside / "sentinel"
+                            self._write(sentinel, b"outside-sentinel")
+                            os.replace(target, held)
+                            os.symlink(sentinel, target)
+                        elif kind == "mode":
+                            target.chmod(0o644)
+                        elif kind == "hardlink":
+                            os.link(target, link)
+                        before = self._snapshot(outside)
+                        if kind == "owner":
+                            with mock.patch(
+                                "bloodclaw.config.loader.os.fstat",
+                                side_effect=self._wrong_owner(target),
+                            ):
+                                result = GatewayBootstrap(config).diagnose_readonly(
+                                    env={}
+                                )
+                        else:
+                            result = GatewayBootstrap(config).diagnose_readonly(env={})
+                        self.assertEqual(result["readiness"], Readiness.FAILED)
+                        self.assertEqual(result["status"], "incomplete")
+                        self.assertEqual(result["error"], "storage:unsafe_file")
+                        self.assertEqual(self._snapshot(outside), before)
+                    finally:
+                        if kind == "symlink":
+                            if target.exists() or target.is_symlink():
+                                target.unlink()
+                            if held.exists():
+                                os.replace(held, target)
+                        elif kind == "mode":
+                            target.chmod(0o600)
+                        elif kind == "hardlink" and link.exists():
+                            link.unlink()
+                        live.stop()
+
+    def test_online_sidecar_inode_swap_fails_closed(self) -> None:
+        for name in ("gateway.sqlite", "gateway.sqlite-wal", "gateway.sqlite-shm"):
+            with self.subTest(name=name):
+                approved, outside, config = self._initialize_gateway(
+                    f"online-swap-{name}"
+                )
+                live = self._start_gateway(config)
+                target = approved / "data" / name
+                alternate = approved / f"alternate-{name}"
+                held = approved / f"held-{name}"
+                alternate.write_bytes(target.read_bytes())
+                alternate.chmod(0o600)
+                original_bytes = target.read_bytes()
+                original_info = target.stat()
+                original_identity = (original_info.st_dev, original_info.st_ino)
+                outside_before = self._snapshot(outside)
+                real_connect = sqlite3.connect
+                swapped = False
+
+                def swap_after_connect(
+                    database: str, *args: object, **kwargs: object
+                ) -> sqlite3.Connection:
+                    nonlocal swapped
+                    connection = real_connect(database, *args, **kwargs)
+                    if not swapped and database.startswith("file:"):
+                        os.replace(target, held)
+                        os.replace(alternate, target)
+                        swapped = True
+                    return connection
+
+                try:
+                    with mock.patch(
+                        "bloodclaw.storage.worker.sqlite3.connect",
+                        side_effect=swap_after_connect,
+                    ):
+                        result = GatewayBootstrap(config).diagnose_readonly(env={})
+                    self.assertEqual(result["readiness"], Readiness.FAILED)
+                    self.assertEqual(result["status"], "incomplete")
+                    self.assertEqual(result["error"], "storage:unsafe_file")
+                    self.assertTrue(swapped)
+                finally:
+                    if swapped:
+                        os.replace(target, alternate)
+                        os.replace(held, target)
+                    try:
+                        if name.endswith("-shm"):
+                            current_info = target.stat()
+                            self.assertEqual(
+                                (current_info.st_dev, current_info.st_ino),
+                                original_identity,
+                            )
+                        else:
+                            self.assertEqual(target.read_bytes(), original_bytes)
+                        self.assertEqual(self._snapshot(outside), outside_before)
+                    finally:
+                        live.stop()
 
 
 if __name__ == "__main__":

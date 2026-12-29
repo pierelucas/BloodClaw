@@ -16,11 +16,15 @@ import os
 import sqlite3
 import stat
 import sys
+import tempfile
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Any
 
 from bloodclaw.config.loader import (
     ConfigError,
@@ -29,12 +33,15 @@ from bloodclaw.config.loader import (
     digest_config_file,
     ensure_private_directory,
     load_config,
+    open_private_directory,
+    open_private_file,
     prepare_config_cleanup,
     write_config_bytes,
 )
 from bloodclaw.core.turn import PauseHook
 from bloodclaw.gateway.identity import PrincipalRegistry
 from bloodclaw.storage.worker import (
+    SCHEMA_VERSION,
     IdentityError,
     PrincipalRef,
     RecoveryReport,
@@ -54,6 +61,81 @@ def _merge_failure(current: str | None, code: str) -> str:
     if code in current.split(";"):
         return current
     return f"{current};{code}"
+
+
+@contextmanager
+def _diagnostic_fd(fd: int) -> Iterator[int]:
+    """Close one diagnostic fd without masking an active primary failure."""
+    try:
+        yield fd
+    finally:
+        active = sys.exc_info()[1]
+        try:
+            os.close(fd)
+        except OSError as exc:
+            if active is None:
+                raise
+            active.add_note(f"diagnostic_fd_close:{type(exc).__name__}")
+
+
+@contextmanager
+def _diagnostic_storage(storage: Storage) -> Iterator[Storage]:
+    """Close diagnostic SQLite state while preserving the primary failure."""
+    try:
+        yield storage
+    finally:
+        active = sys.exc_info()[1]
+        try:
+            storage.close()
+        except BaseException as exc:
+            if active is None:
+                raise
+            active.add_note(f"diagnostic_storage_close:{type(exc).__name__}")
+
+
+def _cleanup_diagnostic_tempdir(path: Path, database_name: str) -> None:
+    """Remove only known snapshot leaves; never recursively delete unknown data."""
+    parent_fd = open_private_directory(path, create=False)
+    try:
+        names = os.listdir(path)
+        allowed = {
+            database_name,
+            f"{database_name}-wal",
+            f"{database_name}-shm",
+            f"{database_name}-journal",
+        }
+        if any(name not in allowed for name in names):
+            raise OSError("unexpected_diagnostic_temp_file")
+        for name in sorted(names):
+            try:
+                os.unlink(name, dir_fd=parent_fd)
+            except FileNotFoundError:
+                pass
+    finally:
+        active = sys.exc_info()[1]
+        try:
+            os.close(parent_fd)
+        except OSError as exc:
+            if active is None:
+                raise
+            active.add_note(f"diagnostic_parent_close:{type(exc).__name__}")
+    os.rmdir(path)
+
+
+@contextmanager
+def _diagnostic_tempdir(database_name: str) -> Iterator[Path]:
+    """Create one private snapshot root and clean only its known files once."""
+    path = Path(tempfile.mkdtemp(prefix="bloodclaw-diagnose-"))
+    try:
+        yield path
+    finally:
+        active = sys.exc_info()[1]
+        try:
+            _cleanup_diagnostic_tempdir(path, database_name)
+        except BaseException as exc:
+            if active is None:
+                raise
+            active.add_note(f"diagnostic_temp_cleanup:{type(exc).__name__}")
 
 
 class Readiness(StrEnum):
@@ -579,6 +661,186 @@ class GatewayBootstrap:
     def is_paused(self) -> bool:
         storage, _ = self._require_started()
         return storage.is_paused()
+
+    @staticmethod
+    def _diagnostic_failure(status: str, error: str) -> dict[str, object]:
+        return {
+            "readiness": Readiness.FAILED,
+            "status": status,
+            "error": error,
+        }
+
+    def _diagnostic_lock_metadata(self, fd: int) -> tuple[dict[str, Any], bool]:
+        """Validate current JSON lock metadata and report PID liveness only."""
+        self._check_existing_lock_metadata(fd)
+        os.lseek(fd, 0, os.SEEK_SET)
+        content = bytearray()
+        while len(content) <= 4096:
+            chunk = os.read(fd, 4097 - len(content))
+            if not chunk:
+                break
+            content.extend(chunk)
+        if len(content) > 4096:
+            raise BootstrapError("lock:metadata_conflict")
+        text = content.decode("utf-8").strip()
+        if not text.startswith("{"):
+            raise BootstrapError("lock:metadata_conflict")
+        metadata: dict[str, Any] = json.loads(text)
+        pid = metadata["pid"]
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return metadata, False
+        except PermissionError:
+            raise IdentityError("scope_denied") from None
+        return metadata, True
+
+    def diagnose_readonly(self, env: dict[str, str] | None = None) -> dict[str, object]:
+        """Diagnose a private snapshot without starting or migrating the original."""
+        try:
+            config = load_config(self._config_path, env)
+            data_root = config.storage.data_root.absolute()
+            database_name = config.storage.database_name
+            try:
+                parent_fd = open_private_directory(data_root, create=False)
+            except PathSecurityError as exc:
+                if str(exc) == "missing":
+                    return self._diagnostic_failure(
+                        "uninitialized", "identity:uninitialized"
+                    )
+                raise
+            with _diagnostic_fd(parent_fd):
+                try:
+                    database_info = os.stat(
+                        database_name,
+                        dir_fd=parent_fd,
+                        follow_symlinks=False,
+                    )
+                except FileNotFoundError:
+                    return self._diagnostic_failure(
+                        "uninitialized", "identity:uninitialized"
+                    )
+                if not stat.S_ISREG(database_info.st_mode):
+                    raise StorageError("unsafe_file")
+                lock_fd = open_private_file(
+                    parent_fd, "gateway.lock", write=False, create=False
+                )
+                with _diagnostic_fd(lock_fd):
+                    online = False
+                    try:
+                        fcntl.flock(lock_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    except OSError as exc:
+                        if exc.errno not in {errno.EACCES, errno.EAGAIN}:
+                            raise
+                        online = True
+                    metadata, pid_alive = self._diagnostic_lock_metadata(lock_fd)
+                    if online and not pid_alive:
+                        raise BootstrapError("incomplete_snapshot")
+                    snapshot = "online" if online else "offline"
+                    lock_report = {
+                        "present": True,
+                        "boot_id": metadata["boot_id"],
+                        "pid": metadata["pid"],
+                        "pid_alive": pid_alive,
+                        "mode": snapshot,
+                    }
+                    online_principal: PrincipalRef | None = None
+                    with _diagnostic_tempdir(database_name) as temporary_root:
+                        if online:
+                            online_principal = Storage.backup_online_snapshot(
+                                data_root,
+                                database_name,
+                                parent_fd,
+                                temporary_root,
+                                uid=os.getuid(),
+                            )
+                        else:
+                            Storage.copy_offline_snapshot(
+                                data_root,
+                                database_name,
+                                parent_fd,
+                                temporary_root,
+                            )
+                        diagnostic_path = temporary_root / database_name
+                        with _diagnostic_storage(
+                            Storage(diagnostic_path)
+                        ) as diagnostic:
+                            diagnostic.open_readonly()
+                            schema_version = diagnostic.schema_version()
+                            if schema_version < SCHEMA_VERSION:
+                                return self._diagnostic_failure(
+                                    "migration_pending",
+                                    "storage:migration_pending",
+                                )
+                            if schema_version > SCHEMA_VERSION:
+                                return self._diagnostic_failure(
+                                    "corrupt", "storage:schema_version_conflict"
+                                )
+                            transition = diagnostic.diagnostic_transition_status()
+                            if transition == "transition_pending":
+                                return self._diagnostic_failure(
+                                    "transition_pending",
+                                    "storage:transition_pending",
+                                )
+                            if transition != "complete":
+                                return self._diagnostic_failure(
+                                    "corrupt", "storage:corrupt"
+                                )
+                            principal = PrincipalRegistry(
+                                diagnostic
+                            ).resolve_local_owner(uid=os.getuid())
+                            if (
+                                online_principal is not None
+                                and principal != online_principal
+                            ):
+                                raise IdentityError("scope_denied")
+                            stats = diagnostic.stats(principal)
+                            last_boot = diagnostic.last_boot()
+                            recovery_pending = diagnostic.recovery_pending()
+                            diagnostic.revalidate_readonly()
+                            return {
+                                "readiness": (
+                                    Readiness.PAUSED
+                                    if stats["paused"]
+                                    else Readiness.READY
+                                ),
+                                "status": "ok",
+                                **stats,
+                                "last_boot": (
+                                    None if last_boot is None else asdict(last_boot)
+                                ),
+                                "recovery_pending": recovery_pending,
+                                "lock": lock_report,
+                                "snapshot": snapshot,
+                            }
+        except ConfigError as exc:
+            return self._diagnostic_failure("config_error", str(exc))
+        except IdentityError as exc:
+            status = "uninitialized" if str(exc) == "uninitialized" else "denied"
+            return self._diagnostic_failure(status, f"identity:{exc}")
+        except PathSecurityError as exc:
+            return self._diagnostic_failure("incomplete", f"storage:{exc}")
+        except StorageError as exc:
+            incomplete = {
+                "unsafe_file",
+                "unsafe_parent",
+                "snapshot_changed",
+                "missing",
+                "not_open",
+                "already_open",
+                "read_only",
+            }
+            status = "incomplete" if str(exc) in incomplete else "corrupt"
+            return self._diagnostic_failure(status, f"storage:{exc}")
+        except BootstrapError as exc:
+            status = "corrupt" if str(exc) == "lock:metadata_conflict" else "incomplete"
+            return self._diagnostic_failure(status, str(exc))
+        except sqlite3.Error as exc:
+            return self._diagnostic_failure("corrupt", f"storage:{type(exc).__name__}")
+        except OSError as exc:
+            return self._diagnostic_failure(
+                "incomplete", f"storage:{type(exc).__name__}"
+            )
 
     def diagnose(self) -> dict[str, object]:
         """Read-only local diagnostics. No model call."""

@@ -1910,7 +1910,7 @@ class StorageTests(unittest.TestCase):
                 ended_at=20,
                 queue_id="queue-1",
             )
-        self.assertEqual(str(queue_ctx.exception), "invalid_turn")
+        self.assertEqual(str(queue_ctx.exception), "invalid_queue")
         storage.record_turn(
             first_turn,
             session.session_id,
@@ -2434,6 +2434,46 @@ class StorageTests(unittest.TestCase):
             storage.claim_legacy_sessions(owner, claimed_at=52, lock_held=lambda: True),
             1,
         )
+
+    def test_open_readonly_is_query_only_and_revalidates(self) -> None:
+        storage = self._open()
+        storage.close()
+        copy_root = self.root / "readonly-copy"
+        copy_root.mkdir(mode=0o700)
+        copy_path = copy_root / self.db_path.name
+        copy_path.write_bytes(self.db_path.read_bytes())
+        copy_path.chmod(0o600)
+        original_bytes = self.db_path.read_bytes()
+        readonly = Storage(copy_path)
+        readonly.open_readonly()
+        self.addCleanup(readonly.close)
+        self.assertEqual(readonly.schema_version(), SCHEMA_VERSION)
+        self.assertEqual(readonly.diagnostic_transition_status(), "complete")
+        with self.assertRaises(sqlite3.Error) as caught:
+            readonly._require_conn().execute("CREATE TABLE forbidden (id INTEGER)")
+        self.assertIn("readonly", str(caught.exception).lower())
+        readonly.revalidate_readonly()
+        self.assertEqual(self.db_path.read_bytes(), original_bytes)
+
+    def test_readonly_revalidation_detects_inode_replacement(self) -> None:
+        storage = self._open()
+        storage.close()
+        copy_root = self.root / "readonly-swap"
+        copy_root.mkdir(mode=0o700)
+        copy_path = copy_root / self.db_path.name
+        copy_path.write_bytes(self.db_path.read_bytes())
+        copy_path.chmod(0o600)
+        alternate = self.root / "alternate.sqlite"
+        alternate_storage = Storage(alternate)
+        alternate_storage.open()
+        alternate_storage.close()
+        readonly = Storage(copy_path)
+        readonly.open_readonly()
+        self.addCleanup(readonly.close)
+        os.replace(alternate, copy_path)
+        with self.assertRaises(StorageError) as caught:
+            readonly.revalidate_readonly()
+        self.assertEqual(str(caught.exception), "snapshot_changed")
 
 
 if __name__ == "__main__":

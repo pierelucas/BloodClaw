@@ -11,6 +11,7 @@ from bloodclaw.core.turn import (
     SystemClock,
     ToolCall,
     TurnControlRegistry,
+    TurnEvent,
     TurnInput,
     run_turn,
 )
@@ -79,6 +80,13 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result.aborted)
         self.assertIsNone(result.error)
         self.assertEqual(result.session_id, "s1")
+        self.assertEqual(
+            result.events,
+            (
+                TurnEvent(role="user", content="Hi"),
+                TurnEvent(role="assistant", content="Hello"),
+            ),
+        )
 
     async def test_tool_call_then_followup(self) -> None:
         model = _ScriptedModel(
@@ -102,6 +110,14 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result.tool_results), 1)
         self.assertTrue(result.tool_results[0].success)
         self.assertEqual(result.responses, ("Done",))
+        self.assertEqual(
+            [event.role for event in result.events],
+            ["user", "assistant", "tool", "assistant"],
+        )
+        self.assertEqual(result.events[0].content, "Info")
+        self.assertEqual(result.events[1].call, result.tool_calls[0])
+        self.assertEqual(result.events[2].result, result.tool_results[0])
+        self.assertEqual(result.events[3].content, "Done")
 
     async def test_unknown_tool_never_executes(self) -> None:
         model = _ScriptedModel(
@@ -196,6 +212,10 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result.tool_results), 1)
         self.assertTrue(result.tool_results[0].success)
         self.assertEqual(result.session_id, "s1")
+        self.assertEqual(
+            [event.role for event in result.events],
+            ["user", "assistant", "tool"],
+        )
 
     async def test_timeout_enforced(self) -> None:
         clock = _FakeClock()
@@ -297,7 +317,33 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.aborted)
         self.assertIsNone(result.error)
         self.assertEqual(result.session_id, "s1")
+        self.assertEqual(result.events, (TurnEvent(role="user", content="Abort"),))
         self.assertEqual(model.calls, [])
+
+    async def test_abort_during_final_response_discards_late_output(self) -> None:
+        abort_event = asyncio.Event()
+        model = _ScriptedModel([ModelResponse(text="Late", finished=True)])
+        original_complete = model.complete
+
+        async def complete_and_abort(
+            messages: list[dict[str, object]],
+            tools: list[dict[str, object]],
+        ) -> ModelResponse:
+            response = await original_complete(messages, tools)
+            abort_event.set()
+            return response
+
+        model.complete = complete_and_abort  # type: ignore[method-assign]
+        result = await run_turn(
+            TurnInput(user_input="Abort", session_id="s1"),
+            model,
+            _registry(),
+            _FakeClock(),
+            abort_event=abort_event,
+        )
+        self.assertTrue(result.aborted)
+        self.assertEqual(result.responses, ())
+        self.assertEqual(result.events, (TurnEvent(role="user", content="Abort"),))
 
     async def test_no_tool_dispatch_after_deadline(self) -> None:
         clock = _FakeClock()

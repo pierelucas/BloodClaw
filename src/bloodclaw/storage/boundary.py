@@ -38,6 +38,10 @@ class StorageBoundaryError(RuntimeError):
     """Stable storage-boundary error without paths or OS error text."""
 
 
+class StorageCleanupError(StorageBoundaryError):
+    """Cleanup failed; do not retry after listener state was cleared."""
+
+
 @dataclass(frozen=True)
 class HandshakeResult:
     """Authenticated protocol result; a handshake grants no mutation rights."""

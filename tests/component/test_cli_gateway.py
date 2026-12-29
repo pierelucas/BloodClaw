@@ -87,6 +87,8 @@ class CliGatewayTests(unittest.TestCase):
             env={
                 "PYTHONPATH": str(REPO_ROOT / "src"),
                 "PATH": "/usr/bin:/bin",
+                "HOME": str(self.root),
+                "PYTHONDONTWRITEBYTECODE": "1",
             },
             timeout=10,
         )
@@ -102,7 +104,7 @@ class CliGatewayTests(unittest.TestCase):
         finally:
             conn.close()
 
-    def test_status_before_init_is_uninitialized_and_creates_no_owner(self) -> None:
+    def test_status_and_diagnose_before_init_create_nothing(self) -> None:
         save_config(
             self.config_path,
             GatewayConfig(storage=StorageConfig(data_root=self.data_root)),
@@ -113,8 +115,15 @@ class CliGatewayTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(stdout, "")
         self.assertIn("status:failed:identity:uninitialized", stderr)
-        self.assertEqual(self._principal_count(), 0)
-        self.assertTrue((self.data_root / "gateway.lock").exists())
+        code, stdout, stderr = self._run(
+            "gateway", "--config", str(self.config_path), "diagnose"
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(stderr, "")
+        self.assertEqual(json.loads(stdout)["status"], "uninitialized")
+        self.assertFalse((self.data_root / "gateway.sqlite").exists())
+        self.assertFalse((self.data_root / "gateway.lock").exists())
+        self.assertFalse(self.data_root.exists())
 
     def test_init_creates_one_owner_and_status_reuses_it(self) -> None:
         code, stdout, stderr = self._run(
@@ -140,6 +149,7 @@ class CliGatewayTests(unittest.TestCase):
         self.assertEqual(status["schema_version"], 5)
         self.assertEqual(status["sessions"], 0)
         self.assertEqual(status["messages"], 0)
+        self.assertEqual(status["queue_depths"], {})
         self.assertEqual(self._principal_count(), 1)
 
         code, _, stderr = self._run(

@@ -51,6 +51,18 @@ class TurnInput:
 
     user_input: str
     session_id: str
+    message_id: str | None = None
+    queue_id: str | None = None
+
+
+@dataclass(frozen=True)
+class TurnEvent:
+    """One user, assistant, or tool event in actual model order."""
+
+    role: str
+    content: str | None = None
+    call: ToolCall | None = None
+    result: ToolResult | None = None
 
 
 def validate_session_id(session_id: str) -> str:
@@ -76,6 +88,7 @@ class TurnResult:
     aborted: bool = False
     error: str | None = None
     steps_used: int = 0
+    events: tuple[TurnEvent, ...] = ()
 
 
 @runtime_checkable
@@ -203,6 +216,7 @@ class _TurnState:
     tool_calls: list[ToolCall] = field(default_factory=list)
     tool_results: list[ToolResult] = field(default_factory=list)
     steps_used: int = 0
+    events: list[TurnEvent] = field(default_factory=list)
 
 
 async def _dispatch(
@@ -255,6 +269,7 @@ async def run_turn(
     session_id = validate_session_id(turn_input.session_id)
     state = _TurnState()
     state.messages.append({"role": "user", "content": turn_input.user_input})
+    state.events.append(TurnEvent(role="user", content=turn_input.user_input))
     deadline = clock.now() + timeout_seconds
     tool_definitions = registry.definitions()
 
@@ -273,9 +288,11 @@ async def run_turn(
             state.steps_used += 1
 
             response = await model.complete(state.messages, tool_definitions)
+            _check_abort()
 
             if response.text:
                 state.responses.append(response.text)
+                state.events.append(TurnEvent(role="assistant", content=response.text))
                 state.messages.append({"role": "assistant", "content": response.text})
 
             if response.finished or not response.tool_calls:
@@ -285,8 +302,10 @@ async def run_turn(
                 _check_abort()
                 _check_deadline()
                 state.tool_calls.append(call)
+                state.events.append(TurnEvent(role="assistant", call=call))
                 result = await _dispatch(call, registry)
                 state.tool_results.append(result)
+                state.events.append(TurnEvent(role="tool", result=result))
                 state.messages.append(
                     {
                         "role": "tool",
@@ -298,16 +317,19 @@ async def run_turn(
                     }
                 )
         else:
+            _check_abort()
             _check_deadline()
             return TurnResult(
                 session_id=session_id,
                 responses=tuple(state.responses),
                 tool_calls=tuple(state.tool_calls),
                 tool_results=tuple(state.tool_results),
+                events=tuple(state.events),
                 error="max_steps_exceeded",
                 steps_used=state.steps_used,
             )
 
+        _check_abort()
         _check_deadline()
     except DeadlineExceededError:
         return TurnResult(
@@ -315,6 +337,7 @@ async def run_turn(
             responses=tuple(state.responses),
             tool_calls=tuple(state.tool_calls),
             tool_results=tuple(state.tool_results),
+            events=tuple(state.events),
             aborted=True,
             error="deadline_exceeded",
             steps_used=state.steps_used,
@@ -325,6 +348,7 @@ async def run_turn(
             responses=tuple(state.responses),
             tool_calls=tuple(state.tool_calls),
             tool_results=tuple(state.tool_results),
+            events=tuple(state.events),
             aborted=True,
             steps_used=state.steps_used,
         )
@@ -334,5 +358,6 @@ async def run_turn(
         responses=tuple(state.responses),
         tool_calls=tuple(state.tool_calls),
         tool_results=tuple(state.tool_results),
+        events=tuple(state.events),
         steps_used=state.steps_used,
     )

@@ -464,6 +464,28 @@ class StorageListenerTests(unittest.TestCase):
         ):
             worker.serve_once(timeout=1.0)
 
+    def test_rogue_process_after_accept_is_denied_before_handshake(self) -> None:
+        calls = 0
+
+        def processes() -> list[tuple[int, int]]:
+            nonlocal calls
+            calls += 1
+            rows = [(os.getpid(), self.uid)]
+            if calls == 3:
+                rows.append((os.getpid() + 1, self.uid))
+            return rows
+
+        worker = self._worker(processes=processes)
+        worker.start()
+        thread, results, errors = self._serve_in_thread(worker)
+        with self.assertRaises(StorageBoundaryError):
+            self._client().connect_and_handshake()
+        self._join(thread)
+        self.assertEqual(calls, 3)
+        self.assertEqual(results, [])
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(str(errors[0]), "storage:isolation_unavailable")
+
     def test_identity_mismatch_stops_before_storage_open(self) -> None:
         for name, kwargs in (
             ("effective", {"identity_uid": self.uid + 2}),
