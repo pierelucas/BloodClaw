@@ -21,6 +21,8 @@ for name in (
     "CONTRIBUTING",
     "PROJECT_STATE",
     "DECISIONS",
+    "PRODUCT_REQUIREMENTS",
+    "DEVELOPMENT",
 ):
     doc = Path(name + ".md").read_text(encoding="utf-8")
     if not doc.strip():

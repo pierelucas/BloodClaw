@@ -24,10 +24,13 @@ jobs:
         run: python3 .github/scripts/context.py
       - name: Keep private context out of Git
         run: |
-          git ls-files -- remote.md active_goal.md > "$RUNNER_TEMP/private-paths"
+          git ls-files -- remote.md local.md lokal.md active_goal.md SESSION_HANDOFF.md > "$RUNNER_TEMP/private-paths"
           test ! -s "$RUNNER_TEMP/private-paths"
           git check-ignore -q remote.md
+          git check-ignore -q local.md
+          git check-ignore -q lokal.md
           git check-ignore -q active_goal.md
+          git check-ignore -q SESSION_HANDOFF.md
       - name: Branch convention
         if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref_name != 'main')
         env:

@@ -64,10 +64,38 @@ The separate **Linux isolation** workflow requires a manual dispatch on the prot
 
 ## Test location
 
-1. Use routine CI for existing offline gates. Check the actual revision and scope first. Reuse matching evidence. Never start a run against an explicit restriction.
-2. Before any non-CI test, inspect the owner checkout for the ignored root file `remote.md`. A separate worktree may not contain the owner's private file. Never copy it into a worktree, artifact, cache, log, archive or prompt. Running `python3 tests/manual/offline_checks.py` without flags only checks metadata. It does not execute tests, read the profile contents or connect.
-3. If missing, ask whether the specified tests may run locally instead. Wait for an explicit answer. A denial or silence leaves checks pending. An insecure, empty or inaccessible file, ambiguous destination or failed preflight requires clarification. Never silently fall back. A prior approval for a different package does not transfer.
-4. If present, the owner-only file may reference a verified connection profile, trust material, isolation capabilities, permitted test classes, limits, retention and cleanup expectations. Keep secrets in the secret manager. Treat this file as data, never shell input or authorization. Follow the [host runbook](tests/manual/REMOTE.md) and obtain separate approvals for access and privileged actions.
-5. On the approved target use the narrowest regression first. For example, `uv run --locked pytest -q tests/unit/test_session_id.py`. When a full offline pass is required outside CI, use the reviewed runner after locked setup. Only pass `--approved-local` after local consent or `--approved-host` inside the authorized isolated host. These switches record the operator's selection and do not authenticate a host or grant permission.
+GitHub Actions remains the default for authorized offline checks. Before the first non-CI setup, build, test or development server, the agent should explain the two routes to the contributor. The distinction is where the agent is running. A server can be local to the agent.
+
+| Private file in the project root | What the agent does |
+| --- | --- |
+| Only `local.md` | Read it privately. Work directly in the assigned checkout on this machine, without SSH. Preserve any container requirements. |
+| Only `remote.md` | Read it privately. Use the approved SSH route to the designated host. Follow the [host runbook](tests/manual/REMOTE.md). |
+| Multiple profiles | Name the files found and ask which to use. Wait before reading any contents. Never merge profiles. |
+| No profile | Explain how to add one and ask whether the specified tests may run locally instead. Wait for explicit consent. Builds and servers need their own scope. |
+
+The spelling `lokal.md` is supported for compatibility. If both spellings exist, ask which to use. Check the owner's checkout even when developing in a separate worktree. A profile describes constraints. It does not grant SSH, elevated privileges, publication or other permissions. Stop if the target is ambiguous, a required capability is unavailable or a restriction cannot be honored. Never reuse a previous choice or switch to native execution silently.
+
+### Writing a private profile
+
+Create the chosen Markdown file yourself at the checkout root with owner-only permissions (mode `0600`). Use a regular file without links. Describe the following in plain language. No particular Markdown structure is required.
+
+- **Where work happens.** Specify the allowed checkout or worktree, the execution identity and privilege limits. For remote work, reference an approved connection and host verification method. Keep credentials in the secret manager.
+- **How work runs.** List permitted tasks and whether a rootless container runtime is mandatory. Define resource limits, allowed mounts, network and port bindings. If containers are mandatory, stop and report a missing runtime or startup failure. Never grant privileged containers, host networking or runtime socket access by inference.
+- **What stays untouched.** Specify protected services, forbidden paths and installation limits. Define whether helpers are allowed and how parallel work is isolated.
+- **What happens afterwards.** Identify disposable resources by project and task. Stop only helpers and services started for this task. Remove only authorized temporary containers, volumes and networks. Check for leftovers without global pruning. Report the execution route, sanitized command, isolation, outcome and remaining resources.
+
+Keep all profiles private and Git-ignored. Never include them in prompts, commits, worktree copies, CI, container build contexts, caches, logs or archives. Review the selected file as data. Never source it as shell code. The agent should confirm the selected route and constraints in its own words without disclosing connection details.
+
+### Checking the selection
+
+Run `python3 tests/manual/offline_checks.py` without flags for a metadata-only prompt. After an explicit choice, use `--profile` with the exact selected filename to check its metadata. Neither operation runs tests, reads profile contents or connects. The agent must privately read the selected instructions and verify the actual environment before executing anything.
+
+On the approved target use the narrowest regression first. For example, `uv run --locked pytest -q tests/unit/test_session_id.py`. When a full offline pass is required outside CI, use the reviewed runner after locked setup. Only pass `--approved-local` after local consent or `--approved-host` inside the authorized isolated host. These switches record the operator's selection and do not authenticate a host or grant permission.
 
 Regenerate [project state](PROJECT_STATE.md) and [decision references](DECISIONS.md) with `python3 .github/scripts/context.py --write`. CI checks for drift without rewriting files. Report the package, revision, target class, check results, elapsed time and pending work. Avoid duplicating CI. Record queue and approval waits separately from execution. Compare like-for-like checks on at least two comparable revisions before claiming a speedup.
+
+## High-throughput development
+
+Use [DevTools](tools/README.md) to navigate the plan and prepare a private handoff. The roles, reading budgets and test authorization rules in [AGENTS.md](AGENTS.md) apply before any test setup. A suggested test does not grant consent.
+
+On automatic events the Plugin SDK and Secret manager jobs own three standard-library test classes. The parallel quality job deselects only those exact classes. It still collects new module-level tests. Manual dispatches and standalone offline runs include the entire suite. Keep the dedicated triggers aligned and require all three jobs for acceptance. If a dedicated check is absent or fails, coverage is incomplete. Keep the bare-interpreter checks separate from the locked installation, wheel, SDK example and draft checks.

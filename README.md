@@ -51,6 +51,10 @@ Imagine correcting a weekly report. During the conversation, BloodClaw should re
 - **Integrations.** Manage MCP servers, GitHub access and persistent SSH device profiles. Choose primary and fallback search providers separately from page retrieval.
 - **Operations.** Native and [Kiri](https://docs.runkiri.com/kiri-runtime/) deployments will separate the trusted gateway from isolated tool workers. Installation, updates, rollback and BloodClaw Doctor are [planned](first_build/tooling.md).
 
+## Working with a coding agent
+
+Use [private execution profiles](CONTRIBUTING.md#test-location) to tell your agent where to run builds, tests and development servers. Choose `local.md` when the agent is already on the execution host, including a server workspace. Choose `remote.md` when the agent needs SSH. Both files stay outside version control. Your agent should explain the options before the first run outside CI.
+
 ## Project guide
 
 Read the [product specification](DESIGN.md), [trust boundaries](ARCHITECTURE.md) and [command catalog](COMMANDS.md) for target behavior. The [project rules](AGENTS.md) and [contribution guide](CONTRIBUTING.md) apply to every change. English is the repository language. Only the temporary [roadmap](BUILD_PLAN.md) and [detailed build plan](first_build/README.md) remain in German.
