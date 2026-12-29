@@ -5,20 +5,31 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
+import sqlite3
 import sys
+import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 from bloodclaw.config.loader import (
+    ConfigError,
     GatewayConfig,
     StorageConfig,
+    ensure_config_absent,
+    publish_config_file,
     save_config,
 )
 from bloodclaw.core.turn import ToolHandler
-from bloodclaw.eval.replay import FixtureError, run_suite
-from bloodclaw.gateway.bootstrap import GatewayBootstrap, Readiness
+from bloodclaw.eval.replay import FixtureError, resolve_default_suite, run_suite
+from bloodclaw.gateway.bootstrap import (
+    BootstrapError,
+    GatewayBootstrap,
+    Readiness,
+)
+from bloodclaw.storage.worker import StorageError
 from bloodclaw.tools.runtime_info import RuntimeInfoHandler
 
-DEFAULT_SUITE = Path("tests/fixtures/traces")
 DEFAULT_CONFIG = Path("~/.bloodclaw/config.toml").expanduser()
 
 
@@ -46,11 +57,24 @@ def _default_registry() -> _Registry:
 # --- eval ---
 
 
+def _resolve_eval_suite(args: argparse.Namespace, stack: ExitStack) -> Path:
+    if args.suite is not None:
+        return Path(args.suite)
+    env_suite = os.environ.get("BLOODCLAW_EVAL_SUITE")
+    if env_suite is not None:
+        suite = Path(env_suite)
+        if not suite.is_absolute():
+            raise FixtureError(env_suite, "<suite>", "suite_not_found")
+        return suite
+    return resolve_default_suite(stack)
+
+
 def _cmd_eval_run(args: argparse.Namespace) -> int:
-    suite = Path(args.suite) if args.suite else DEFAULT_SUITE
     registry = _default_registry()
     try:
-        outcomes = asyncio.run(run_suite(suite, registry))
+        with ExitStack() as stack:
+            suite = _resolve_eval_suite(args, stack)
+            outcomes = asyncio.run(run_suite(suite, registry))
     except FixtureError as exc:
         print(f"fixture_error: {exc}", file=sys.stderr)
         return 1
@@ -89,45 +113,55 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
 
 def _resolve_config_path(args: argparse.Namespace) -> Path:
     if args.config:
-        return Path(args.config).expanduser()
-    return DEFAULT_CONFIG
+        return Path(args.config).expanduser().absolute()
+    return DEFAULT_CONFIG.absolute()
 
 
 def _cmd_gateway_init(args: argparse.Namespace) -> int:
-    """Create a minimal configuration with a data root. Never overwrites."""
+    """Explicitly initialize config and the first owner. Never overwrites."""
     config_path = _resolve_config_path(args)
-    if config_path.exists():
-        print("config_exists", file=sys.stderr)
-        return 1
     data_root = (
-        Path(args.data_root).expanduser()
+        Path(args.data_root).expanduser().absolute()
         if args.data_root
         else (config_path.parent / "data")
     )
     config = GatewayConfig(storage=StorageConfig(data_root=data_root))
     try:
-        save_config(config_path, config)
-    except OSError as exc:
+        ensure_config_absent(config_path)
+        with tempfile.TemporaryDirectory(
+            prefix=".gateway-init-", dir=config_path.parent
+        ) as temp_dir:
+            temp_config = Path(temp_dir) / "config.toml"
+            save_config(temp_config, config)
+            bootstrap = GatewayBootstrap(temp_config)
+            init_env = dict(os.environ)
+            init_env["BLOODCLAW_DATA_ROOT"] = str(data_root)
+            try:
+                result = bootstrap.initialize(env=init_env)
+            finally:
+                bootstrap.stop()
+            if result.readiness == Readiness.FAILED:
+                print(f"init_failed:{result.error}", file=sys.stderr)
+                return 1
+            publish_config_file(temp_config, config_path)
+    except ConfigError as exc:
         print(f"write_failed:{exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"write_failed:{type(exc).__name__}", file=sys.stderr)
         return 1
     print(f"created:{config_path}")
     return 0
 
 
 def _cmd_gateway_status(args: argparse.Namespace) -> int:
-    """Read-only status. Starts bootstrap to check ownership and readiness."""
+    """Report status from a private read-only snapshot, never full bootstrap."""
     config_path = _resolve_config_path(args)
-    bootstrap = GatewayBootstrap(config_path)
-    result = bootstrap.start()
-    if result.readiness == Readiness.FAILED:
-        print(f"status:failed:{result.error}", file=sys.stderr)
+    diag = GatewayBootstrap(config_path).diagnose_readonly()
+    if diag["readiness"] == Readiness.FAILED:
+        print(f"status:failed:{diag['error']}", file=sys.stderr)
         return 1
-    if result.storage is None:
-        print("status:failed:no_storage", file=sys.stderr)
-        return 1
-    diag = bootstrap.diagnose()
     print(json.dumps(diag, indent=2, default=str))
-    bootstrap.stop()
     return 0
 
 
@@ -138,10 +172,13 @@ def _cmd_gateway_pause(args: argparse.Namespace) -> int:
     if result.readiness == Readiness.FAILED:
         print(f"pause_failed:{result.error}", file=sys.stderr)
         return 1
-    bootstrap.pause()
-    print("paused")
-    bootstrap.stop()
-    return 0
+    try:
+        for warning in bootstrap.pause():
+            print(warning, file=sys.stderr)
+        print("paused")
+        return 0
+    finally:
+        bootstrap.stop()
 
 
 def _cmd_gateway_resume(args: argparse.Namespace) -> int:
@@ -151,24 +188,43 @@ def _cmd_gateway_resume(args: argparse.Namespace) -> int:
     if result.readiness == Readiness.FAILED:
         print(f"resume_failed:{result.error}", file=sys.stderr)
         return 1
-    bootstrap.resume()
-    print("resumed")
-    bootstrap.stop()
-    return 0
+    try:
+        bootstrap.resume()
+        print("resumed")
+        return 0
+    finally:
+        bootstrap.stop()
 
 
-def _cmd_gateway_diagnose(args: argparse.Namespace) -> int:
-    """Read-only diagnostics. No model call, no mutation."""
+def _cmd_gateway_claim_legacy(args: argparse.Namespace) -> int:
+    """Claim NULL-owner sessions only through the verified local owner."""
     config_path = _resolve_config_path(args)
     bootstrap = GatewayBootstrap(config_path)
     result = bootstrap.start()
     if result.readiness == Readiness.FAILED:
-        print(json.dumps({"readiness": "failed", "error": result.error}))
+        print(f"claim_failed:{result.error}", file=sys.stderr)
         return 1
-    diag = bootstrap.diagnose()
-    print(json.dumps(diag, indent=2, default=str))
-    bootstrap.stop()
+    try:
+        try:
+            claimed = bootstrap.claim_legacy_sessions()
+        except (BootstrapError, StorageError) as exc:
+            print(f"claim_failed:{exc}", file=sys.stderr)
+            return 1
+        except sqlite3.Error as exc:
+            print(f"claim_failed:{type(exc).__name__}", file=sys.stderr)
+            return 1
+        print(claimed)
+    finally:
+        bootstrap.stop()
     return 0
+
+
+def _cmd_gateway_diagnose(args: argparse.Namespace) -> int:
+    """Report private snapshot diagnostics without starting or migrating."""
+    config_path = _resolve_config_path(args)
+    diag = GatewayBootstrap(config_path).diagnose_readonly()
+    print(json.dumps(diag, indent=2, default=str))
+    return 1 if diag["readiness"] == Readiness.FAILED else 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -182,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
     run_parser.add_argument(
         "--suite",
         default=None,
-        help=f"Fixture directory (default: {DEFAULT_SUITE})",
+        help="Fixture directory (default: packaged bloodclaw/eval/default_suite)",
     )
     run_parser.add_argument(
         "--format",
@@ -214,11 +270,23 @@ def main(argv: list[str] | None = None) -> int:
     resume_parser = gw_sub.add_parser("resume", help="Resume dispatches")
     resume_parser.set_defaults(func=_cmd_gateway_resume)
 
+    claim_parser = gw_sub.add_parser(
+        "claim-legacy", help="Claim NULL-owner legacy sessions"
+    )
+    claim_parser.set_defaults(func=_cmd_gateway_claim_legacy)
+
     diag_parser = gw_sub.add_parser("diagnose", help="Read-only diagnostics")
     diag_parser.set_defaults(func=_cmd_gateway_diagnose)
 
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except (BootstrapError, StorageError) as exc:
+        print(f"gateway_failed:{exc}", file=sys.stderr)
+        return 1
+    except sqlite3.Error as exc:
+        print(f"gateway_failed:{type(exc).__name__}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

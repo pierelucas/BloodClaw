@@ -13,13 +13,20 @@ REPO_ROOT = Path(__file__).parents[2]
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "traces"
 
 
-def _run_cli(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+def _run_cli(
+    *args: str,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    process_env = {"PYTHONPATH": str(REPO_ROOT / "src"), "PATH": "/usr/bin:/bin"}
+    if env is not None:
+        process_env.update(env)
     return subprocess.run(
         [sys.executable, "-m", "bloodclaw.cli", *args],
         capture_output=True,
         text=True,
         cwd=cwd or REPO_ROOT,
-        env={"PYTHONPATH": str(REPO_ROOT / "src"), "PATH": "/usr/bin:/bin"},
+        env=process_env,
     )
 
 
@@ -68,6 +75,65 @@ class CliEvalTests(unittest.TestCase):
     def test_eval_run_default_suite_from_repo_root(self) -> None:
         result = _run_cli("eval", "run")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+    def test_default_suite_works_from_foreign_cwd(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            result = _run_cli("eval", "run", cwd=Path(tmp))
+
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("3/3 fixtures passed", result.stdout)
+
+    def test_env_suite_relative_rejected(self) -> None:
+        result = _run_cli(
+            "eval",
+            "run",
+            env={"BLOODCLAW_EVAL_SUITE": "tests/fixtures/traces"},
+        )
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("suite_not_found", result.stderr)
+
+    def test_env_suite_absolute_works(self) -> None:
+        result = _run_cli(
+            "eval",
+            "run",
+            env={"BLOODCLAW_EVAL_SUITE": str(FIXTURES)},
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("3/3 fixtures passed", result.stdout)
+
+    def test_suite_argument_precedes_env(self) -> None:
+        result = _run_cli(
+            "eval",
+            "run",
+            "--suite",
+            str(FIXTURES),
+            env={"BLOODCLAW_EVAL_SUITE": "relative/is/ignored"},
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+    def test_invalid_fixture_name_is_clean_cli_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / ("x" * 129 + ".json")
+            target.write_bytes((FIXTURES / "01_runtime_info.json").read_bytes())
+            result = _run_cli("eval", "run", "--suite", tmp)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("invalid_session_id", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_invalid_regex_is_clean_cli_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = json.loads((FIXTURES / "01_runtime_info.json").read_text())
+            data["expects"] = {"response_matches": ["["]}
+            Path(tmp, "bad-regex.json").write_text(json.dumps(data))
+            result = _run_cli("eval", "run", "--suite", tmp)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("invalid_regex", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 if __name__ == "__main__":

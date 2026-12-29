@@ -26,6 +26,7 @@ The [three trace fixtures](https://github.com/pierelucas/BloodClaw/tree/main/tes
 | Component | What you can inspect or run |
 | --- | --- |
 | [Gateway CLI](src/bloodclaw/cli.py) | Initialize a configuration, inspect readiness, pause, resume and run read-only diagnostics. |
+| [Storage launcher preview](src/bloodclaw/storage/launcher.py) | Inspect the unwired AP-2.6B clean-launch sequence and synthetic boundary probes. This is not an approved production worker or a gateway storage fallback. |
 | [Tool dispatcher](src/bloodclaw/tools/dispatcher.py) | Follow policy checks and approval decisions through the tool lifecycle. |
 | [Model catalog](src/bloodclaw/models/catalog.py) | Explore roles and thinking levels alongside [routing](src/bloodclaw/providers/router.py) and [budget accounting](src/bloodclaw/usage/budget.py). |
 | [Secret manager](integrations/secret_manager.py) | Inspect the standalone adapter for protected files and optional Bitwarden CLI reads. |
@@ -50,6 +51,10 @@ Imagine correcting a weekly report. During the conversation, BloodClaw should re
 - **Interfaces.** A Textual terminal and optional web UI share the gateway with Telegram, Signal, WhatsApp, Slack, Discord, XMPP, Matrix, Threema and email. IMAP reading and SMTP sending have separate permissions.
 - **Integrations.** Manage MCP servers, GitHub access and persistent SSH device profiles. Choose primary and fallback search providers separately from page retrieval.
 - **Operations.** Native and [Kiri](https://docs.runkiri.com/kiri-runtime/) deployments will separate the trusted gateway from isolated tool workers. Installation, updates, rollback and BloodClaw Doctor are [planned](first_build/tooling.md).
+
+## Working with a coding agent
+
+Use [private execution profiles](CONTRIBUTING.md#test-location) to tell your agent where to run builds, tests and development servers. Choose `local.md` when the agent is already on the execution host, including a server workspace. Choose `remote.md` when the agent needs SSH. Both files stay outside version control. Your agent should explain the options before the first run outside CI.
 
 ## Project guide
 

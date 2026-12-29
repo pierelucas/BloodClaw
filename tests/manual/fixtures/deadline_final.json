@@ -1,0 +1,20 @@
+{
+  "model_name": "scripted-mock",
+  "turns": [
+    {
+      "user_input": "Finish after the deadline.",
+      "steps": [
+        {
+          "response": {
+            "text": "Late response",
+            "finished": true
+          }
+        }
+      ]
+    }
+  ],
+  "expects": {
+    "response_contains": ["Late response"],
+    "max_tool_calls": 0
+  }
+}

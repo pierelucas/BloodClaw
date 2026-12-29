@@ -5,8 +5,11 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
+import bloodclaw.eval.replay as replay_module
 from bloodclaw.eval.replay import (
     FixtureError,
     load_fixture,
@@ -146,6 +149,25 @@ class FixtureValidationTests(unittest.TestCase):
             load_fixture(path)
         self.assertIn("unreadable", str(ctx.exception))
 
+    def test_invalid_regex_rejected(self) -> None:
+        data = _minimal_fixture()
+        data["expects"] = {"response_matches": ["["]}
+        path = _write(self.tmp, "bad-regex.json", data)
+
+        with self.assertRaises(FixtureError) as ctx:
+            load_fixture(path)
+
+        self.assertEqual(ctx.exception.reason, "invalid_regex")
+
+    def test_invalid_fixture_session_name_rejected(self) -> None:
+        path = _write(self.tmp, "x" * 129 + ".json", _minimal_fixture())
+
+        with self.assertRaises(FixtureError) as ctx:
+            load_fixture(path)
+
+        self.assertEqual(ctx.exception.reason, "invalid_session_id")
+        self.assertIn("<fixture>", str(ctx.exception))
+
 
 class ReplayTests(unittest.IsolatedAsyncioTestCase):
     async def test_all_shipped_fixtures_pass(self) -> None:
@@ -156,6 +178,48 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
                 outcome.passed,
                 f"{outcome.fixture}: {outcome.failures}",
             )
+
+    async def test_replay_records_session_ids(self) -> None:
+        fixtures = load_suite(FIXTURES)
+        target = next(f for f in fixtures if f.name == "01_runtime_info.json")
+
+        outcome = await replay_fixture(target, _Registry())
+
+        self.assertTrue(outcome.passed, outcome.failures)
+        self.assertEqual(outcome.session_ids, (target.name,))
+        assert outcome.turn_result is not None
+        self.assertEqual(outcome.turn_result.session_id, target.name)
+
+    async def test_replay_normalizes_fixture_session_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write(Path(tmp), "  session.json  ", _minimal_fixture())
+            fixture = load_fixture(path)
+
+            outcome = await replay_fixture(fixture, _Registry())
+
+        self.assertTrue(outcome.passed, outcome.failures)
+        self.assertEqual(outcome.session_ids, ("session.json",))
+        assert outcome.turn_result is not None
+        self.assertEqual(outcome.turn_result.session_id, "session.json")
+
+    async def test_replay_rejects_session_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write(Path(tmp), "session.json", _minimal_fixture())
+            fixture = load_fixture(path)
+            real_run_turn = replay_module.run_turn
+
+            async def wrong_session(*args, **kwargs):
+                result = await real_run_turn(*args, **kwargs)
+                return replace(result, session_id="wrong")
+
+            with patch.object(replay_module, "run_turn", new=wrong_session):
+                outcome = await replay_module.replay_fixture(fixture, _Registry())
+
+        self.assertFalse(outcome.passed)
+        self.assertTrue(
+            any("session_mismatch" in failure for failure in outcome.failures),
+            outcome.failures,
+        )
 
     async def test_determinism_same_fixture_twice(self) -> None:
         fixtures = load_suite(FIXTURES)

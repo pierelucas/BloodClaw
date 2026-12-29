@@ -18,6 +18,7 @@ dependencies = []
 
 [project.scripts]
 bloodclaw = "bloodclaw.cli:main"
+bloodclaw-storage = "bloodclaw.storage.launcher:main"
 
 [dependency-groups]
 dev = [

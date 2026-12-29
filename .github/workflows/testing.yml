@@ -1,5 +1,14 @@
 name: Testing
-on: [push, pull_request, workflow_dispatch]
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+    tags: ['**']
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -26,15 +35,24 @@ jobs:
         if: steps.project.outputs.ready == 'true'
         with:
           python-version: '3.12'
-          enable-cache: false
-      - name: Locked environment, types, offline tests and trace replay
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-suffix: ${{ github.workflow }}
+      - name: Locked environment
+        if: steps.project.outputs.ready == 'true'
+        run: uv sync --locked
+      - name: Parallel offline checks and CLI smoke tests
         if: steps.project.outputs.ready == 'true'
         run: |
-          uv sync --locked
-          if test -x .venv/bin/pyright; then
-            .venv/bin/pyright
-          else
-            .venv/bin/mypy .
+          set -o pipefail
+          .venv/bin/python tests/manual/offline_checks.py --ci 2>&1 | tee "$RUNNER_TEMP/quality.log"
+      - name: Record check timings
+        if: always() && steps.project.outputs.ready == 'true'
+        run: |
+          echo "Revision $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          if test -f "$RUNNER_TEMP/quality.log"; then
+            awk '/^check=[a-z_]+ exit=-?[0-9]+ duration_ms=[0-9]+$/ {print "- " $0}' "$RUNNER_TEMP/quality.log" >> "$GITHUB_STEP_SUMMARY"
           fi
-          .venv/bin/pytest -m "not live" --ignore=tests/live
-          .venv/bin/bloodclaw eval run
+      - name: Wheel outside checkout
+        if: steps.project.outputs.ready == 'true'
+        run: .venv/bin/python tests/manual/wheel_smoke.py

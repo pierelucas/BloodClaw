@@ -10,6 +10,7 @@ executed.
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
@@ -50,18 +51,44 @@ class TurnInput:
 
     user_input: str
     session_id: str
+    message_id: str | None = None
+    queue_id: str | None = None
+
+
+@dataclass(frozen=True)
+class TurnEvent:
+    """One user, assistant, or tool event in actual model order."""
+
+    role: str
+    content: str | None = None
+    call: ToolCall | None = None
+    result: ToolResult | None = None
+
+
+def validate_session_id(session_id: str) -> str:
+    """Return a trimmed session ID or reject it fail-closed."""
+    if not isinstance(session_id, str):
+        raise ValueError("invalid_session_id")
+    if any(ord(character) < 0x20 for character in session_id):
+        raise ValueError("invalid_session_id")
+    normalized = session_id.strip()
+    if not normalized or len(normalized) > 128:
+        raise ValueError("invalid_session_id")
+    return normalized
 
 
 @dataclass(frozen=True)
 class TurnResult:
     """Everything the loop recorded during one turn."""
 
+    session_id: str
     responses: tuple[str, ...] = ()
     tool_calls: tuple[ToolCall, ...] = ()
     tool_results: tuple[ToolResult, ...] = ()
     aborted: bool = False
     error: str | None = None
     steps_used: int = 0
+    events: tuple[TurnEvent, ...] = ()
 
 
 @runtime_checkable
@@ -105,8 +132,81 @@ class SystemClock:
         return time.monotonic()
 
 
+@runtime_checkable
+class PauseHook(Protocol):
+    """Receive a committed pause epoch after the database transaction."""
+
+    def on_pause(self, epoch: int) -> None: ...
+
+
+class TurnControlRegistry:
+    """Track active turn abort events without owning the turn loop."""
+
+    def __init__(self) -> None:
+        self._registrations: dict[
+            str, tuple[asyncio.AbstractEventLoop, asyncio.Event]
+        ] = {}
+        self._lock = threading.Lock()
+
+    def register(self, turn_id: str, abort_event: asyncio.Event) -> None:
+        """Register one active turn on its currently running event loop."""
+        if (
+            not isinstance(turn_id, str)
+            or not turn_id
+            or len(turn_id) > 128
+            or not isinstance(abort_event, asyncio.Event)
+        ):
+            raise ValueError("invalid_turn_registration")
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            if turn_id in self._registrations:
+                raise ValueError("duplicate_turn")
+            self._registrations[turn_id] = (loop, abort_event)
+
+    def unregister(self, turn_id: str) -> None:
+        """Remove a turn registration; repeated cleanup is harmless."""
+        with self._lock:
+            self._registrations.pop(turn_id, None)
+
+    def abort_all(self) -> int:
+        """Schedule all live registrations and return the delivery count.
+
+        Closed-loop registrations are pruned explicitly. Other delivery errors
+        are raised only after every remaining registration was attempted.
+        """
+        with self._lock:
+            registrations = list(self._registrations.items())
+        scheduled = 0
+        errors: list[RuntimeError] = []
+        for turn_id, (loop, abort_event) in registrations:
+            try:
+                loop.call_soon_threadsafe(abort_event.set)
+            except RuntimeError as exc:
+                if loop.is_closed():
+                    with self._lock:
+                        if self._registrations.get(turn_id) == (loop, abort_event):
+                            self._registrations.pop(turn_id, None)
+                    continue
+                errors.append(exc)
+            else:
+                scheduled += 1
+        if errors:
+            raise errors[0]
+        return scheduled
+
+    def on_pause(self, epoch: int) -> None:
+        """Implement PauseHook; resume never clears these events."""
+        if type(epoch) is not int or epoch < 0:
+            raise ValueError("invalid_pause_epoch")
+        self.abort_all()
+
+
 class TurnAbortedError(Exception):
     """Raised internally when the turn is aborted."""
+
+
+class DeadlineExceededError(TurnAbortedError):
+    """Raised internally when the turn deadline has elapsed."""
 
 
 @dataclass
@@ -116,6 +216,7 @@ class _TurnState:
     tool_calls: list[ToolCall] = field(default_factory=list)
     tool_results: list[ToolResult] = field(default_factory=list)
     steps_used: int = 0
+    events: list[TurnEvent] = field(default_factory=list)
 
 
 async def _dispatch(
@@ -165,8 +266,10 @@ async def run_turn(
     Tools not present in the registry are never executed; the model receives
     an error result instead.
     """
+    session_id = validate_session_id(turn_input.session_id)
     state = _TurnState()
     state.messages.append({"role": "user", "content": turn_input.user_input})
+    state.events.append(TurnEvent(role="user", content=turn_input.user_input))
     deadline = clock.now() + timeout_seconds
     tool_definitions = registry.definitions()
 
@@ -176,7 +279,7 @@ async def run_turn(
 
     def _check_deadline() -> None:
         if clock.now() > deadline:
-            raise TurnAbortedError
+            raise DeadlineExceededError
 
     try:
         while state.steps_used < max_steps:
@@ -185,9 +288,11 @@ async def run_turn(
             state.steps_used += 1
 
             response = await model.complete(state.messages, tool_definitions)
+            _check_abort()
 
             if response.text:
                 state.responses.append(response.text)
+                state.events.append(TurnEvent(role="assistant", content=response.text))
                 state.messages.append({"role": "assistant", "content": response.text})
 
             if response.finished or not response.tool_calls:
@@ -195,9 +300,12 @@ async def run_turn(
 
             for call in response.tool_calls:
                 _check_abort()
+                _check_deadline()
                 state.tool_calls.append(call)
+                state.events.append(TurnEvent(role="assistant", call=call))
                 result = await _dispatch(call, registry)
                 state.tool_results.append(result)
+                state.events.append(TurnEvent(role="tool", result=result))
                 state.messages.append(
                     {
                         "role": "tool",
@@ -209,27 +317,47 @@ async def run_turn(
                     }
                 )
         else:
+            _check_abort()
+            _check_deadline()
             return TurnResult(
+                session_id=session_id,
                 responses=tuple(state.responses),
                 tool_calls=tuple(state.tool_calls),
                 tool_results=tuple(state.tool_results),
+                events=tuple(state.events),
                 error="max_steps_exceeded",
                 steps_used=state.steps_used,
             )
 
-    except TurnAbortedError:
+        _check_abort()
+        _check_deadline()
+    except DeadlineExceededError:
         return TurnResult(
+            session_id=session_id,
             responses=tuple(state.responses),
             tool_calls=tuple(state.tool_calls),
             tool_results=tuple(state.tool_results),
+            events=tuple(state.events),
+            aborted=True,
+            error="deadline_exceeded",
+            steps_used=state.steps_used,
+        )
+    except TurnAbortedError:
+        return TurnResult(
+            session_id=session_id,
+            responses=tuple(state.responses),
+            tool_calls=tuple(state.tool_calls),
+            tool_results=tuple(state.tool_results),
+            events=tuple(state.events),
             aborted=True,
             steps_used=state.steps_used,
         )
 
-    _check_deadline()
     return TurnResult(
+        session_id=session_id,
         responses=tuple(state.responses),
         tool_calls=tuple(state.tool_calls),
         tool_results=tuple(state.tool_results),
+        events=tuple(state.events),
         steps_used=state.steps_used,
     )
