@@ -47,7 +47,7 @@ def _run_cli(
 
 def _init_profile(root: Path, wrapper: Path, name: str) -> tuple[Path, Path, Path]:
     profile = root / name
-    profile.mkdir()
+    profile.mkdir(mode=0o700)
     config = profile / "config.toml"
     data = profile / "data"
     result = _run_cli(config, profile, wrapper, "init", "--data-root", str(data))
