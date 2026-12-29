@@ -1,5 +1,14 @@
 name: Repository
-on: [push, pull_request, workflow_dispatch]
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+    tags: ['**']
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -11,8 +20,16 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 .github/scripts/check.py
+      - name: Verify generated context
+        run: python3 .github/scripts/context.py
+      - name: Keep private context out of Git
+        run: |
+          git ls-files -- remote.md active_goal.md > "$RUNNER_TEMP/private-paths"
+          test ! -s "$RUNNER_TEMP/private-paths"
+          git check-ignore -q remote.md
+          git check-ignore -q active_goal.md
       - name: Branch convention
-        if: github.event_name == 'pull_request' || (github.ref_type == 'branch' && github.ref_name != 'main')
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref_name != 'main')
         env:
           BRANCH: ${{ github.head_ref || github.ref_name }}
         run: python3 .github/scripts/check.py "$BRANCH"

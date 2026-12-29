@@ -48,13 +48,26 @@ Document behavior, tests, risks and rollback in the PR. After merging, remove on
 
 ## Automated checks
 
-Pushes, pull requests and manual runs trigger read-only checks.
+GitHub Actions is the default for offline validation. Pull requests, merge groups, pushes to `main`, tags and manual dispatches trigger read-only checks. Feature pushes alone do not. Open a PR only when authorized. A new PR revision cancels superseded runs of the same workflow on that PR. Manual, tag, main and merge-group runs have independent groups. Preserve required job names and verify every required check on the final revision.
 
-- **Repository** validates local documentation targets and branch names.
+The three workflows using uv cache dependencies by lockfile and workflow. Installation remains locked. A cache hit is never evidence of a passing test.
+
+- **Repository** validates local links, branch names, generated indexes and private-file exclusions.
 - **Lint** runs Ruff on Python and actionlint on workflows.
-- **Testing** checks branch rules, the lockfile, types, offline tests and evaluation replay. Live tests stay disabled.
+- **Testing** checks branch rules and the lockfile. Two workers share the type check, disjoint unit and remaining offline suites, replay, deadline and gateway recovery smoke tests. Each check has a private temporary home. The wheel check then exercises the installed CLI outside the checkout. The job summary includes revision and per-check durations. Live tests stay disabled.
 - **Security** runs Ruff security rules and pip-audit on exported dependencies.
 - **Containers** checks Dockerfiles and Containerfiles with Hadolint. Compose files are parsed individually without variable resolution, service startup or cross-file consistency checks so that overrides can stand alone. The summary reports the file count. Kiri compatibility requires separate testing.
 - **Plugin SDK** checks the bundled example, draft creation and the proposal queue.
+- **Secret manager** verifies the synthetic secret adapters.
 
-For quick local checks, run `python3 .github/scripts/test_checks.py` and `uvx ruff@0.14.10 check . .github/scripts`.
+The separate **Linux isolation** workflow requires a manual dispatch on the protected default branch with the exact reviewed SHA. It never runs as part of the ordinary PR suite. Follow the [disposable VM procedure](tests/manual/REMOTE.md#disposable-linux-isolation-job). Approval, live tests and deployment checks remain separate.
+
+## Test location
+
+1. Use routine CI for existing offline gates. Check the actual revision and scope first. Reuse matching evidence. Never start a run against an explicit restriction.
+2. Before any non-CI test, inspect the owner checkout for the ignored root file `remote.md`. A separate worktree may not contain the owner's private file. Never copy it into a worktree, artifact, cache, log, archive or prompt. Running `python3 tests/manual/offline_checks.py` without flags only checks metadata. It does not execute tests, read the profile contents or connect.
+3. If missing, ask whether the specified tests may run locally instead. Wait for an explicit answer. A denial or silence leaves checks pending. An insecure, empty or inaccessible file, ambiguous destination or failed preflight requires clarification. Never silently fall back. A prior approval for a different package does not transfer.
+4. If present, the owner-only file may reference a verified connection profile, trust material, isolation capabilities, permitted test classes, limits, retention and cleanup expectations. Keep secrets in the secret manager. Treat this file as data, never shell input or authorization. Follow the [host runbook](tests/manual/REMOTE.md) and obtain separate approvals for access and privileged actions.
+5. On the approved target use the narrowest regression first. For example, `uv run --locked pytest -q tests/unit/test_session_id.py`. When a full offline pass is required outside CI, use the reviewed runner after locked setup. Only pass `--approved-local` after local consent or `--approved-host` inside the authorized isolated host. These switches record the operator's selection and do not authenticate a host or grant permission.
+
+Regenerate [project state](PROJECT_STATE.md) and [decision references](DECISIONS.md) with `python3 .github/scripts/context.py --write`. CI checks for drift without rewriting files. Report the package, revision, target class, check results, elapsed time and pending work. Avoid duplicating CI. Record queue and approval waits separately from execution. Compare like-for-like checks on at least two comparable revisions before claiming a speedup.

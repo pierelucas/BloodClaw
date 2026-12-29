@@ -12,7 +12,16 @@ pattern = re.compile(r"(?:" + "|".join(prefixes) + r")/[a-z0-9]+(?:-[a-z0-9]+)*"
 if len(sys.argv) > 1 and not pattern.fullmatch(sys.argv[1]):
     sys.exit("invalid_branch: see CONTRIBUTING.md")
 
-for name in ("README", "AGENTS", "ARCHITECTURE", "DESIGN", "COMMANDS", "CONTRIBUTING"):
+for name in (
+    "README",
+    "AGENTS",
+    "ARCHITECTURE",
+    "DESIGN",
+    "COMMANDS",
+    "CONTRIBUTING",
+    "PROJECT_STATE",
+    "DECISIONS",
+):
     doc = Path(name + ".md").read_text(encoding="utf-8")
     if not doc.strip():
         sys.exit(f"empty_document: {name}")

@@ -39,6 +39,14 @@ Die verbindliche Integrationsreihenfolge ist **1 → 2 → 3 → 4 → 5 → 6 �
 - Pro Aufgabe gilt `CONTRIBUTING.md`: eigener Branch, bei parallelen Sessions eigener Worktree, kein direkter Push nach `main`, kein eigenmächtiger Merge oder Release.
 - Pro PR wird genau ein zusammenhängender Ablauf samt Fehlerpfad, Tests, Verdrahtung und Dokumentation geliefert.
 
+### 3.1 Ausführung und Nachweise
+
+- [High-Throughput Mode 2.0](../AGENTS.md#high-throughput-mode) gilt für alle Phasen. Der Lead friert Schnittstellen und Dateizuständigkeiten ein. Implementierung und QA können danach getrennt arbeiten. Ein unabhängiger Review bewertet den integrierten Stand. Gemeinsame Migrationen, Protokolle und Testressourcen bleiben serialisiert.
+- Einstieg über [Projektstand](../PROJECT_STATE.md) und [Entscheidungsindex](../DECISIONS.md). Abschnitt 12 jeder Phase bleibt für die Checklisten maßgeblich. Nach Änderungen beide Übersichten mit `python3 .github/scripts/context.py --write` aktualisieren. Die Zähler belegen keine Abnahme.
+- Reguläre Offline-Prüfungen laufen in GitHub Actions. Für Prüfungen außerhalb der CI gilt die [Wahl der Testumgebung](../CONTRIBUTING.md#test-location). Fehlt die private, von Git ignorierte `remote.md`, zuerst fragen, ob für dieses Paket lokal getestet werden darf. Ohne Zustimmung bleibt die Prüfung offen. Eine reine Durchsicht löst keinen Testlauf aus.
+- Je Paket gezielt prüfen und den vollständigen Lauf je integrierter Revision bündeln. Laufzeit, Wartezeit, Reparaturversuche und Nachweisgrenze getrennt erfassen. Gleiche Pakete mit gleichem Prüfumfang und Cache-Zustand vergleichen. Zeitgewinn erst nach Messung ausweisen.
+- Frühere Hostangaben und Freigaben sind historische Nachweise. Für neue Ziele gelten eine eigene Inventur und neue Freigaben. Der Umzug ändert weder die Abhängigkeitskette noch die offenen Nachweise von AP-2.6B.
+
 ## 4. Verbindliche Zielstruktur
 
 Die Phasenpläne präzisieren Dateien innerhalb dieser Struktur. Es werden keine parallelen Top-Level-Pakete oder alternativen Dispatch-, Policy-, Job- oder Speicherimplementierungen eingeführt.

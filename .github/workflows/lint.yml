@@ -1,5 +1,14 @@
 name: Lint
-on: [push, pull_request, workflow_dispatch]
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+    tags: ['**']
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -13,7 +22,9 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: '3.12'
-          enable-cache: false
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-suffix: ${{ github.workflow }}
       - name: Ruff
         run: |
           uvx ruff@0.14.10 check . .github/scripts
